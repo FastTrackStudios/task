@@ -21,8 +21,15 @@ async fn main() -> eyre::Result<()> {
     // Sentry error/crash telemetry — hold the guard for all of `main`.
     let _sentry = architect_telemetry::init("task-server");
 
+    // One definition, honoured by every layer. The OTLP trace layer takes
+    // it too (architect-telemetry v0.8.10): an unfiltered trace layer
+    // exports spans the filter was meant to drop, and the symptom is
+    // invisible because the logs still look right — Tempo was taking 684
+    // `poll_send` spans a second from iroh while stdout showed none.
+    const DEFAULT_FILTER: &str = "task_server=info,tower_http=info";
+
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "task_server=info,tower_http=info".into());
+        .unwrap_or_else(|_| DEFAULT_FILTER.into());
     let registry = tracing_subscriber::registry()
         .with(env_filter)
         .with(tracing_subscriber::fmt::layer())
@@ -31,7 +38,7 @@ async fn main() -> eyre::Result<()> {
     // is set (the cluster points it at the collector; local runs stay
     // telemetry-free). The guard flushes the exporters on drop, so it
     // lives until the end of `main`.
-    let _otel = match architect_telemetry::otel::init("task-server") {
+    let _otel = match architect_telemetry::otel::init("task-server", DEFAULT_FILTER) {
         Some((guard, layers)) => {
             registry.with(layers).init();
             info!("OTLP export enabled");
