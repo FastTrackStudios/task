@@ -14,7 +14,8 @@
 //! evaluator is [`BaseEval`] (below; driven by [`execute_view`] and
 //! [`view_table`]): it runs `formulas:`, maps `hasTag` / `hasLink` /
 //! `exists` / `hasProperty` / `inFolder` / `contains` / `startsWith` /
-//! `endsWith` on top of [`FilterNode::Call`], exposes `file.links`, and
+//! `endsWith` / `backlinks` on top of [`FilterNode::Call`], exposes
+//! `file.links` / `file.backlinks`, and
 //! follows link values (`note.song.key` reads the linked note's `key`).
 //! Unknown functions evaluate to `null` rather than failing the view.
 
@@ -2180,6 +2181,9 @@ pub struct BaseEval<'a> {
     formulas: std::collections::HashMap<String, Result<Expr, String>>,
     /// The base's top-level `filters:`; [`FilterNode::None`] without a base.
     global_filter: FilterNode,
+    /// Row index → indices of the rows whose links resolve to it
+    /// (each linking row once). Backs `file.backlinks` / `backlinks()`.
+    backrefs: Vec<Vec<usize>>,
     depth: std::cell::Cell<u8>,
     /// `(formula, row index)` → value, so each formula is evaluated at
     /// most once per row however often it is referenced: evaluation is
@@ -2226,22 +2230,33 @@ impl<'a> BaseEval<'a> {
                 .and_modify(|slot| *slot = None)
                 .or_insert(Some(i));
         }
-        Self {
+        let mut cx = Self {
             rows,
             by_path,
             by_name,
             formulas: std::collections::HashMap::new(),
             global_filter: FilterNode::None,
+            backrefs: Vec::new(),
             depth: std::cell::Cell::new(0),
             memo: std::cell::RefCell::new(std::collections::HashMap::new()),
             formula_evals: std::cell::Cell::new(0),
+        };
+        let mut backrefs = vec![Vec::new(); rows.len()];
+        for (from, r) in rows.iter().enumerate() {
+            for l in &r.links {
+                if let Some(to) = cx.resolve_index(l)
+                    && to != from
+                    && !backrefs[to].contains(&from)
+                {
+                    backrefs[to].push(from);
+                }
+            }
         }
+        cx.backrefs = backrefs;
+        cx
     }
 
-    /// The row a link target names: an exact vault path first, then
-    /// the basename (Obsidian's shortest-unique-name links).
-    #[must_use]
-    pub fn resolve(&self, target: &str) -> Option<&'a BaseRow> {
+    fn resolve_index(&self, target: &str) -> Option<usize> {
         let key = normalize_link_target(target).to_lowercase();
         if key.is_empty() {
             return None;
@@ -2255,7 +2270,58 @@ impl<'a> BaseEval<'a> {
                     self.by_name.get(&key).and_then(Option::as_ref)
                 }
             })
-            .map(|&i| &self.rows[i])
+            .copied()
+    }
+
+    /// `row`'s index in the row set: by identity, else by its path / name.
+    fn index_of(&self, row: &BaseRow) -> Option<usize> {
+        self.slot_of(row).or_else(|| {
+            let key = if row.path.is_empty() {
+                &row.basename
+            } else {
+                &row.path
+            };
+            self.resolve_index(key)
+        })
+    }
+
+    /// The rows linking to `row`, optionally only those whose `type`
+    /// property equals `kind`.
+    fn backlinks_of(&self, row: &BaseRow, kind: Option<&str>) -> Vec<&'a BaseRow> {
+        let Some(i) = self.index_of(row) else {
+            return Vec::new();
+        };
+        self.backrefs[i]
+            .iter()
+            .map(|&j| &self.rows[j])
+            .filter(|r| {
+                kind.is_none_or(|k| r.frontmatter.get("type").and_then(|v| v.as_str()) == Some(k))
+            })
+            .collect()
+    }
+
+    /// `backlinks(note, type?)`: `note` is `file` / `note` (this row),
+    /// or a link / name / path.
+    fn count_backlinks(
+        &self,
+        note: &Expr,
+        note_v: &serde_json::Value,
+        kind: Option<&serde_json::Value>,
+        row: &BaseRow,
+    ) -> serde_json::Value {
+        let kind = kind.and_then(serde_json::Value::as_str);
+        let n = match self.subject_of(note, note_v, row) {
+            Some(s) => self.backlinks_of(s, kind).len(),
+            None => 0,
+        };
+        json_num(n as f64)
+    }
+
+    /// The row a link target names: an exact vault path first, then
+    /// the basename (Obsidian's shortest-unique-name links).
+    #[must_use]
+    pub fn resolve(&self, target: &str) -> Option<&'a BaseRow> {
+        self.resolve_index(target).map(|i| &self.rows[i])
     }
 
     /// `row`'s index when it is one of this context's rows (by
@@ -2545,6 +2611,16 @@ impl<'a> BaseEval<'a> {
             // Each outgoing link as a link value, so `file.links` can be
             // followed (`file.links.status`) or counted.
             "links" => V::Array(row.links.iter().map(String::as_str).map(link_value).collect()),
+            // The notes linking here, as link values (by vault path).
+            "backlinks" => V::Array(
+                self.backlinks_of(row, None)
+                    .iter()
+                    .map(|r| {
+                        let at = if r.path.is_empty() { &r.basename } else { &r.path };
+                        link_value(&normalize_link_target(at))
+                    })
+                    .collect(),
+            ),
             // FUTURE: file.size / file.mtime / file.ctime /
             // file.embeds — we don't carry that data on `BaseRow` yet.
             _ => V::Null,
@@ -2668,6 +2744,21 @@ impl<'a> BaseEval<'a> {
                     Some(s) => link_value(&s.basename),
                     None => V::Null,
                 },
+                // `file.backlinks("role")` / `note.gig.backlinks()` — how
+                // many notes link to the subject, optionally only those
+                // whose `type` is the argument. A free `backlinks(note,
+                // type?)` at a filter root arrives here with a bare
+                // `note` receiver; it keeps its free-function meaning.
+                "backlinks" if arg_vals.len() <= 2 => {
+                    if matches!(recv, Expr::NoteProp { name } if name.is_empty()) && !args.is_empty() {
+                        return self.count_backlinks(&args[0], &arg_vals[0], arg_vals.get(1), row);
+                    }
+                    let kind = arg_vals.first().and_then(V::as_str);
+                    let n = self
+                        .subject_of(recv, &recv_v, row)
+                        .map_or(0, |s| self.backlinks_of(s, kind).len());
+                    json_num(n as f64)
+                }
                 // Obsidian `file.inFolder("Path")` — the note's path is under
                 // the given folder (or a subfolder of it).
                 "inFolder" if arg_vals.len() == 1 => {
@@ -2712,6 +2803,13 @@ impl<'a> BaseEval<'a> {
                     V::String(s) => s.parse::<f64>().map(json_num).unwrap_or(V::Null),
                     V::Bool(b) => json_num(if *b { 1.0 } else { 0.0 }),
                     _ => V::Null,
+                },
+                // `backlinks(note, type?)` — a count of the notes linking
+                // to `note` (`file` / `note` = this one), optionally only
+                // those whose `type` is `type`. `backlinks()` = this note.
+                "backlinks" if arg_vals.len() <= 2 => match args.first() {
+                    Some(a) => self.count_backlinks(a, &arg_vals[0], arg_vals.get(1), row),
+                    None => json_num(self.backlinks_of(row, None).len() as f64),
                 },
                 // `link("Songs/Song A")` → a link value.
                 "link" if !arg_vals.is_empty() => {
@@ -3528,5 +3626,87 @@ views:
             ..base.views[1].clone()
         };
         assert_eq!(view_table(&base, &bare, &rows).columns, ["file.name"]);
+    }
+
+    /// The PCO recipe: role assignments link to their gig; the gig counts
+    /// them with `backlinks(file, "role")`.
+    #[test]
+    // t[verify vault.bases.links]
+    fn backlinks_count_the_notes_linking_here_by_type() {
+        let mut rows = gig_vault();
+        rows.push(page(
+            "Roles/Friday drums.md",
+            serde_json::json!({ "type": "role", "gig": "[[Friday]]", "person": "[[Sam]]" }),
+            &[],
+        ));
+        rows.push(page(
+            "Roles/Friday keys.md",
+            serde_json::json!({ "type": "role", "gig": "[[Gigs/Friday]]" }),
+            // A second link to the same gig still counts once.
+            &["[[Friday]]"],
+        ));
+        rows.push(page(
+            "Notes/Friday recap.md",
+            serde_json::json!({ "type": "note" }),
+            &["[[Friday]]"],
+        ));
+        let cx = BaseEval::over(&rows);
+        let friday = &rows[3];
+        assert_eq!(eval_src(&cx, r#"backlinks(file, "role")"#, friday), serde_json::json!(2.0));
+        assert_eq!(eval_src(&cx, r#"file.backlinks("role")"#, friday), serde_json::json!(2.0));
+        assert_eq!(eval_src(&cx, "backlinks()", friday), serde_json::json!(3.0));
+        assert_eq!(eval_src(&cx, "file.backlinks.length", friday), serde_json::json!(3.0));
+        assert_eq!(
+            eval_src(&cx, "file.backlinks", friday),
+            serde_json::json!([
+                "[[Roles/Friday drums]]",
+                "[[Roles/Friday keys]]",
+                "[[Notes/Friday recap]]"
+            ])
+        );
+        // Another note, named by link; unresolved / unlinked → 0.
+        assert_eq!(
+            eval_src(&cx, r#"backlinks(link("Song A"))"#, &rows[0]),
+            serde_json::json!(1.0),
+            "Friday links Song A (frontmatter + setlist, once)"
+        );
+        assert_eq!(eval_src(&cx, r#"backlinks("Nobody")"#, friday), serde_json::json!(0.0));
+        assert_eq!(eval_src(&cx, r#"backlinks(file, "role")"#, &rows[4]), serde_json::json!(0.0));
+        // Follows a link receiver: the gig a role belongs to.
+        assert_eq!(
+            eval_src(&cx, r#"note.gig.backlinks("role")"#, &rows[6]),
+            serde_json::json!(2.0)
+        );
+        // In a filter and a formula-driven view.
+        assert!(filter_src(&cx, r#"backlinks(file, "role") >= 2"#, friday));
+        assert!(!filter_src(&cx, r#"backlinks(file, "role") >= 2"#, &rows[4]));
+        let base = parse(
+            r#"
+filters:
+  and:
+    - file.inFolder("Gigs")
+formulas:
+  roles: 'backlinks(file, "role")'
+views:
+  - type: table
+    name: Staffing
+    order: [file.name, formula.roles]
+"#,
+        )
+        .unwrap();
+        let table = view_table(&base, &base.views[0], &rows);
+        let counts: Vec<(String, serde_json::Value)> = table.groups[0]
+            .rows
+            .iter()
+            .map(|r| (r.name.clone(), r.values["formula.roles"].clone()))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                ("Friday".to_string(), serde_json::json!(2.0)),
+                ("Saturday".to_string(), serde_json::json!(0.0)),
+                ("Sunday".to_string(), serde_json::json!(0.0)),
+            ]
+        );
     }
 }

@@ -104,7 +104,10 @@ always does). A property path through a link value follows it:
 maps the read over each, and a link that resolves to nothing reads as
 `null`. Formulas (`formula.<name>`) evaluate per row, may reference each
 other, and a formula that refers to itself evaluates to `null` rather than
-failing the view. Each formula is evaluated at most once per row, however
+failing the view. `backlinks(note, type?)` counts the notes linking to
+`note` (`file` = this one), optionally only those whose `type` property is
+`type`, and `file.backlinks` lists them, so a gig can show how many role
+assignments point at it. Each formula is evaluated at most once per row, however
 often it is referenced, so a base costs at most formulas × rows formula
 evaluations. Links resolve by vault path first, then by basename, so
 `[[Song A]]` and `[[Songs/Song A|A]]` name the same note. A basename two

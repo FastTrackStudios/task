@@ -7,6 +7,7 @@ formulas:
   venue_city: 'if(note.venue.exists(), note.venue.city, "TBD")'
   band_cut: "fee * 0.8"
   plays_paper_moon: 'file.hasLink("Paper Moon")'
+  crew: 'backlinks(file, "role")'
 views:
   - type: table
     name: Upcoming gigs
@@ -17,6 +18,7 @@ views:
       - formula.opener_key
       - fee
       - formula.band_cut
+      - formula.crew
     sort:
       - property: date
         direction: ASC

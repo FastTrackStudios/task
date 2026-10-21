@@ -464,7 +464,8 @@ pub fn tool_catalog() -> Vec<ToolDef> {
             description: "Run an Obsidian Bases query over the vault: a `.base` file by path, or an \
                           inline base YAML. Returns each view's rows (filtered, sorted, grouped) \
                           with their column values and every formula's value. Filters and \
-                          formulas may use file.hasLink(), .exists(), file.links and link-follow \
+                          formulas may use file.hasLink(), .exists(), file.links, \
+                          backlinks(file, \"type\") counts and link-follow \
                           (`note.song.key` reads the linked note's `key`).",
             schema: || {
                 obj(

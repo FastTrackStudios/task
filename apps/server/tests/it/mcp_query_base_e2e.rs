@@ -159,11 +159,14 @@ async fn query_base_runs_the_seeded_gigs_base_in_the_callers_org_only() {
     assert_eq!(hall["values"]["fee"], 400, "{hall}");
     assert_eq!(hall["values"]["formula.band_cut"], 320.0, "{hall}");
     assert_eq!(hall["formulas"]["plays_paper_moon"], false, "{hall}");
+    // A count formula: the role notes that link to this gig.
+    assert_eq!(hall["values"]["formula.crew"], 2.0, "{hall}");
     let wedding = upcoming[1];
     assert_eq!(wedding["formulas"]["opener_key"], "D", "{wedding}");
     // The venue note doesn't exist: `exists()` sends the formula to TBD.
     assert_eq!(wedding["formulas"]["venue_city"], "TBD", "{wedding}");
     assert_eq!(wedding["formulas"]["plays_paper_moon"], true, "{wedding}");
+    assert_eq!(wedding["formulas"]["crew"], 0.0, "{wedding}");
     // `file.hasLink()` as a view filter.
     let paper_moon = rows(&all, "Gigs playing Paper Moon");
     assert_eq!(paper_moon.len(), 1, "{all}");
