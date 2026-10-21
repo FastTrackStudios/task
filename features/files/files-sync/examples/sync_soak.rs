@@ -156,7 +156,13 @@ async fn run(dir: &Path, mins: u64, every: u64) {
     if std::env::var("COMPACT").is_ok_and(|v| v == "1") {
         for (id, _) in &roots {
             let t = Instant::now();
-            let r = server.compact_op_log(*id, None).unwrap();
+            // Blocking work: off the async worker, as the server does
+            // (a direct call livelocks pollster on tokio's coop budget).
+            let (s, id2) = (server.clone(), *id);
+            let r = tokio::task::spawn_blocking(move || s.compact_op_log(id2, None))
+                .await
+                .unwrap()
+                .unwrap();
             eprintln!("compact {id}: {r:?} in {:?}", t.elapsed());
         }
     }
