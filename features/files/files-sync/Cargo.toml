@@ -25,6 +25,8 @@ architect = { workspace = true, features = ["local"] }
 chrono = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tikv-jemallocator = "0.7"
+tikv-jemalloc-ctl = { version = "0.7", features = ["stats"] }
 
 [lints]
 workspace = true

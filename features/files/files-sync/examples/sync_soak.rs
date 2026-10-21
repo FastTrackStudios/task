@@ -41,6 +41,25 @@ unsafe extern "C" {
     fn mallinfo2() -> Mallinfo2;
 }
 
+// t_4219725c jemalloc variant: the soak binary runs on jemalloc, as the
+// task-server binary would. The CSV keeps its columns, filled from
+// jemalloc's stats: inuse = stats.allocated, arena = stats.resident,
+// free = resident - allocated, mmap = 0.
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+fn je_stats() -> Mallinfo2 {
+    tikv_jemalloc_ctl::epoch::advance().unwrap();
+    let allocated = tikv_jemalloc_ctl::stats::allocated::read().unwrap();
+    let resident = tikv_jemalloc_ctl::stats::resident::read().unwrap();
+    Mallinfo2 {
+        arena: resident,
+        uordblks: allocated,
+        fordblks: resident.saturating_sub(allocated),
+        ..Default::default()
+    }
+}
+
 fn rss_kib() -> u64 {
     std::fs::read_to_string("/proc/self/status")
         .unwrap()
@@ -185,7 +204,7 @@ async fn run(dir: &Path, mins: u64, every: u64) {
             server.settle_identical_heads(*id).await.unwrap();
         }
         let pass = t.elapsed().as_millis();
-        let m = unsafe { mallinfo2() };
+        let m = je_stats();
         println!(
             "{},{},{},{},{},{},{},{},{},{},{}",
             start.elapsed().as_secs(),
