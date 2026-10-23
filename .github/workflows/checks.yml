@@ -89,9 +89,13 @@ on:
   schedule:
     - cron: "17 10 * * *"
 
+# A PR's new push supersedes its old run. A push to main or release/v*
+# never cancels a running full suite: it waits as the one pending run, so
+# every run that starts finishes and proves its commit (`release-tag`
+# needs a green full suite on the exact commit it tags).
 concurrency:
   group: checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'run' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NIX_DEV: nix develop --accept-flake-config .#ci -c
