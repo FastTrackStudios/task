@@ -328,7 +328,8 @@ the working copy on a machine comes from the Files daemon, not from streaming
 A session and its media are one unit. Declare the project's work in the
 `capabilities:` list of the `project.md` at the top of the root
 (`music-production` for REAPER and Pro Tools, `video-production` for
-Resolve): that page travels with the root, and it is what makes `.rpp` a
+Resolve, `live-performance` for a live set — Ableton Live, MainStage;
+a live song that is also recorded declares both music and live): that page travels with the root, and it is what makes `.rpp` a
 session and `Media/` a tool directory on every machine that syncs it. A
 machine then selects one session by pinning its file
 (`SyncServiceClient::pin(root, vec![session], true)`), or every session by

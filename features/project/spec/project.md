@@ -10,7 +10,7 @@ Four ideas, deliberately not collapsed into one `project_type`:
 
 | | Question | Cardinality |
 |---|---|---|
-| **Capability** | what work happens here | a set — `music-production`, `video-production` |
+| **Capability** | what work happens here | a set — `music-production`, `video-production`, `live-performance` |
 | **Form** | what this thing *is* | one — `song`, `album`, `concert`, … |
 | **Part** | a unit of the work | many, and **not** a project unless promoted |
 | **Nesting** | what it belongs to | one parent |

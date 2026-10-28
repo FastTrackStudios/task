@@ -78,6 +78,10 @@ fn capability_patterns(capability: Capability) -> &'static [&'static str] {
             "*.pek",
             "*.cfa",
         ],
+        // Ableton Live's per-sample analysis (warp markers, overview),
+        // rebuilt on demand — the same file music production drops, and
+        // dropped here too because a live set need not declare music.
+        Capability::LivePerformance => &["*.asd"],
     }
 }
 

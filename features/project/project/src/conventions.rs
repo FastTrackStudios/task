@@ -62,6 +62,7 @@ pub fn convention_of(capability: Capability) -> Convention {
     match capability {
         Capability::MusicProduction => Convention::MusicProduction,
         Capability::VideoProduction => Convention::VideoProduction,
+        Capability::LivePerformance => Convention::LivePerformance,
     }
 }
 
@@ -123,7 +124,11 @@ mod tests {
         // so this is written out: the point is that adding a variant
         // there makes this list fail to compile as non-exhaustive, and
         // the reader has to come here and decide.
-        for convention in [Convention::MusicProduction, Convention::VideoProduction] {
+        for convention in [
+            Convention::MusicProduction,
+            Convention::VideoProduction,
+            Convention::LivePerformance,
+        ] {
             assert!(
                 declared.contains(&convention),
                 "`files_domain` knows a capability that no project can \
@@ -132,7 +137,7 @@ mod tests {
         }
         assert_eq!(
             declared.len(),
-            2,
+            3,
             "a capability was added to `project_proto` without a \
              convention in `files_domain`"
         );
@@ -153,6 +158,8 @@ mod tests {
             "MUSIC_production",
             " video-production ",
             "video_production",
+            "live-performance",
+            "Live_Performance",
             "keyflow",
             "session",
             "",

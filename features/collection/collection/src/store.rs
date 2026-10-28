@@ -646,6 +646,78 @@ mod tests {
         assert!(matches!(s.add_item(p), Err(CollectionError::BadRequest(_))));
     }
 
+    /// A setlist references whole sessions — projects, by their path on
+    /// the Projects tier, nested ones included — beside the songs it
+    /// streams, and keeps them through every edit and a reopen: add,
+    /// insert after a project, reorder, a whole-list save at its
+    /// revision, and the same project twice is refused like a song.
+    #[test]
+    fn a_setlist_holds_projects_beside_songs() {
+        let path = std::env::temp_dir().join(format!("col-{}.jsonl", uuid::Uuid::new_v4()));
+        let s = Store::open(&path);
+        let set = s
+            .create(
+                "acme".into(),
+                "Sunday".into(),
+                CollectionKind::new("setlist"),
+            )
+            .unwrap();
+        let project = |p: &str| NodeRef::new(NodeKind::Project, p);
+        let opener = project("church/hsm/opener");
+        let at = |node: NodeRef, after: Option<NodeRef>| Placement {
+            collection_id: set.id.clone(),
+            node,
+            after,
+        };
+
+        s.add_item(at(NodeRef::song("hosanna"), None)).unwrap();
+        s.add_item(at(opener.clone(), None)).unwrap();
+        let c = s
+            .add_item(at(project("gratitude"), Some(opener.clone())))
+            .unwrap();
+        let tokens = |c: &Collection| -> Vec<String> {
+            c.items.iter().map(|it| it.node.to_token()).collect()
+        };
+        assert_eq!(
+            tokens(&c),
+            ["song:hosanna", "project:church/hsm/opener", "project:gratitude"]
+        );
+        assert!(matches!(
+            s.add_item(at(opener.clone(), None)),
+            Err(CollectionError::BadRequest(_))
+        ));
+
+        let c = s.reorder(at(opener.clone(), None)).unwrap();
+        assert_eq!(c.items[0].node, opener, "a project moves like a song");
+
+        let saved = s
+            .save(CollectionSave {
+                id: set.id.clone(),
+                revision: c.revision,
+                title: "Sunday".into(),
+                items: vec![
+                    project("gratitude"),
+                    NodeRef::song("hosanna"),
+                    opener.clone(),
+                ],
+            })
+            .unwrap();
+        assert_eq!(saved.revision, c.revision + 1);
+        assert_eq!(
+            tokens(&saved),
+            ["project:gratitude", "song:hosanna", "project:church/hsm/opener"]
+        );
+        // A token a client sends back resolves to the same project.
+        assert_eq!(
+            NodeRef::parse("project:church/hsm/opener"),
+            Some(opener.clone())
+        );
+
+        let re = Store::open(&path).get(&set.id).unwrap().unwrap();
+        assert_eq!(re, saved, "the projects survive a reopen, in order");
+        assert_eq!(re.items[2].node.kind, NodeKind::Project);
+    }
+
     fn coll(id: &str) -> NodeRef {
         NodeRef::new(NodeKind::Collection, id)
     }

@@ -221,6 +221,10 @@ pub enum Capability {
     MusicProduction,
     /// Footage, proxies, cuts, renders. Resolve and Premiere layouts.
     VideoProduction,
+    /// Playing it live: live sets, backing tracks, rigs and setlists.
+    /// Ableton Live and MainStage layouts. Beside `MusicProduction`,
+    /// not instead of it — a live song that is also recorded holds both.
+    LivePerformance,
 }
 
 impl Capability {
@@ -230,6 +234,7 @@ impl Capability {
         match self {
             Self::MusicProduction => "music-production",
             Self::VideoProduction => "video-production",
+            Self::LivePerformance => "live-performance",
         }
     }
 
@@ -240,6 +245,7 @@ impl Capability {
         match s.trim().to_ascii_lowercase().as_str() {
             "music-production" | "music_production" => Some(Self::MusicProduction),
             "video-production" | "video_production" => Some(Self::VideoProduction),
+            "live-performance" | "live_performance" => Some(Self::LivePerformance),
             // `session`, `signal`, `ignition` and `keyflow` used to
             // parse, and deliberately no longer do. A project whose
             // frontmatter still carries one is not silently dropped:
@@ -275,7 +281,11 @@ impl Capability {
     /// the point of the vocabulary being closed.
     #[must_use]
     pub fn all() -> &'static [Self] {
-        &[Self::MusicProduction, Self::VideoProduction]
+        &[
+            Self::MusicProduction,
+            Self::VideoProduction,
+            Self::LivePerformance,
+        ]
     }
 }
 
@@ -847,6 +857,46 @@ mod tests {
         for c in Capability::all() {
             assert_eq!(Capability::parse(c.as_str()), Some(*c));
         }
+    }
+
+    /// `live-performance` is in the vocabulary: it parses, it writes back
+    /// as itself, and it sits beside `music-production` rather than
+    /// replacing it — a live song that is also recorded holds both.
+    #[test]
+    fn live_performance_round_trips_beside_music_production() {
+        assert_eq!(
+            Capability::parse("live-performance"),
+            Some(Capability::LivePerformance)
+        );
+        assert_eq!(
+            Capability::parse(" Live_Performance "),
+            Some(Capability::LivePerformance)
+        );
+        assert_eq!(Capability::LivePerformance.to_string(), "live-performance");
+        assert!(Capability::all().contains(&Capability::LivePerformance));
+
+        let caps = Capabilities::from_names(["music-production", "live-performance"]);
+        assert!(caps.has(Capability::MusicProduction));
+        assert!(caps.has(Capability::LivePerformance));
+        assert!(caps.unrecognised.is_empty());
+        assert_eq!(
+            caps.to_names(),
+            vec!["music-production".to_owned(), "live-performance".to_owned()]
+        );
+
+        // Through serde, the way frontmatter carries it: a sequence of
+        // names out, the same set back in; a single name is a set of one.
+        let json = serde_json::to_string(&caps).unwrap();
+        assert_eq!(json, r#"["music-production","live-performance"]"#);
+        let back: Capabilities = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, caps);
+        let one: Capabilities = serde_json::from_str(r#""live-performance""#).unwrap();
+        assert_eq!(one.held, vec![Capability::LivePerformance]);
+        // The enum's own serde spelling is the frontmatter spelling.
+        assert_eq!(
+            serde_json::to_string(&Capability::LivePerformance).unwrap(),
+            r#""live-performance""#
+        );
     }
 
     /// An unrecognised name is kept as text, not turned into a

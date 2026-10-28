@@ -45,13 +45,19 @@ use std::collections::BTreeMap;
 pub enum Capability {
     MusicProduction,
     VideoProduction,
+    /// Live sets, backing tracks, rigs. Ableton Live and MainStage.
+    LivePerformance,
 }
 
 impl Capability {
     /// Every capability there is.
     #[must_use]
     pub fn all() -> &'static [Self] {
-        &[Self::MusicProduction, Self::VideoProduction]
+        &[
+            Self::MusicProduction,
+            Self::VideoProduction,
+            Self::LivePerformance,
+        ]
     }
 
     /// The declaration's spelling — `capabilities: [music-production]`.
@@ -60,6 +66,7 @@ impl Capability {
         match self {
             Self::MusicProduction => "music-production",
             Self::VideoProduction => "video-production",
+            Self::LivePerformance => "live-performance",
         }
     }
 
@@ -72,6 +79,7 @@ impl Capability {
         match s.trim().to_ascii_lowercase().as_str() {
             "music-production" | "music_production" => Some(Self::MusicProduction),
             "video-production" | "video_production" => Some(Self::VideoProduction),
+            "live-performance" | "live_performance" => Some(Self::LivePerformance),
             _ => None,
         }
     }
@@ -197,6 +205,8 @@ fn session_extensions_for(capability: Capability) -> &'static [&'static str] {
         Capability::MusicProduction => &["rpp", "ptx", "ptf", "pts"],
         // DaVinci Resolve's exported project; Premiere.
         Capability::VideoProduction => &["drp", "prproj"],
+        // Ableton Live's set; MainStage's concert.
+        Capability::LivePerformance => &["als", "concert"],
     }
 }
 
@@ -390,10 +400,25 @@ const RESOLVE: &[ToolDir] = &[
     },
 ];
 
+/// Ableton Live — every Live Set's project folder carries these.
+const ABLETON_LIVE: &[ToolDir] = &[
+    ToolDir {
+        name: "samples",
+        facet: "sessions",
+        atomic: true,
+    },
+    ToolDir {
+        name: "backup",
+        facet: "session-backups",
+        atomic: false,
+    },
+];
+
 fn layouts_for(capability: Capability) -> &'static [&'static [ToolDir]] {
     match capability {
         Capability::MusicProduction => &[PRO_TOOLS, REAPER, LOGIC],
         Capability::VideoProduction => &[RESOLVE],
+        Capability::LivePerformance => &[ABLETON_LIVE],
     }
 }
 
@@ -601,6 +626,28 @@ mod tests {
         let mut both = music();
         both.set_capabilities([Capability::MusicProduction, Capability::VideoProduction]);
         assert_eq!(both.resolve("Proxies").facet, Some(Facet::new("proxies")));
+    }
+
+    /// Live performance brings Ableton Live's layout and its set file,
+    /// and every capability has a convention set to bring (ADR 0004's
+    /// test of a member: kinds of work, not application names).
+    #[test]
+    fn live_performance_brings_ableton_lives_layout() {
+        let live = FacetMap::new([Capability::LivePerformance]);
+        assert_eq!(live.resolve("Samples").facet, Some(Facet::new("sessions")));
+        assert!(live.resolve("Samples").atomic);
+        assert_eq!(
+            live.resolve("Backup").facet,
+            Some(Facet::new("session-backups"))
+        );
+        assert!(live.is_session("Sets/Sunday.als"));
+        assert!(!live.is_session("Song.rpp"), "REAPER is music production's");
+        assert_eq!(music().resolve("Samples").source, Source::Unmapped);
+        for c in Capability::all() {
+            assert!(!layouts_for(*c).is_empty(), "{c:?} has no tool layout");
+            assert!(!session_extensions_for(*c).is_empty(), "{c:?}");
+            assert_eq!(Capability::parse(c.as_str()), Some(*c));
+        }
     }
 
     #[test]

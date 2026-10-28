@@ -319,6 +319,30 @@ mod tests {
         );
     }
 
+    /// A live song's page — `music-production` and `live-performance` —
+    /// survives a save as both, in the order written.
+    #[test]
+    fn live_performance_survives_a_save_beside_music_production() {
+        let mut p = crate::parse_str(
+            "Projects/song.md",
+            "song",
+            "---\ntype: project\ntitle: Gratitude\ncapabilities: [music-production, live-performance]\n---\n",
+        )
+        .expect("parses");
+        p.id = Uuid::new_v4();
+        let both = vec![
+            crate::Capability::MusicProduction,
+            crate::Capability::LivePerformance,
+        ];
+        assert_eq!(p.capabilities.held, both);
+        assert!(p.capabilities.unrecognised.is_empty());
+
+        let raw = serialize_project(&p).expect("serialize");
+        assert!(raw.contains("live-performance"), "{raw}");
+        let back = crate::parse_str("Projects/song.md", "song", &raw).expect("re-parse");
+        assert_eq!(back.capabilities.held, both);
+    }
+
     /// A `projectType` nobody can interpret is left exactly as written.
     ///
     /// Dropping it would destroy the only record of what its author

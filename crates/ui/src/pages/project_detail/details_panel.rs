@@ -64,6 +64,8 @@ pub(super) fn DetailsPanel(
                     DetailRow { label: "Lead".to_string(), value: p.lead.clone() }
                 }
                 DetailRow { label: "Due".to_string(), value: due_label(p.target_date) }
+                // A music session opens in Studio, one click away.
+                super::studio_link::StudioLinkRow { org: slug.clone(), project: p.clone() }
                 // Editable project type / template.
                 div { class: "flex items-center justify-between gap-3 text-sm",
                     span { class: "shrink-0 text-muted-foreground", "Type" }

@@ -17,6 +17,7 @@ mod active;
 mod budget;
 mod deliverable;
 mod details_panel;
+mod studio_link;
 mod parts;
 
 use agent_proto::session::{Session as AgentSession, SessionStatus as AgentStatus};
