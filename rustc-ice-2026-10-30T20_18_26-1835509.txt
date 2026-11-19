@@ -1,0 +1,142 @@
+
+
+rustc version: 1.101.0-nightly (7189d39d9 2026-10-22)
+platform: x86_64-unknown-linux-gnuthread 'opt bz95izl7t25q2ekg979lxoiuf' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/bz95izl7t25q2ekg979lxoiuf.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt buyr399305lu1gthlncv3awln' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/buyr399305lu1gthlncv3awln.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+thread 'opt bb9paui4uk7uw84mzbbfn2qt8' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/bb9paui4uk7uw84mzbbfn2qt8.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt e0d1wdgore838zuefuece4z7b' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/e0d1wdgore838zuefuece4z7b.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt 8b81bcp1mj2pszgqk1ld2dm7j' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/8b81bcp1mj2pszgqk1ld2dm7j.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt 2epb6fx37na46nrchvoq7wl9n' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/2epb6fx37na46nrchvoq7wl9n.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt aoxukve6mxzqd47o8vdhcp74z' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/aoxukve6mxzqd47o8vdhcp74z.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'opt 4oq074su34njkz9c8e1itz77y' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:853:21:
+Error writing pre-lto-bitcode file `/run/media/Development/task-wt/otel-console/target/debug/incremental/finance_proto-2uexlhu06dq4v/s-hnpcomwahv-1q7g7dz-working/4oq074su34njkz9c8e1itz77y.pre-lto.bc`: No space left on device (os error 28)
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
+   2:     0x7ffff33c552a - std[bddba7334e77811a]::panicking::update_hook::<alloc[a3abe474fdb41e63]::boxed::Box<rustc_driver_impl[2c3aba957a68a66e]::install_ice_hook::{closure#1}>>::{closure#0}
+   3:     0x7ffff4613c32 - std[bddba7334e77811a]::panicking::panic_with_hook
+   4:     0x7ffff45f0af2 - std[bddba7334e77811a]::panicking::panic_handler::{closure#0}
+   5:     0x7ffff45e9169 - std[bddba7334e77811a]::sys::backtrace::__rust_end_short_backtrace::<std[bddba7334e77811a]::panicking::panic_handler::{closure#0}, !>
+   6:     0x7ffff45f281d - __rustc[a683c6b179a2359a]::rust_begin_unwind
+   7:     0x7ffff0ff0a0c - core[77e7fbcbe9590806]::panicking::panic_fmt
+   8:     0x7ffff5f3f34b - std[bddba7334e77811a]::sys::backtrace::__rust_begin_short_backtrace::<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>
+   9:     0x7ffff5f3e6af - <std[bddba7334e77811a]::thread::lifecycle::spawn_unchecked<rustc_codegen_ssa[30fbc4193a235c41]::back::write::spawn_work<rustc_codegen_llvm[45381454d4e87d5b]::back::llvm_backend::LlvmCodegenBackend>::{closure#2}, ()>::{closure#1} as core[77e7fbcbe9590806]::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}
+  10:     0x7ffff5f37b5d - <std[bddba7334e77811a]::sys::thread::unix::Thread>::new::thread_start
+  11:     0x7fffeee9dd53 - start_thread
+  12:     0x7fffeef2563c - __clone3
+  13:                0x0 - <unknown>
+thread 'coordinator' panicked at /rustc-dev/7189d39d9ce936881b8132c6addeaf3e295cd455/compiler/rustc_codegen_ssa/src/back/write.rs:1704:29:
+worker thread panicked
+stack backtrace:
+   0:     0x7ffff45fda15 - <std[bddba7334e77811a]::backtrace::Backtrace>::create
+   1:     0x7ffff45fd965 - <std[bddba7334e77811a]::backtrace::Backtrace>::force_capture
