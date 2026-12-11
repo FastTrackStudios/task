@@ -259,6 +259,7 @@ impl Resolution {
 
 /// What the time zone database knows. Everything that crosses a day asks
 /// here, so a `no_std` contract needs no database of its own.
+// conformance:none. An implementor adapts a time zone database and the time crate's own tests hold its rules; a screen's clock hands the same answers on.
 pub trait Zones {
     /// The offset `zone` has at `at`; none when the zone is not known.
     fn offset_at(&self, zone: &Zone, at: Instant) -> Option<Offset>;

@@ -155,6 +155,7 @@ pub struct Failed {
 
 /// Where writes go: the five stores. An assembly implements it over the
 /// services; a test over plain values.
+// conformance:none. A sink only forwards each write to a store, and each store has its own suite; what a sink must do is the order and the stop at the first refusal that `carry_out` tests.
 pub trait Sink {
     fn write(&mut self, write: &Write) -> Result<(), WriteError>;
 }
