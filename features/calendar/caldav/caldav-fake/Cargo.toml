@@ -1,0 +1,20 @@
+[package]
+name = "caldav-fake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A CalDAV server in memory for tests: it refuses stale ETags, lists changes by sync token, and answers over HTTP shapes or directly"
+
+[package.metadata.style]
+kind = "fake"
+
+[dependencies]
+caldav.workspace = true
+caldav-wire.workspace = true
+ical.workspace = true
+event.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+caldav-conformance.workspace = true

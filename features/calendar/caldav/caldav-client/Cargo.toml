@@ -1,0 +1,27 @@
+[package]
+name = "caldav-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Another calendar's CalDAV server, as events: discovery, pulls by sync token or ETag, writes with If-Match, over reqwest and rustls"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+caldav.workspace = true
+caldav-wire.workspace = true
+ical.workspace = true
+event.workspace = true
+time.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+# rustls, with the platform's certificate store. Nothing here is a network
+# test: the transport is a trait, and tests answer it from the fake or a tape.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+caldav-fake.workspace = true
+caldav-conformance.workspace = true
+event-fake.workspace = true
+futures-executor = "0.3"

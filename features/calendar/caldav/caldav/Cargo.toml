@@ -1,0 +1,27 @@
+[package]
+name = "caldav"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Syncing an outside calendar account over CalDAV: the account record, what a server offers, and the rule for how its changes and Task's meet"
+
+[package.metadata.style]
+kind = "contract"
+
+[features]
+# `FakeRemote` and `FakeAccounts`, for other crates' tests.
+fake = ["architect/fake"]
+
+[dependencies]
+time.workspace = true
+event.workspace = true
+architect.workspace = true
+serde.workspace = true
+schemars.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+link.workspace = true
+architect = { workspace = true, features = ["fake"] }
+serde_json.workspace = true

@@ -34,6 +34,12 @@ contract-allow = ["architect", "schemars", "serde", "thiserror"]
 
 [workspace.dependencies]
 # ── our crates: `cargo xtask new` adds each one here, in order ──
+caldav = { path = "features/calendar/caldav/caldav" }
+caldav-client = { path = "features/calendar/caldav/caldav-client" }
+caldav-conformance = { path = "features/calendar/caldav/caldav-conformance" }
+caldav-fake = { path = "features/calendar/caldav/caldav-fake" }
+caldav-server = { path = "features/calendar/caldav-server/caldav-server" }
+caldav-wire = { path = "features/calendar/caldav/caldav-wire" }
 capture = { path = "features/inbox/capture/capture" }
 capture-conformance = { path = "features/inbox/capture/capture-conformance" }
 capture-document = { path = "features/inbox/capture/capture-document" }
@@ -45,6 +51,7 @@ event = { path = "features/calendar/event/event" }
 event-conformance = { path = "features/calendar/event/event-conformance" }
 event-document = { path = "features/calendar/event/event-document" }
 event-fake = { path = "features/calendar/event/event-fake" }
+ical = { path = "features/calendar/ical/ical" }
 link = { path = "foundation/link" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
