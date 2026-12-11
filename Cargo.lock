@@ -2356,6 +2356,20 @@ dependencies = [
 [[package]]
 name = "timer-view"
 version = "26.12.0"
+dependencies = [
+ "dioxus",
+ "dioxus-ssr",
+ "kit",
+ "lucide-dioxus",
+ "project",
+ "project-fake",
+ "time",
+ "time-report",
+ "timer",
+ "timer-fake",
+ "todo",
+ "todo-fake",
+]
 
 [[package]]
 name = "tinystr"
