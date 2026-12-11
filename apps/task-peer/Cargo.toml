@@ -4,11 +4,24 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "TODO: what a person would call it, in one line"
+description = "The always-on Task peer: serves a person's calendar to their phones and Task to their agents, syncs outside calendars, and raises reminders"
 
 [package.metadata.style]
 kind = "app"
 
+[[bin]]
+name = "task-peer"
+path = "src/main.rs"
+
 [dependencies]
+peer-config.workspace = true
+task-peer-assembly.workspace = true
+# The listener and the loops; the routes are the assembly's.
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "time", "macros"] }
 # Where spans and metrics go: one setup function, called first in `main`.
 telemetry = { workspace = true, features = ["setup"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

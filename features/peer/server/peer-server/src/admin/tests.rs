@@ -224,3 +224,13 @@ fn what_is_not_done_from_a_shell_says_so() {
 fn the_system_gives_different_bytes_each_time() {
     assert_ne!(system_random(), system_random());
 }
+
+#[test]
+fn only_the_account_commands_wait_for_the_documents() {
+    let of = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        needs_accounts(&parse(&args).expect("a command").command)
+    };
+    assert!(of(&["caldav", "list"]) && of(&["caldav", "sync"]) && of(&["caldav", "remove", "x"]));
+    assert!(!of(&["app-password", "list"]) && !of(&["app-password", "add", "x"]) && !of(&["serve"]));
+}

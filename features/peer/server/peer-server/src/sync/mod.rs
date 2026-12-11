@@ -66,6 +66,33 @@ pub async fn round<S: Syncer>(syncer: &S, clock: &dyn Clock) -> Vec<(AccountId, 
     done
 }
 
+/// What a round came to, one line to an account, for a person's terminal.
+pub fn describe(done: &[(AccountId, Result<Summary, String>)]) -> String {
+    if done.is_empty() {
+        return "no outside calendar accounts\n".to_string();
+    }
+    let mut out = String::new();
+    for (id, result) in done {
+        match result {
+            Ok(done) => {
+                out.push_str(&format!(
+                    "{id}: {} calendars, {} new, {} changed, {} sent, {} removed, {} conflicts, {} problems{}\n",
+                    done.calendars,
+                    done.created,
+                    done.updated,
+                    done.pushed,
+                    done.deleted,
+                    done.conflicts,
+                    done.problems,
+                    done.stopped.as_ref().map_or(String::new(), |why| format!("; stopped: {why}")),
+                ));
+            }
+            Err(why) => out.push_str(&format!("{id}: not synced: {why}\n")),
+        }
+    }
+    out
+}
+
 /// A round every `every`, the first at once, for as long as the program runs.
 pub async fn run<S: Syncer>(syncer: Arc<S>, clock: Arc<dyn Clock>, every: Duration) {
     let mut interval = tokio::time::interval(every);

@@ -4,9 +4,36 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "TODO: what a person would call it, in one line"
+description = "The always-on Task peer, built: Task's live services plus the CalDAV and MCP routes, the outside-calendar sync and the reminder clock"
 
 [package.metadata.style]
 kind = "assembly"
 
 [dependencies]
+architect = { workspace = true, features = ["tracing"] }
+architect-mcp.workspace = true
+caldav.workspace = true
+caldav-client.workspace = true
+caldav-document.workspace = true
+caldav-server.workspace = true
+caldav-wire.workspace = true
+commands.workspace = true
+document-items.workspace = true
+drive-documents.workspace = true
+event.workspace = true
+peer-config.workspace = true
+peer-server.workspace = true
+people.workspace = true
+reminder.workspace = true
+task-assembly.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+time.workspace = true
+tracing.workspace = true
+zone-database.workspace = true
+axum = { version = "0.8", default-features = false }
+
+[dev-dependencies]
+caldav-fake.workspace = true
+capture.workspace = true
+futures-executor = "0.3"
+event-fake.workspace = true

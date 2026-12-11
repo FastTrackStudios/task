@@ -269,5 +269,36 @@ pub fn system_random() -> [u8; 16] {
     bytes
 }
 
+/// Whether `command` reads or writes the account records (so it needs Drive's
+/// documents) and not only the secrets file.
+pub fn needs_accounts(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::AppPasswordAdd { .. } | Command::AppPasswordList | Command::AppPasswordRemove { .. } | Command::Serve | Command::Help
+    )
+}
+
+/// No account records at all: for the commands that don't use them, so they
+/// don't wait for Drive.
+pub struct NoAccounts;
+
+impl Accounts for NoAccounts {
+    fn list(&self) -> Vec<Account> {
+        Vec::new()
+    }
+
+    fn get(&self, _: AccountId) -> Option<Account> {
+        None
+    }
+
+    fn put(&self, _: Account) -> Result<(), AccountError> {
+        Err(AccountError::Invalid)
+    }
+
+    fn remove(&self, id: AccountId) -> Result<(), AccountError> {
+        Err(AccountError::NoSuchAccount { id })
+    }
+}
+
 #[cfg(test)]
 mod tests;

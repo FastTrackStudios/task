@@ -1,0 +1,32 @@
+# /etc/systemd/system/task-peer.service
+[Unit]
+Description=Task peer (always-on CalDAV, MCP, sync and reminders)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=task-peer
+Group=task-peer
+ExecStart=/usr/local/bin/task-peer serve
+Environment=TASK_PEER_CONFIG=/etc/task-peer/config.toml
+Environment=OTEL_SDK_DISABLED=true
+Restart=on-failure
+RestartSec=5
+# The files it owns: the data dir only.
+StateDirectory=task-peer
+StateDirectoryMode=0700
+UMask=0077
+# Hardening: it needs the network and its own folder, nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

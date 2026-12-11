@@ -45,3 +45,25 @@ fn a_round_syncs_every_account_and_one_that_fails_does_not_stop_the_others() {
         "each is synced at the clock's time"
     );
 }
+
+#[test]
+fn a_round_is_told_a_line_to_an_account_and_the_failed_one_says_why() {
+    let done = vec![
+        (
+            AccountId("church".into()),
+            Ok(Summary {
+                calendars: 2,
+                created: 3,
+                stopped: Some("the server refused the sign-in".into()),
+                ..Summary::default()
+            }),
+        ),
+        (AccountId("band".into()), Err("no credential is kept".into())),
+    ];
+    assert_eq!(
+        describe(&done),
+        "church: 2 calendars, 3 new, 0 changed, 0 sent, 0 removed, 0 conflicts, 0 problems; stopped: the server refused the sign-in\n\
+         band: not synced: no credential is kept\n"
+    );
+    assert_eq!(describe(&[]), "no outside calendar accounts\n");
+}

@@ -1,1 +1,230 @@
-//! TODO: what this builds. It names implementations and wires them: no logic.
+//! The always-on Task peer, built.
+//!
+//! [`connect`] opens Task's live services over Drive (with the IANA zone
+//! database, so a weekly event keeps its hour across a change of clocks) and
+//! the two documents only the peer reads: the outside calendar accounts and
+//! the reminders. [`peer`] makes the routes and the three loops that run for
+//! as long as the program does: the issuer's keys kept fresh, the outside
+//! calendars synced, the reminder clock. It only names and wires; what each
+//! does is in `peer-server`.
+
+mod sync;
+use sync::CaldavSyncer;
+
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use architect::Traced;
+use architect_mcp::Server;
+use axum::Router;
+use caldav::AccountsRef;
+use caldav_document::AccountDocument;
+use caldav_server::{Shown, TaskStore};
+use commands::{Env, mcp::Commands};
+use document_items::DocumentSource;
+use drive_documents::keep_copies_in;
+use peer_config::{Command, Config};
+use peer_server::{
+    admin::{AdminError, NoAccounts, Setting, needs_accounts, run as run_admin, system_random},
+    auth::Authenticator,
+    clock::{Clock, SystemClock, Watched, every, tick},
+    files::{FileError, SharedSecrets},
+    keys::{HttpFetch, KeyCache, keep_fresh},
+    router::{Parts, router},
+    sync::{Syncer, describe, round, run},
+};
+use people::Creator;
+use reminder::{RemindersRef, Rules};
+use task_assembly::{Live, Options, Services, live_with_zones, reminders};
+use time::{Duration as Span, Instant, Zone, Zones};
+use zone_database::ZoneDatabase;
+
+
+/// What the peer's own part of the program is told, to say what is wrong.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("the secrets file: {0}")]
+    Secrets(#[from] FileError),
+    #[error("the zone {0} is not one the time zone database has")]
+    Zone(String),
+    #[error("the issuer's keys can't be fetched from here: {0}")]
+    Fetch(String),
+    #[error("the outside calendars can't be reached from here: {0}")]
+    Transport(String),
+}
+
+/// The peer's connection to Drive, and what is read through it.
+pub struct Connection {
+    pub live: Live,
+    pub services: Services,
+    pub accounts: AccountsRef,
+    pub reminders: RemindersRef,
+}
+
+/// Connect to the node `config` names. Returns at once, with this computer's
+/// own copies; the node's changes arrive as they come.
+///
+/// # Errors
+///
+/// [`StartError::Zone`] when the configured zone isn't in the database.
+pub fn connect(config: &Config, token: Option<String>) -> Result<Connection, StartError> {
+    if !ZoneDatabase.knows(&Zone::new(config.zone.clone())) {
+        return Err(StartError::Zone(config.zone.clone()));
+    }
+    // The client's folder is one for the whole process: before connecting.
+    keep_copies_in(&config.documents_dir());
+    let live = live_with_zones(
+        Options {
+            org: config.org.clone(),
+            node: config.drive.node.clone(),
+            token,
+        },
+        ZoneDatabase,
+    );
+    let source: Arc<dyn DocumentSource> = live.source();
+    Ok(Connection {
+        services: live.services.clone(),
+        accounts: Arc::new(Traced(AccountDocument::new(source.open(caldav_document::NAME)))),
+        reminders: reminders(&*source),
+        live,
+    })
+}
+
+/// A loop that runs for as long as the program does.
+pub type Background = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// The routes, and what runs beside them.
+pub struct Peer {
+    pub router: Router,
+    pub background: Vec<Background>,
+}
+
+/// What `task-peer caldav …` and `task-peer app-password …` print. The
+/// account commands need a [`Connection`] (the records are Task's documents);
+/// the app-password ones don't. `secret` reads standard input.
+///
+/// # Errors
+///
+/// [`AdminError`] when it can't be done.
+pub fn admin(
+    command: &Command,
+    config: &Config,
+    connection: Option<&Connection>,
+    secret: impl FnOnce() -> std::io::Result<String>,
+) -> Result<String, AdminError> {
+    let setting = Setting {
+        secrets_file: &config.credentials_file,
+    };
+    match connection {
+        Some(connection) => run_admin(command, &connection.accounts, &setting, secret, system_random),
+        None => run_admin(command, &NoAccounts, &setting, secret, system_random),
+    }
+}
+
+/// `task-peer caldav sync [id]`: a round now, and what it came to.
+///
+/// # Errors
+///
+/// [`StartError`] for a secrets file that can't be read or a TLS setup that
+/// can't be made.
+pub async fn sync_now(config: &Config, connection: &Connection, only: Option<&str>) -> Result<String, StartError> {
+    let syncer = caldav_syncer(config, connection)?;
+    let mut done = round(&syncer, &SystemClock).await;
+    if let Some(only) = only {
+        done.retain(|(id, _)| id.0 == only);
+        if done.is_empty() {
+            return Ok(format!("no account {only}\n"));
+        }
+    }
+    Ok(describe(&done))
+}
+
+/// The same, for the commands to see whether they need Drive.
+pub fn needs_documents(command: &Command) -> bool {
+    needs_accounts(command)
+}
+
+fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer, StartError> {
+    Ok(CaldavSyncer::new(
+        connection.accounts.clone(),
+        connection.services.events.clone(),
+        Arc::new(SharedSecrets::open(&config.credentials_file)?),
+        || caldav_client::ReqwestTransport::new().map_err(|why| why.to_string()),
+        ZoneDatabase,
+    ))
+}
+
+fn now() -> Instant {
+    SystemClock.now()
+}
+
+/// The routes and loops of the peer `config` describes, over `connection`.
+///
+/// # Errors
+///
+/// [`StartError`] for a secrets file that can't be read, or a TLS setup that
+/// can't be made.
+pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError> {
+    let zone = Zone::new(config.zone.clone());
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let secrets = Arc::new(SharedSecrets::open(&config.credentials_file)?);
+    let keys = Arc::new(KeyCache::from_file(&config.issuer_keys_file()));
+    let auth = Arc::new(Authenticator::new(&config.org, &config.owner, &config.issuer, secrets.clone(), keys.clone(), clock.clone()));
+
+    let store = TaskStore::new(connection.services.events.clone(), ZoneDatabase, now)
+        .shown(Shown::default())
+        .floating(zone.clone());
+    let commands = Commands::new((&connection.services).into(), {
+        let (zone, creator) = (zone.clone(), Creator::new(&format!("user:{}", config.owner), &config.owner));
+        Arc::new(move || {
+            let now = now();
+            Env {
+                now,
+                zone: ZoneDatabase.offset_at(&zone, now).map_or_else(Zone::utc, Zone::fixed),
+                creator: creator.clone(),
+            }
+        })
+    });
+    let mcp = Arc::new(Server::new("task-peer", env!("CARGO_PKG_VERSION"), Arc::new(commands)));
+    let live = connection.live.clone();
+    let router = router(Parts {
+        org: config.org.clone(),
+        store: Arc::new(store),
+        mcp,
+        auth,
+        web: config.web.dir.clone(),
+        online: Arc::new(move || live.online()),
+    });
+
+    let fetch = HttpFetch::new(&config.issuer).map_err(StartError::Fetch)?;
+    let syncer = Arc::new(caldav_syncer(config, connection)?);
+    let rules = Rules {
+        event_lead: Span::minutes(config.reminders.event_lead_minutes),
+        event_grace: Span::minutes(config.reminders.event_grace_minutes),
+        timer_limit: Span(config.reminders.timer_limit_hours * 3600),
+    };
+    let watching = connection.services.clone();
+    let reminders = connection.reminders.clone();
+    let look = move || {
+        let watched = Watched {
+            captures: &watching.captures,
+            events: &watching.events,
+            timers: &watching.timers,
+            reminders: &reminders,
+        };
+        let done = tick(&watched, now(), &zone, &ZoneDatabase, &rules);
+        if done.raised + done.pruned > 0 || !done.refused.is_empty() {
+            tracing::info!(reminders.raised = done.raised, reminders.pruned = done.pruned, reminders.refused = done.refused.len(), "the reminder clock wrote");
+        }
+    };
+    Ok(Peer {
+        router,
+        background: vec![
+            Box::pin(keep_fresh(keys, fetch, Some(config.issuer_keys_file()))),
+            Box::pin(run(syncer, clock, Duration::from_secs(config.sync.every_seconds))),
+            Box::pin(every(Duration::from_secs(config.reminders.check_every_seconds), look)),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests;
