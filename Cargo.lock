@@ -101,6 +101,17 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 [[package]]
 name = "calendar-view"
 version = "26.12.0"
+dependencies = [
+ "dioxus",
+ "dioxus-ssr",
+ "event",
+ "event-fake",
+ "kit",
+ "lucide-dioxus",
+ "time",
+ "todo",
+ "todo-fake",
+]
 
 [[package]]
 name = "capture"
