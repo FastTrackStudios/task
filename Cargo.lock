@@ -2383,6 +2383,22 @@ dependencies = [
 [[package]]
 name = "today-view"
 version = "26.12.0"
+dependencies = [
+ "capture",
+ "capture-fake",
+ "dioxus",
+ "dioxus-ssr",
+ "event",
+ "event-fake",
+ "kit",
+ "lucide-dioxus",
+ "time",
+ "timer",
+ "timer-fake",
+ "today",
+ "todo",
+ "todo-fake",
+]
 
 [[package]]
 name = "todo"

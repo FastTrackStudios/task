@@ -4,9 +4,25 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "TODO: what a person would call it, in one line"
+description = "Today: what is due now with overdue loudest, what I am waiting on, the clock that is running, and today's events"
 
 [package.metadata.style]
 kind = "ui"
 
 [dependencies]
+kit.workspace = true
+time.workspace = true
+todo.workspace = true
+timer.workspace = true
+capture.workspace = true
+event.workspace = true
+today.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+todo-fake.workspace = true
+timer-fake.workspace = true
+capture-fake.workspace = true
+event-fake.workspace = true
+dioxus-ssr.workspace = true
