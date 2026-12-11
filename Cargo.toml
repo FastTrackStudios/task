@@ -22,7 +22,7 @@ publish = false
 [workspace.metadata.style]
 folders = "features"
 # An implementation is used by assemblies only, so editing one recompiles at
-# most three crates (itself aside), recorded or not.
+# most four crates (itself aside), recorded or not.
 # 4, not Studio's 3: one assembly serves three programs (the app, the `task`
 # CLI, the always-on peer), so an implementation recompiles itself, the
 # assembly and those three apps, which is the guide's "itself, an assembly and
