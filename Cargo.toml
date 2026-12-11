@@ -13,7 +13,7 @@ members = ["foundation/*", "features/*/*/*", "apps/*", "xtask"]
 
 [workspace.package]
 # CalVer, like the tags (v26.10.8): year.month.patch.
-version = "26.12.1"
+version = "26.12.2"
 edition = "2024"
 rust-version = "1.99"
 publish = false

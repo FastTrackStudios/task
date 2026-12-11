@@ -14,6 +14,25 @@ const SESSION: &str = "task:session";
 const PENDING: &str = "task:sign-in";
 const DEVICE: &str = "task:device";
 
+/// Where one sign-in attempt waits while the page is at the issuer.
+fn pending_key(state: &str) -> String {
+    format!("{PENDING}:{state}")
+}
+
+/// Every attempt this page began: one came back, the others never will.
+fn forget_pending(storage: &Storage) {
+    let count = storage.length().unwrap_or(0);
+    let keys: Vec<String> = (0..count)
+        .filter_map(|at| storage.key(at).ok().flatten())
+        .filter(|key| key == PENDING || key.starts_with(&format!("{PENDING}:")))
+        .collect();
+    for key in keys {
+        // Storage refusing a removal leaves a stale attempt behind: harmless,
+        // since an answer is matched to its own attempt by state.
+        let _ = storage.remove_item(&key);
+    }
+}
+
 fn storage() -> Option<Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
@@ -181,7 +200,7 @@ pub async fn browser_sign_in(issuer: &Issuer, attempt: Attempt, node: &str) -> R
     // Kept before leaving: once the page navigates this one is gone.
     storage()
         .ok_or("this browser keeps nothing")?
-        .set_item(PENDING, &text)
+        .set_item(&pending_key(&attempt.state), &text)
         .map_err(|_| "this browser keeps nothing")?;
     open_url(&authorize_url(issuer, &redirect(), &attempt));
     Ok(Browser::Away)
@@ -190,9 +209,17 @@ pub async fn browser_sign_in(issuer: &Issuer, attempt: Attempt, node: &str) -> R
 /// What the page needs to finish a sign-in that began before it left: the
 /// code in the address, and what was kept. `None` when none was begun here.
 pub fn callback() -> Option<(Result<String, sign_in::CallbackError>, Issuer, Attempt, String, String)> {
-    let pending: Pending = serde_json::from_str(&storage()?.get_item(PENDING).ok().flatten()?).ok()?;
     let search = location()?.search().ok()?;
-    let _ = storage()?.remove_item(PENDING);
+    let storage = storage()?;
+    // The attempt the issuer answered, found by the `state` it sent back: a
+    // second click or another tab keeps its own, so none overwrites another.
+    // (Before 26.12.2 one attempt was kept under PENDING itself.)
+    let key = sign_in::callback_state(&search)
+        .map(|state| pending_key(&state))
+        .filter(|key| storage.get_item(key).ok().flatten().is_some())
+        .unwrap_or_else(|| PENDING.to_string());
+    let pending: Pending = serde_json::from_str(&storage.get_item(&key).ok().flatten()?).ok()?;
+    forget_pending(&storage);
     let outcome = sign_in::parse_callback(&search, Some(&pending.state));
     let attempt = Attempt {
         verifier: pending.verifier,

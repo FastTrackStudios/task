@@ -316,3 +316,11 @@ fn a_page_with_no_config_uses_its_own_origin_and_the_app_callback() {
     assert_eq!(parse_config(r#"{"drive": ""}"#), None);
     assert_eq!(parse_config(r#"{}"#), None);
 }
+
+#[test]
+fn the_state_an_answer_carries_names_its_attempt() {
+    assert_eq!(crate::callback_state("?code=c&state=ab12").as_deref(), Some("ab12"));
+    assert_eq!(crate::callback_state("?state=ab12&code=c").as_deref(), Some("ab12"));
+    assert_eq!(crate::callback_state("?code=c"), None);
+    assert_eq!(crate::callback_state("?code=c&state="), None);
+}

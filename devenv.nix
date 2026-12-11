@@ -42,7 +42,7 @@ in
     cargoHash = "sha256-j81sUf1m5yXU4FJfGj7GV+hdqVCV8mRmNb0QIsMCjqw=";
   };
 
-  packages = with pkgs; [ pkg-config ] ++ lib.optionals stdenv.isLinux webview;
+  packages = with pkgs; [ pkg-config gh ] ++ lib.optionals stdenv.isLinux webview;
 
   env = {
     # openssl-sys finds OpenSSL here (a reqwest with native-tls).
