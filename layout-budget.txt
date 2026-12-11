@@ -1,27 +1,33 @@
 # How many other crates recompile when each crate is edited.
 # Written by `cargo xtask layout --record`. A number here may only go up on purpose.
-   4 capture
+   0 calendar-view
+   7 capture
    1 capture-conformance
-   0 capture-fake
-   0 capture-parser
-   4 event
+   2 capture-fake
+   2 capture-parser
+   8 event
    1 event-conformance
-   0 event-fake
-   9 link
-   9 people
-   0 process
-   8 project
+   3 event-fake
+   0 inbox-view
+   5 kit
+  14 link
+  14 people
+   1 process
+  13 project
    1 project-conformance
-   0 project-fake
+   3 project-fake
    0 task
    1 telemetry
-  19 time
-   0 time-report
-   5 timer
+  25 time
+   1 time-report
+   9 timer
    1 timer-conformance
-   0 timer-fake
-   0 today
-   5 todo
+   4 timer-fake
+   0 timer-view
+   2 today
+   0 today-view
+  10 todo
    1 todo-conformance
-   0 todo-fake
+   5 todo-fake
+   0 todo-view
    0 xtask
