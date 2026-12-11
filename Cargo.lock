@@ -269,6 +269,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
@@ -281,6 +283,7 @@ dependencies = [
  "serde_path_to_error",
  "serde_urlencoded",
  "sync_wrapper",
+ "tokio",
  "tower",
  "tower-layer",
  "tower-service",
@@ -475,6 +478,16 @@ dependencies = [
  "caldav",
  "event",
  "futures-executor",
+ "time 26.12.0",
+]
+
+[[package]]
+name = "caldav-document"
+version = "26.12.0"
+dependencies = [
+ "caldav",
+ "caldav-conformance",
+ "document-items",
  "time 26.12.0",
 ]
 
@@ -732,6 +745,34 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "commands"
+version = "26.12.0"
+dependencies = [
+ "architect-mcp",
+ "architect-surface",
+ "capture",
+ "capture-fake",
+ "capture-parser",
+ "event",
+ "event-fake",
+ "people",
+ "process",
+ "project",
+ "project-fake",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time 26.12.0",
+ "time-report",
+ "timer",
+ "timer-fake",
+ "today",
+ "todo",
+ "todo-fake",
 ]
 
 [[package]]
@@ -2867,6 +2908,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range-header"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2899,6 +2946,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -3206,6 +3254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "issuer-token"
+version = "26.12.0"
+dependencies = [
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "itertools"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3260,6 +3318,48 @@ dependencies = [
  "libc",
  "system-deps",
 ]
+
+[[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jni"
@@ -4579,6 +4679,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "peer-config"
+version = "26.12.0"
+dependencies = [
+ "caldav",
+ "ring",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "peer-server"
+version = "26.12.0"
+dependencies = [
+ "architect-mcp",
+ "architect-surface",
+ "axum",
+ "caldav",
+ "caldav-fake",
+ "capture",
+ "capture-fake",
+ "event",
+ "event-fake",
+ "futures-executor",
+ "issuer-token",
+ "peer-config",
+ "people",
+ "reminder",
+ "reminder-fake",
+ "reqwest",
+ "ring",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time 26.12.0",
+ "timer",
+ "timer-fake",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+]
+
+[[package]]
 name = "people"
 version = "26.12.0"
 dependencies = [
@@ -4703,6 +4847,15 @@ name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "postcard"
@@ -5212,6 +5365,54 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "reminder"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "capture",
+ "event",
+ "people",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time 26.12.0",
+ "timer",
+]
+
+[[package]]
+name = "reminder-conformance"
+version = "26.12.0"
+dependencies = [
+ "futures-util",
+ "reminder",
+ "time 26.12.0",
+]
+
+[[package]]
+name = "reminder-document"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "document-items",
+ "futures-util",
+ "reminder",
+ "reminder-conformance",
+ "time 26.12.0",
+]
+
+[[package]]
+name = "reminder-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "reminder",
+ "reminder-conformance",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5707,6 +5908,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6099,7 +6309,7 @@ dependencies = [
  "cfg-expr",
  "heck 0.5.0",
  "pkg-config",
- "toml",
+ "toml 0.8.2",
  "version-compare",
 ]
 
@@ -6215,23 +6425,45 @@ version = "26.12.0"
 dependencies = [
  "app-items",
  "architect",
+ "architect-mcp",
+ "axum",
+ "caldav",
+ "caldav-client",
+ "caldav-document",
+ "caldav-fake",
+ "caldav-server",
+ "caldav-wire",
  "capture",
  "capture-document",
+ "commands",
  "document-items",
  "drive-documents",
  "event",
  "event-document",
+ "event-fake",
+ "futures-executor",
  "futures-util",
+ "old-task",
+ "old-task-folder",
+ "peer-config",
+ "peer-server",
  "people",
  "process-sink",
  "project",
  "project-document",
+ "reminder",
+ "reminder-document",
  "season-items",
+ "thiserror 2.0.21",
  "time 26.12.0",
  "timer",
  "timer-document",
  "todo",
  "todo-document",
+ "tokio",
+ "tower",
+ "tracing",
+ "zone-database",
 ]
 
 [[package]]
@@ -6239,24 +6471,26 @@ name = "task-cli"
 version = "26.12.0"
 dependencies = [
  "architect-mcp",
- "architect-surface",
- "capture",
- "capture-parser",
- "event",
+ "commands",
  "people",
- "process",
- "project",
- "schemars",
- "serde",
  "serde_json",
  "task-assembly",
  "telemetry",
  "thiserror 2.0.21",
  "time 26.12.0",
- "time-report",
- "timer",
- "today",
- "todo",
+]
+
+[[package]]
+name = "task-peer"
+version = "26.12.0"
+dependencies = [
+ "axum",
+ "peer-config",
+ "task-assembly",
+ "telemetry",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -6581,6 +6815,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -6669,9 +6904,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "185d8ab0dfbb35cf1399a6344d8484209c088f75f8f68230da55d48d95d43e3d"
 dependencies = [
  "serde",
- "serde_spanned",
+ "serde_spanned 0.6.9",
  "toml_datetime 0.6.3",
  "toml_edit 0.20.2",
+]
+
+[[package]]
+name = "toml"
+version = "0.9.12+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned 1.1.3",
+ "toml_datetime 0.7.5+spec-1.1.0",
+ "toml_parser",
+ "toml_writer",
+ "winnow 0.7.15",
 ]
 
 [[package]]
@@ -6681,6 +6931,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7cda73e2f1397b1262d6dfdcef8aafae14d1de7748d66822d3bfeeb6d03e5e4b"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "0.7.5+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
+dependencies = [
+ "serde_core",
 ]
 
 [[package]]
@@ -6711,7 +6970,7 @@ checksum = "396e4d48bbb2b7554c944bde63101b5ae446cff6ec4a24227428f15eb72ef338"
 dependencies = [
  "indexmap",
  "serde",
- "serde_spanned",
+ "serde_spanned 0.6.9",
  "toml_datetime 0.6.3",
  "winnow 0.5.40",
 ]
@@ -6738,6 +6997,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6760,10 +7025,19 @@ checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
+ "futures-core",
  "futures-util",
  "http",
  "http-body",
+ "http-body-util",
+ "http-range-header",
+ "httpdate",
+ "mime",
+ "mime_guess",
+ "percent-encoding",
  "pin-project-lite",
+ "tokio",
+ "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",
@@ -7951,3 +8225,11 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zone-database"
+version = "26.12.0"
+dependencies = [
+ "jiff",
+ "time 26.12.0",
+]

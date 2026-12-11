@@ -32,7 +32,7 @@ mod account;
 mod remote;
 pub mod sync;
 
-pub use account::{Account, AccountError, AccountId, Accounts, CalendarState, Credentials, Synced};
+pub use account::{Account, AccountError, AccountId, Accounts, AccountsRef, CalendarState, Credentials, Synced};
 pub use remote::{Outgoing, Pulled, Remote, RemoteCalendar, RemoteError, Resource, Since, Stored};
 
 #[cfg(test)]

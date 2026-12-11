@@ -9,11 +9,22 @@ description = "Task's services, built: the five documents over Drive (or over me
 [package.metadata.style]
 kind = "assembly"
 
+[features]
+# What only some programs need, so the app that doesn't never builds it.
+# `import`: `task import old-task` (old Task's folder reader and its sqlite).
+import = ["dep:old-task", "dep:old-task-folder", "dep:thiserror"]
+# `peer`: the always-on peer (CalDAV, MCP over HTTP, outside-calendar sync, the reminder clock).
+peer = [
+    "dep:architect-mcp", "dep:axum", "dep:caldav", "dep:caldav-client", "dep:caldav-document", "dep:caldav-server",
+    "dep:caldav-wire", "dep:peer-config", "dep:peer-server", "dep:people", "dep:thiserror", "dep:tracing",
+]
+
 [dependencies]
 app-items.workspace = true
 architect = { workspace = true, features = ["tracing"] }
 capture.workspace = true
 capture-document.workspace = true
+commands.workspace = true
 document-items.workspace = true
 drive-documents.workspace = true
 event.workspace = true
@@ -22,12 +33,36 @@ process-sink.workspace = true
 project.workspace = true
 project-document.workspace = true
 season-items.workspace = true
+reminder.workspace = true
+reminder-document.workspace = true
+time.workspace = true
 timer.workspace = true
 timer-document.workspace = true
 todo.workspace = true
 todo-document.workspace = true
 
+architect-mcp = { workspace = true, optional = true }
+axum = { version = "0.8", default-features = false, optional = true }
+caldav = { workspace = true, optional = true }
+caldav-client = { workspace = true, optional = true }
+caldav-document = { workspace = true, optional = true }
+caldav-server = { workspace = true, optional = true }
+caldav-wire = { workspace = true, optional = true }
+old-task = { workspace = true, optional = true }
+old-task-folder = { workspace = true, optional = true }
+peer-config = { workspace = true, optional = true }
+peer-server = { workspace = true, optional = true }
+people = { workspace = true, optional = true }
+thiserror = { workspace = true, features = ["std"], optional = true }
+tracing = { workspace = true, optional = true }
+zone-database.workspace = true
+
 [dev-dependencies]
+caldav-fake.workspace = true
+capture.workspace = true
+event-fake.workspace = true
+futures-executor = "0.3"
 futures-util.workspace = true
 people.workspace = true
-time.workspace = true
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tokio = { workspace = true, features = ["rt", "macros"] }

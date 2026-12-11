@@ -2,7 +2,7 @@
 
 use time::Date;
 
-use crate::{Command, Decision, Env};
+use commands::{Command, Decision, Env};
 
 /// What the arguments ask for.
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +11,16 @@ pub enum Invocation {
     Run { command: Command, json: bool },
     /// Serve the same commands as MCP tools over stdio.
     Mcp,
+    /// Bring a copy of old Task's org folder in (`task import old-task`).
+    ImportOldTask {
+        folder: String,
+        /// Say what would happen; write nothing.
+        dry_run: bool,
+        /// The owner's zone (`Europe/London`): old Task never wrote it down.
+        zone: Option<String>,
+        /// Print the report as JSON.
+        json: bool,
+    },
     /// Print the usage.
     Help,
 }
@@ -31,6 +41,9 @@ pub const USAGE: &str = "usage: task [--json] <command>
   timer list [--limit <n>]
   report [<from> [<to>]]                  time tracked (default: the last week)
   mcp                                     serve these commands as MCP tools on stdio
+  import old-task <folder> [--dry-run] [--zone <IANA>]
+                                          bring a copy of an old Task org folder in; the
+                                          zone (default $TASK_ZONE) is the one its days were in
 
 Dates are YYYY-MM-DD. It reads and writes the documents in Drive, as org
 $TASK_ORG (default `personal`), through the node at $TASK_NODE (default: this
@@ -59,6 +72,7 @@ pub fn parse(args: &[String], env: &Env) -> Result<Invocation, Usage> {
     let command = match word {
         "help" | "--help" | "-h" => return Ok(Invocation::Help),
         "mcp" => return Ok(Invocation::Mcp),
+        "import" => return import(rest, json),
         "capture" => Command::Capture {
             words: words(rest, "capture <words...>")?,
         },
@@ -129,6 +143,26 @@ pub fn parse(args: &[String], env: &Env) -> Result<Invocation, Usage> {
         other => return usage(format!("there is no command {other:?}")),
     };
     Ok(Invocation::Run { command, json })
+}
+
+/// `import old-task <folder> [--dry-run] [--zone <IANA>]`.
+fn import(rest: &[&str], json: bool) -> Result<Invocation, Usage> {
+    const SHAPE: &str = "import old-task <folder> [--dry-run] [--zone <IANA>]";
+    let Some((&"old-task", rest)) = rest.split_first() else {
+        return usage(SHAPE);
+    };
+    let mut rest = rest.to_vec();
+    let dry_run = take_flag(&mut rest, "--dry-run");
+    let zone = take_value(&mut rest, "--zone")?;
+    match rest.as_slice() {
+        [folder] => Ok(Invocation::ImportOldTask {
+            folder: (*folder).to_string(),
+            dry_run,
+            zone,
+            json,
+        }),
+        _ => usage(SHAPE),
+    }
 }
 
 fn words(rest: &[&str], shape: &str) -> Result<String, Usage> {

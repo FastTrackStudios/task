@@ -1,0 +1,27 @@
+# An example, not a deployment: build from the repo root with
+#   podman build -f deploy/Containerfile -t task-peer .
+# and run with the data dir and the settings mounted:
+#   podman run --rm -p 127.0.0.1:8780:8780 \
+#     -v task-peer-data:/var/lib/task-peer \
+#     -v ./deploy/config.example.toml:/etc/task-peer/config.toml:ro \
+#     -e TASK_PEER_BIND=0.0.0.0:8780 -e TASK_PEER_DRIVE_TOKEN_FILE=/run/secrets/drive-token \
+#     --secret drive-token task-peer
+FROM docker.io/library/rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release -p task-peer
+
+FROM docker.io/library/debian:bookworm-slim
+# CA certificates: the issuer's keys and outside calendars are fetched over TLS.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --home /var/lib/task-peer --shell /usr/sbin/nologin task-peer \
+ && install -d -o task-peer -g task-peer -m 0700 /var/lib/task-peer
+COPY --from=build /src/target/release/task-peer /usr/local/bin/task-peer
+USER task-peer
+ENV OTEL_SDK_DISABLED=true
+EXPOSE 8780
+VOLUME /var/lib/task-peer
+ENTRYPOINT ["/usr/local/bin/task-peer"]
+CMD ["serve"]

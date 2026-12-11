@@ -2,16 +2,16 @@
 
 use std::{
     io::{self, Write},
+    path::Path,
     process::ExitCode,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use architect_mcp::{Server, Session};
+use commands::{Env, Services, execute, mcp::Commands};
 use people::Creator;
 use task_cli::{
-    Env, execute,
-    mcp::Commands,
     parse::{Invocation, parse},
     render::render,
 };
@@ -69,9 +69,16 @@ fn run() -> ExitCode {
     // Offline, what is read is this device's copy, and what is written is
     // sent on the next connection.
     live.wait_synced(CONNECT);
+    let services = Services::from(&live.services);
     let code = match invocation {
         Invocation::Help => ExitCode::SUCCESS,
-        Invocation::Run { command, json } => match execute(&live.services, &environment(), command) {
+        Invocation::ImportOldTask {
+            folder,
+            dry_run,
+            zone,
+            json,
+        } => import(&live, &folder, dry_run, zone, json),
+        Invocation::Run { command, json } => match execute(&services, &environment(), command) {
             Ok(reply) if json => {
                 println!("{}", serde_json::to_string_pretty(&reply).expect("a reply is JSON"));
                 ExitCode::SUCCESS
@@ -85,7 +92,7 @@ fn run() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Invocation::Mcp => serve(&live),
+        Invocation::Mcp => serve(&services),
     };
     if !live.flush(FLUSH) {
         eprintln!("not on the Drive node yet: kept on this device, sent when it connects");
@@ -93,8 +100,31 @@ fn run() -> ExitCode {
     code
 }
 
-fn serve(live: &task_assembly::Live) -> ExitCode {
-    let surface = Commands::new(live.services.clone(), Arc::new(environment));
+/// `task import old-task`: the zone is `--zone`, else `$TASK_ZONE`, and there
+/// is no default: a wrong one moves a weekly event a day for part of the year.
+fn import(live: &task_assembly::Live, folder: &str, dry_run: bool, zone: Option<String>, json: bool) -> ExitCode {
+    let Some(zone) = zone.or_else(|| std::env::var("TASK_ZONE").ok()) else {
+        eprintln!("which zone were the old days in? --zone Europe/London (or set TASK_ZONE)");
+        return ExitCode::from(2);
+    };
+    match task_assembly::import::import_old_task(Path::new(folder), &live.services, &zone, dry_run) {
+        Ok(report) if json => {
+            println!("{}", serde_json::to_string_pretty(&report).expect("a report is JSON"));
+            ExitCode::SUCCESS
+        }
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn serve(services: &Services) -> ExitCode {
+    let surface = Commands::new(services.clone(), Arc::new(environment));
     let server = Server::new("task", env!("CARGO_PKG_VERSION"), Arc::new(surface));
     let stdin = io::stdin();
     let mut stdout = io::stdout();
