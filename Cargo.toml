@@ -42,6 +42,8 @@ event = { path = "features/calendar/event/event" }
 event-conformance = { path = "features/calendar/event/event-conformance" }
 event-fake = { path = "features/calendar/event/event-fake" }
 link = { path = "foundation/link" }
+old-task = { path = "features/import/old-task/old-task" }
+old-task-folder = { path = "features/import/old-task/old-task-folder" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
 project = { path = "features/project/project/project" }
