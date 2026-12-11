@@ -70,6 +70,12 @@ jobs:
             command -v gh >/dev/null || { echo "ERROR: gh is not installed on this runner" >&2; exit 1; }
           fi
 
+      - name: Which Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode-select -p
+          xcodebuild -version
+
       # clean:false keeps target/ between runs, so cargo builds incrementally.
       - uses: actions/checkout@v4
         with:
@@ -101,9 +107,9 @@ jobs:
           KEYCHAIN: fts-build.keychain
           # Not a secret: the dedicated keychain's own password, as old Task's workflow had it.
           KEYCHAIN_PW: fts-build
-          # Xcode 26.6 builds, signs and uploads; the beta's actool compiles the
-          # icon catalog (26.6's actool can't produce Assets.car on macOS 27).
-          ACTOOL_DEVELOPER_DIR: /Applications/Xcode-beta.app/Contents/Developer
+          # No ACTOOL_DEVELOPER_DIR: the runner's own Xcode (27.0, from xcode-select)
+          # compiles the icon catalog. /Applications/Xcode-beta.app, which old Task
+          # pointed it at, is gone. Set it only if that Xcode's actool breaks again.
           UPLOAD: ${{ env.RELEASE == 'true' && '1' || '0' }}
           # A build-only run mints its own profile, so it can never delete the
           # one a release is signing with.
