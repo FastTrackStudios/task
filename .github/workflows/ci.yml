@@ -21,7 +21,8 @@ permissions:
 
 jobs:
   check:
-    name: just ci
+    # `PR checks` is the status main's ruleset requires before a squash merge.
+    name: PR checks
     # Where it runs is the runner pool's gate, not ours. The self-hosted pool on
     # thebattleship (label `thebattleship`, as Studio uses; it shares the
     # machine's kache store) takes a public repository's job only for a push to
