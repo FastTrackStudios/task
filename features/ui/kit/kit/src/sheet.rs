@@ -16,8 +16,8 @@
 //! ([`SheetSearch`], [`SheetCheckRow`]). Every slide-up menu in the app
 //! is made of these, so they all read as one system.
 
-use lucide_dioxus::{Check, ChevronsUpDown, ListFilter, X};
 use dioxus::prelude::*;
+use lucide_dioxus::{Check, ChevronsUpDown, ListFilter, X};
 
 /// Mobile bottom sheet: scrim + a rounded panel floating at the bottom
 /// edge, safe-area padded, scrollable past `85vh`. Closes on scrim tap,
@@ -25,12 +25,7 @@ use dioxus::prelude::*;
 /// the title row — the content (a search field, a group) leads instead.
 /// Children are only mounted while open.
 #[component]
-pub fn BottomSheet(
-    open: bool,
-    on_close: EventHandler<()>,
-    title: String,
-    children: Element,
-) -> Element {
+pub fn BottomSheet(open: bool, on_close: EventHandler<()>, title: String, children: Element) -> Element {
     if !open {
         return rsx! {};
     }
@@ -104,10 +99,7 @@ pub fn SheetGroup(children: Element) -> Element {
 /// A small heading above a group ("Type", "Row properties"), with an
 /// optional trailing action ("Reset").
 #[component]
-pub fn SheetSection(
-    label: String,
-    #[props(default)] action: Option<(String, EventHandler<()>)>,
-) -> Element {
+pub fn SheetSection(label: String, #[props(default)] action: Option<(String, EventHandler<()>)>) -> Element {
     rsx! {
         div { class: "flex items-center justify-between px-2 pb-2 pt-1",
             span { class: "text-[13px] font-medium text-muted-foreground", "{label}" }
@@ -137,12 +129,7 @@ pub fn SheetRow(label: String, children: Element) -> Element {
 /// A row whose value is one of `options` (`(value, label)`): the current
 /// label with ⌃⌄, and a check-marked popover to change it.
 #[component]
-pub fn SheetSelect(
-    label: String,
-    value: String,
-    options: Vec<(String, String)>,
-    on_change: EventHandler<String>,
-) -> Element {
+pub fn SheetSelect(label: String, value: String, options: Vec<(String, String)>, on_change: EventHandler<String>) -> Element {
     let mut open = use_signal(|| false);
     let current = options
         .iter()
@@ -215,12 +202,7 @@ pub fn Switch(on: bool, on_toggle: EventHandler<bool>, label: String) -> Element
 
 /// A row with a [`Switch`].
 #[component]
-pub fn SheetToggle(
-    label: String,
-    on: bool,
-    on_toggle: EventHandler<bool>,
-    #[props(default)] hint: Option<String>,
-) -> Element {
+pub fn SheetToggle(label: String, on: bool, on_toggle: EventHandler<bool>, #[props(default)] hint: Option<String>) -> Element {
     rsx! {
         div { class: "flex min-h-[54px] items-center justify-between gap-3 px-4 py-2",
             div { class: "flex min-w-0 flex-col",
@@ -255,12 +237,7 @@ pub fn SheetChip(label: String, on: bool, on_toggle: EventHandler<bool>) -> Elem
 
 /// The filter sheet's search field, with the sheet's ✕ beside it.
 #[component]
-pub fn SheetSearch(
-    value: String,
-    placeholder: String,
-    on_input: EventHandler<String>,
-    on_close: EventHandler<()>,
-) -> Element {
+pub fn SheetSearch(value: String, placeholder: String, on_input: EventHandler<String>, on_close: EventHandler<()>) -> Element {
     rsx! {
         div { class: "flex items-center gap-2.5 pb-3",
             label { class: "flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-foreground/[0.07] px-4 text-muted-foreground",
@@ -279,12 +256,7 @@ pub fn SheetSearch(
 
 /// A checkbox row in a filter list.
 #[component]
-pub fn SheetCheckRow(
-    label: String,
-    on: bool,
-    on_toggle: EventHandler<bool>,
-    #[props(default)] lead: Option<Element>,
-) -> Element {
+pub fn SheetCheckRow(label: String, on: bool, on_toggle: EventHandler<bool>, #[props(default)] lead: Option<Element>) -> Element {
     let boxed = if on {
         "bg-primary text-primary-foreground shadow-none"
     } else {

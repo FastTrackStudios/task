@@ -36,7 +36,9 @@ impl ButtonVariant {
             ButtonVariant::Secondary => "bg-secondary text-secondary-foreground hover:bg-secondary/80",
             ButtonVariant::Outline => "border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
             ButtonVariant::Ghost => "text-foreground hover:bg-accent hover:text-accent-foreground",
-            ButtonVariant::Destructive => "bg-destructive/10 hover:bg-destructive/20 text-destructive dark:bg-destructive/20 dark:hover:bg-destructive/30",
+            ButtonVariant::Destructive => {
+                "bg-destructive/10 hover:bg-destructive/20 text-destructive dark:bg-destructive/20 dark:hover:bg-destructive/30"
+            }
             ButtonVariant::Link => "text-primary underline-offset-4 hover:underline border-none",
         }
     }

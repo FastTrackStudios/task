@@ -4,9 +4,29 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "TODO: what a person would call it, in one line"
+description = "The inbox: the list of captures waiting, the deck that processes them one at a time, and the card with every outcome"
 
 [package.metadata.style]
 kind = "ui"
 
 [dependencies]
+kit.workspace = true
+time.workspace = true
+people.workspace = true
+capture.workspace = true
+capture-parser.workspace = true
+todo.workspace = true
+event.workspace = true
+timer.workspace = true
+project.workspace = true
+process.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+capture-fake.workspace = true
+todo-fake.workspace = true
+event-fake.workspace = true
+timer-fake.workspace = true
+project-fake.workspace = true
+dioxus-ssr.workspace = true

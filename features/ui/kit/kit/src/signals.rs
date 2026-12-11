@@ -36,3 +36,11 @@ where
         }
     });
 }
+
+/// Whether two handles to a service are the same one: how a screen's
+/// services compare as props (an `Arc<dyn Service>` has no `PartialEq`),
+/// so the screen re-renders when it is handed another service and not
+/// otherwise.
+pub fn same_handle<T: ?Sized>(a: &std::sync::Arc<T>, b: &std::sync::Arc<T>) -> bool {
+    std::sync::Arc::ptr_eq(a, b)
+}

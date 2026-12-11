@@ -7,8 +7,8 @@
 //! The ⋯ menu's items are children ([`SectionMenuItem`]), so each page
 //! says what is in its own menu; an item closes the menu when picked.
 
-use lucide_dioxus::Ellipsis;
 use dioxus::prelude::*;
+use lucide_dioxus::Ellipsis;
 
 /// Whether the ⋯ menu is open — shared with its items so a pick closes it.
 #[derive(Clone, Copy)]
@@ -89,12 +89,7 @@ pub fn SectionHeader(
 /// One item in the ⋯ menu: icon, label, an optional trailing note
 /// ("2 on"), and the action. Picking it closes the menu.
 #[component]
-pub fn SectionMenuItem(
-    label: String,
-    icon: Element,
-    on_click: EventHandler<()>,
-    #[props(default)] note: Option<String>,
-) -> Element {
+pub fn SectionMenuItem(label: String, icon: Element, on_click: EventHandler<()>, #[props(default)] note: Option<String>) -> Element {
     let mut open = use_context::<MenuOpen>().0;
     rsx! {
         button {

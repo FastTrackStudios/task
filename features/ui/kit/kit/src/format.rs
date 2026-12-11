@@ -28,7 +28,11 @@ pub fn clock12(minute_of_day: u16) -> String {
         0 => 12,
         h => h,
     };
-    if m == 0 { format!("{h12} {half}") } else { format!("{h12}:{m:02} {half}") }
+    if m == 0 {
+        format!("{h12} {half}")
+    } else {
+        format!("{h12}:{m:02} {half}")
+    }
 }
 
 /// "Jan" to "Dec".
@@ -40,7 +44,18 @@ pub fn month_short(month: u8) -> &'static str {
 /// "January" to "December".
 pub fn month_long(month: u8) -> &'static str {
     const NAMES: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     NAMES[usize::from(month.clamp(1, 12)) - 1]
 }

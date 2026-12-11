@@ -37,6 +37,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "askama_escape"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3df27b8d5ddb458c5fb1bbc1ce172d4a38c614a97d550b0ac89003897fb01de4"
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -525,6 +531,17 @@ dependencies = [
  "rustc-hash 2.1.4",
  "tracing",
  "warnings",
+]
+
+[[package]]
+name = "dioxus-ssr"
+version = "0.8.0-alpha.3"
+source = "git+https://github.com/DioxusLabs/dioxus?rev=430cfb563f1b70602ef387f0c80f171d84527b41#430cfb563f1b70602ef387f0c80f171d84527b41"
+dependencies = [
+ "askama_escape",
+ "dioxus-base-types",
+ "dioxus-vdom",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]
@@ -1082,6 +1099,26 @@ dependencies = [
 [[package]]
 name = "inbox-view"
 version = "26.12.0"
+dependencies = [
+ "capture",
+ "capture-fake",
+ "capture-parser",
+ "dioxus",
+ "dioxus-ssr",
+ "event",
+ "event-fake",
+ "kit",
+ "lucide-dioxus",
+ "people",
+ "process",
+ "project",
+ "project-fake",
+ "time",
+ "timer",
+ "timer-fake",
+ "todo",
+ "todo-fake",
+]
 
 [[package]]
 name = "indexmap"

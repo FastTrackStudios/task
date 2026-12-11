@@ -7,9 +7,9 @@
 //! reload. These give one consistent look across pages plus an
 //! optional retry affordance. (codeberg #27, item 1.)
 
-use lucide_dioxus::{Inbox, RotateCw, TriangleAlert};
 use crate::components::*;
 use dioxus::prelude::*;
+use lucide_dioxus::{Inbox, RotateCw, TriangleAlert};
 
 /// The words an error is shown in: `(title, message, technical detail)`.
 /// Task keeps its data on the device, so there is no "can't reach the
