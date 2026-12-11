@@ -76,6 +76,13 @@ jobs:
           clean: false
           fetch-depth: 1
 
+      # The runner's work folder held old Task's checkout, and clean:false leaves
+      # what it left behind (apps/desktop with no manifest, which `apps/*` then
+      # matches). Remove every untracked path but the build cache and the dev
+      # shell's own state.
+      - name: Remove what the last checkout left
+        run: git clean -ffdx -e target -e .devenv -e .direnv
+
       # Only a release tag uploads, and the tag is the workspace version.
       - name: Tag guard
         if: ${{ env.RELEASE == 'true' }}
