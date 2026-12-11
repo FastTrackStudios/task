@@ -48,9 +48,11 @@ pub struct Inputs<'a> {
     pub timers: &'a TimerLog,
 }
 
-/// The stretch of the calendar [`due`] looks at: ask the events for this.
+/// The stretch of the calendar [`due`] looks at: ask the events for this. It
+/// ends a second after the last start that is due, because a range holds the
+/// events that begin before its end.
 pub fn window(now: Instant, rules: &Rules) -> (Instant, Instant) {
-    (now.plus(Duration(-rules.event_grace.0)), now.plus(rules.event_lead))
+    (now.plus(Duration(-rules.event_grace.0)), now.plus(Duration(rules.event_lead.0 + 1)))
 }
 
 /// How much of a capture's words a reminder shows.
@@ -82,7 +84,8 @@ pub fn due(inputs: &Inputs<'_>, rules: &Rules) -> Vec<Reminder> {
         });
     }
 
-    let (from, to) = window(inputs.now, rules);
+    let from = inputs.now.plus(Duration(-rules.event_grace.0));
+    let to = inputs.now.plus(rules.event_lead);
     for shown in inputs.upcoming {
         let When::Timed { start, .. } = &shown.event.when else {
             continue;

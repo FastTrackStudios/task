@@ -4,9 +4,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "TODO: what a person would call it, in one line"
+description = "Checking an access token from the central auth issuer with the issuer's published keys: Ed25519 signature, issuer, audience, expiry and the orgs it carries, the way Drive does"
 
 [package.metadata.style]
 kind = "library"
 
 [dependencies]
+ring = "0.17"
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+thiserror = { workspace = true, features = ["std"] }

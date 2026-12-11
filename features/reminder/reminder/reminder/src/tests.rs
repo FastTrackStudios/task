@@ -309,7 +309,7 @@ fn a_stopped_timer_is_not_due() {
 #[test]
 fn the_window_is_where_the_rules_look() {
     let rules = Rules::default();
-    assert_eq!(window(at(1_000), &rules), (at(1_000 - 900), at(1_000 + 600)));
+    assert_eq!(window(at(1_000), &rules), (at(1_000 - 900), at(1_000 + 601)));
 }
 
 #[test]
