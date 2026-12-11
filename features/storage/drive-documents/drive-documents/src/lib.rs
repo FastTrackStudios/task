@@ -37,22 +37,31 @@ pub mod fake;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
 use document_items::{Document, DocumentSource};
-use drive_client::{DocState, Drive, Event, EventStream, Status, Transport};
+#[cfg(not(target_arch = "wasm32"))]
+use drive_client::DocState;
+use drive_client::{Drive, Event, EventStream, Status, Transport};
 use drive_proto::{qualify, unqualify};
+#[cfg(not(target_arch = "wasm32"))]
 use futures_executor::block_on;
 use futures_util::StreamExt;
 
 /// A wait that gave up polls this often.
+#[cfg(not(target_arch = "wasm32"))]
 const POLL: Duration = Duration::from_millis(10);
 
 /// Keep this device's copies of the documents in `dir` (the client's folder is
 /// one for the whole process, so call this before connecting). Without it
-/// they go to `DRIVE_CLIENT_DIR`, else the user's data folder.
+/// they go to `DRIVE_CLIENT_DIR`, else the user's data folder. A browser
+/// keeps them in its own storage.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn keep_copies_in(dir: &std::path::Path) {
     drive_client::set_data_dir(dir);
 }
@@ -65,8 +74,27 @@ pub struct DriveDocuments {
     shared: Arc<Shared>,
 }
 
+/// The client. A browser runs one thread, so its client is not `Send`; it is
+/// handed to the (`Send`) document traits behind a wrapper that is, and that
+/// panics if another thread ever touched it (none exists).
+#[cfg(target_arch = "wasm32")]
+type Client = send_wrapper::SendWrapper<Drive>;
+#[cfg(not(target_arch = "wasm32"))]
+type Client = Drive;
+
+fn client(drive: Drive) -> Client {
+    #[cfg(target_arch = "wasm32")]
+    {
+        send_wrapper::SendWrapper::new(drive)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        drive
+    }
+}
+
 struct Shared {
-    drive: Drive,
+    drive: Client,
     org: String,
     events: Mutex<Option<EventStream>>,
     kept: Mutex<Kept>,
@@ -111,7 +139,7 @@ impl DriveDocuments {
     fn with(org: &str, drive: Drive, events: EventStream) -> DriveDocuments {
         DriveDocuments {
             shared: Arc::new(Shared {
-                drive,
+                drive: client(drive),
                 org: org.to_string(),
                 events: Mutex::new(Some(events)),
                 kept: Mutex::new(Kept::default()),
@@ -134,6 +162,40 @@ impl DriveDocuments {
         self.shared.drive.status() == Status::Online
     }
 
+    /// Use this access token from the next handshake on (`None`: none). A
+    /// new one reconnects, so the node sees it; what was edited meanwhile
+    /// is kept and sent. An app calls it each time the token is refreshed.
+    pub fn set_token(&self, token: Option<String>) {
+        self.shared.drive.set_token(token);
+    }
+
+    /// Read the node's events for as long as this client lives: on a thread
+    /// of its own natively, on the page's own task in a browser (which has
+    /// no threads). An app calls this once, instead of [`run_events`].
+    ///
+    /// [`run_events`]: DriveDocuments::run_events
+    ///
+    /// # Panics
+    ///
+    /// If the events are being read already.
+    pub fn follow_events(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(self.run_events());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut events = lock(&self.shared.events)
+                .take()
+                .expect("the events are read once: follow_events, or process_events");
+            let shared = Arc::downgrade(&self.shared);
+            wasm_bindgen_futures::spawn_local(async move {
+                while let Some(event) = events.next().await {
+                    let Some(shared) = Weak::upgrade(&shared) else { return };
+                    DriveDocuments { shared }.handle(event);
+                }
+            });
+        }
+    }
+
     /// Read the node's events on a thread of its own, for as long as this
     /// client lives. An app calls this once. The thread ends when the
     /// connection is dropped for good.
@@ -143,6 +205,7 @@ impl DriveDocuments {
     /// If the events are being read already (this or [`process_events`]).
     ///
     /// [`process_events`]: DriveDocuments::process_events
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn run_events(&self) -> JoinHandle<()> {
         let mut events = lock(&self.shared.events)
             .take()
@@ -230,6 +293,7 @@ impl DriveDocuments {
     /// and, when there is a node to ask, the node has answered for each: what
     /// a command-line run does before it reads. `false` if `timeout` passed
     /// first (offline, say): what is here is this device's copy.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_synced(&self, timeout: Duration) -> bool {
         until(timeout, || {
             let kept = lock(&self.shared.kept);
@@ -243,6 +307,7 @@ impl DriveDocuments {
     /// Wait until the node has every change made here to every document
     /// opened, after keeping this device's copies: what a command-line run
     /// does before it exits. `false` if `timeout` passed first.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn flush(&self, timeout: Duration) -> bool {
         self.shared.drive.save_now();
         until(timeout, || {
@@ -255,6 +320,7 @@ impl DriveDocuments {
 }
 
 /// Poll `ready` until it is true or `timeout` passes.
+#[cfg(not(target_arch = "wasm32"))]
 fn until(timeout: Duration, ready: impl Fn() -> bool) -> bool {
     let end = Instant::now() + timeout;
     loop {

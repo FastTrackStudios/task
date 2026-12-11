@@ -16,3 +16,8 @@ drive-proto.workspace = true
 loro.workspace = true
 futures-executor.workspace = true
 futures-util.workspace = true
+
+# A browser has no threads: the node's events are read on the page's own task.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
+send_wrapper = "0.6"

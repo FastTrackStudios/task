@@ -1,0 +1,294 @@
+//! The frame rendered with nothing behind it, and what a gesture means as a
+//! pure function.
+
+use std::sync::Arc;
+
+use capture::{CaptureAction, Captures as _, Source, Status};
+use capture_fake::MemoryCaptures;
+use dioxus::prelude::*;
+use event_fake::MemoryEvents;
+use inbox_view::InboxServices;
+use kit::{Device, Environment, KitProvider};
+use people::Creator;
+use project_fake::MemoryProjects;
+use time::Instant;
+use timer::{For, TimerAction};
+use timer_fake::MemoryTimers;
+use todo_fake::MemoryTodos;
+
+use super::*;
+use crate::chrome::badge;
+use crate::composer::{capture_for, timer_for};
+
+const NOW: Instant = Instant(1_797_008_820);
+
+fn me() -> Creator {
+    Creator::new("user:cody", "Cody")
+}
+
+fn render(app: fn(Props) -> Element, props: Props) -> String {
+    let mut dom = VirtualDom::new_with_props(app, props);
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct Props {
+    current: Place,
+    waiting: usize,
+    running: Option<Running>,
+    online: Option<bool>,
+}
+
+fn framed(props: Props) -> Element {
+    rsx! {
+        KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
+            Shell {
+                current: props.current,
+                inbox_waiting: props.waiting,
+                running: props.running.clone(),
+                online: props.online,
+                on_go: |_| {},
+                on_capture: |()| {},
+                p { "the screen" }
+            }
+        }
+    }
+}
+
+fn frame(current: Place, waiting: usize, running: Option<Running>, online: Option<bool>) -> String {
+    render(
+        framed,
+        Props {
+            current,
+            waiting,
+            running,
+            online,
+        },
+    )
+}
+
+#[test]
+fn every_screen_is_on_the_rail_the_tab_bar_and_the_side_column() {
+    let html = frame(Place::Today, 0, None, None);
+    for place in Place::SCREENS {
+        assert!(
+            html.matches(&format!("aria-label=\"{}\"", place.label())).count() >= 2,
+            "{} on the rail and the tab bar: {html}",
+            place.label()
+        );
+        assert!(
+            html.contains(&format!(">{}</span>", place.label())),
+            "{} in the side column",
+            place.label()
+        );
+    }
+    assert!(html.contains("the screen"), "the screen sits in the frame");
+    assert!(
+        html.contains("data-testid=\"capture-button\"") && html.contains("data-testid=\"capture-top\""),
+        "capture is one tap away on a phone and a desk"
+    );
+    assert!(html.contains("aria-label=\"Settings\""), "Settings is reachable");
+}
+
+#[test]
+fn the_place_the_person_is_in_is_marked() {
+    let html = frame(Place::Calendar, 0, None, None);
+    assert_eq!(html.matches("aria-current=\"page\"").count(), 3, "rail, tab bar and column: {html}");
+    let settings = frame(Place::Settings, 0, None, None);
+    assert!(settings.matches("aria-current=\"page\"").count() >= 3);
+}
+
+#[test]
+fn the_inbox_shows_how_many_captures_wait_and_says_99_plus_past_that() {
+    assert_eq!(badge(0), None);
+    assert_eq!(badge(7).as_deref(), Some("7"));
+    assert_eq!(badge(99).as_deref(), Some("99"));
+    assert_eq!(badge(100).as_deref(), Some("99+"));
+    assert!(frame(Place::Today, 7, None, None).contains(">7<"));
+    assert!(
+        !frame(Place::Today, 0, None, None).contains("rounded-full bg-primary px-1.5"),
+        "no badge for nothing"
+    );
+}
+
+#[test]
+fn a_running_timer_shows_its_name_and_a_clock_in_the_bar_and_beside_the_capture_button() {
+    let running = Running {
+        what: "Mixing the chorus".into(),
+        started: Instant(NOW.0 - 3_725),
+    };
+    let html = frame(Place::Today, 0, Some(running), None);
+    assert!(html.contains("Mixing the chorus"));
+    assert_eq!(
+        html.matches("1:02:05").count(),
+        2,
+        "an hour, two minutes, five seconds, on the desk's bar and the phone's pill: {html}"
+    );
+    assert!(
+        !frame(Place::Today, 0, None, None).contains("font-mono"),
+        "no clock with nothing running"
+    );
+}
+
+#[test]
+fn the_connection_is_said_in_words() {
+    assert!(frame(Place::Today, 0, None, Some(true)).contains("Synced with Drive"));
+    assert!(frame(Place::Today, 0, None, Some(false)).contains("Offline"));
+    assert!(frame(Place::Today, 0, None, None).contains("On this device"));
+}
+
+#[test]
+fn what_is_typed_is_captured_word_for_word_and_nothing_is_not_a_capture() {
+    let capture = capture_for("  Call the roofer #chore\nabout the gutters  ", "c1", NOW, &me()).expect("a capture");
+    assert_eq!(
+        capture.words, "Call the roofer #chore\nabout the gutters",
+        "trimmed at the ends only; the tags stay as typed"
+    );
+    assert_eq!((capture.source, capture.status), (Source::Ui, Status::Open));
+    assert_eq!(capture.creator, me());
+    assert_eq!(capture.created, NOW);
+    assert_eq!(capture_for("  \n\t ", "c2", NOW, &me()), None);
+}
+
+#[test]
+fn start_timer_switches_to_a_timer_for_the_words_filed_under_nothing() {
+    assert_eq!(
+        timer_for(" Mixing ", "e1", NOW),
+        TimerAction::Switch {
+            id: timer::EntryId("e1".into()),
+            at: NOW,
+            description: "Mixing".into(),
+            on: For::None,
+        }
+    );
+}
+
+struct Stores {
+    captures: Arc<MemoryCaptures>,
+}
+
+fn stores() -> (Stores, InboxServices) {
+    let captures = Arc::new(MemoryCaptures::new());
+    let services = InboxServices {
+        captures: captures.clone(),
+        todos: Arc::new(MemoryTodos::new()),
+        events: Arc::new(MemoryEvents::new()),
+        timers: Arc::new(MemoryTimers::new()),
+        projects: Arc::new(MemoryProjects::new()),
+        me: me(),
+    };
+    (Stores { captures }, services)
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct ComposerProps {
+    services: InboxServices,
+    words: String,
+}
+
+fn composing(props: ComposerProps) -> Element {
+    rsx! {
+        KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
+            Composer { services: props.services.clone(), words: props.words.clone(), on_close: |()| {} }
+        }
+    }
+}
+
+#[test]
+fn the_composer_offers_capture_process_now_start_timer_and_create_more() {
+    let (stores, services) = stores();
+    let mut dom = VirtualDom::new_with_props(
+        composing,
+        ComposerProps {
+            services,
+            words: "Ring Ana back".into(),
+        },
+    );
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(html.contains("data-testid=\"composer\""));
+    assert!(html.contains("Ring Ana back"), "it opens on the words it was given");
+    for offer in ["Capture", "Process now", "Start timer", "Create more"] {
+        assert!(html.contains(offer), "{offer}: {html}");
+    }
+    assert!(stores.captures.list().is_empty(), "opening it writes nothing");
+}
+
+#[test]
+fn a_capture_made_by_the_composers_rule_lands_in_the_inbox() {
+    let (stores, services) = stores();
+    let capture = capture_for("Ring Ana back", "c1", NOW, &services.me).expect("a capture");
+    services.captures.execute(CaptureAction::Add { capture }).expect("added");
+    assert_eq!(stores.captures.list().len(), 1);
+}
+
+#[derive(Props, Clone, PartialEq)]
+struct SettingsProps {
+    account: Account,
+}
+
+fn settings(props: SettingsProps) -> Element {
+    rsx! {
+        KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
+            SettingsView { account: props.account.clone(), on_sign_in: |_| {}, on_sign_out: |()| {}, on_pick_org: |_| {} }
+        }
+    }
+}
+
+fn settings_html(account: Account) -> String {
+    let mut dom = VirtualDom::new_with_props(settings, SettingsProps { account });
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
+#[test]
+fn signed_out_settings_offers_sign_in_and_a_node_to_sign_in_to() {
+    let html = settings_html(Account {
+        node_editable: true,
+        ..Account::default()
+    });
+    assert!(html.contains("Sign in"));
+    assert!(html.contains("aria-label=\"Drive node\""));
+    assert!(!html.contains("Sign out"));
+}
+
+#[test]
+fn on_the_web_the_node_is_the_pages_own_and_is_not_asked_for() {
+    let html = settings_html(Account::default());
+    assert!(!html.contains("aria-label=\"Drive node\""));
+}
+
+#[test]
+fn signed_in_settings_says_who_lists_the_orgs_and_offers_sign_out() {
+    let html = settings_html(Account {
+        signed_in: true,
+        who: Some("cody@example.org".into()),
+        org: "family".into(),
+        orgs: vec!["band".into(), "family".into()],
+        online: Some(true),
+        ..Account::default()
+    });
+    assert!(html.contains("cody@example.org"));
+    assert!(html.contains("Sign out"));
+    assert!(
+        html.contains("<option value=\"family\" selected=\"true\"") || html.contains("value=\"family\" selected"),
+        "{html}"
+    );
+    assert!(html.contains("value=\"band\""));
+    assert!(!html.contains(">Sign in<"));
+}
+
+#[test]
+fn a_failed_sign_in_says_why_and_a_waiting_one_says_so() {
+    let failed = settings_html(Account {
+        message: Some("the sign-in was declined".into()),
+        ..Account::default()
+    });
+    assert!(failed.contains("the sign-in was declined") && failed.contains("role=\"alert\""));
+    let waiting = settings_html(Account {
+        busy: true,
+        ..Account::default()
+    });
+    assert!(waiting.contains("Waiting for the browser"));
+}

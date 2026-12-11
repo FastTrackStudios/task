@@ -1,0 +1,27 @@
+[package]
+name = "season-items"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Season's meals, prep, cooking and shopping, read from the household's document for the calendar to show"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+app-items.workspace = true
+document-items.workspace = true
+event.workspace = true
+time.workspace = true
+architect.workspace = true
+loro.workspace = true
+season-schedule.workspace = true
+# The calendar crate Season writes its days in: not Task's own `time`.
+calendar-time = { package = "time", version = "0.3", default-features = false }
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+app-items-conformance.workspace = true
+futures-util.workspace = true

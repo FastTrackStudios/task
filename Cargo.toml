@@ -34,6 +34,9 @@ contract-allow = ["architect", "schemars", "serde", "thiserror"]
 
 [workspace.dependencies]
 # ── our crates: `cargo xtask new` adds each one here, in order ──
+app-items = { path = "features/calendar/app-items/app-items" }
+app-items-conformance = { path = "features/calendar/app-items/app-items-conformance" }
+app-items-fake = { path = "features/calendar/app-items/app-items-fake" }
 caldav = { path = "features/calendar/caldav/caldav" }
 caldav-client = { path = "features/calendar/caldav/caldav-client" }
 caldav-conformance = { path = "features/calendar/caldav/caldav-conformance" }
@@ -65,6 +68,9 @@ project = { path = "features/project/project/project" }
 project-conformance = { path = "features/project/project/project-conformance" }
 project-document = { path = "features/project/project/project-document" }
 project-fake = { path = "features/project/project/project-fake" }
+season-items = { path = "features/calendar/season-items/season-items" }
+shell = { path = "features/ui/shell/shell" }
+sign-in = { path = "features/session/sign-in/sign-in" }
 task-assembly = { path = "apps/task-assembly" }
 telemetry = { path = "features/platform/telemetry/telemetry" }
 time = { path = "foundation/time" }
@@ -92,6 +98,9 @@ layout = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba
 # Documents: Task's data is Loro documents synced through Drive.
 loro = "=1.18.0"
 drive-client = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+# What Season has scheduled, read from its household document (read-only, no
+# UI). `season-items` is the one crate that names it.
+season-schedule = { git = "https://github.com/Codys-Wright/season", rev = "ba9394b9ad69178b62d5c4a69496aa1c97ff33a6" }
 
 # The async pieces, each crate naming the features it uses.
 tokio = { version = "1", default-features = false }

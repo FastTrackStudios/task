@@ -10,6 +10,7 @@ description = "Task's services, built: the five documents over Drive (or over me
 kind = "assembly"
 
 [dependencies]
+app-items.workspace = true
 architect = { workspace = true, features = ["tracing"] }
 capture.workspace = true
 capture-document.workspace = true
@@ -20,6 +21,7 @@ event-document.workspace = true
 process-sink.workspace = true
 project.workspace = true
 project-document.workspace = true
+season-items.workspace = true
 timer.workspace = true
 timer-document.workspace = true
 todo.workspace = true

@@ -1,0 +1,70 @@
+# Task's app build: one package, three windows, chosen by feature (Cargo.toml):
+#
+#   desktop  `cargo run -p task`; `dx bundle --platform desktop -p task`
+#   web      `dx bundle --platform web -p task --no-default-features --features web`
+#   iPhone   `just bundle-ios sim|device` (scripts/bundle/ios.sh), which is
+#            `dx bundle --platform ios --package-types ios --no-default-features --features mobile`
+#
+# Paths are from apps/task (dx runs here). The stylesheet is checked in
+# (assets/tailwind.css, `just css`), so none of these needs Tailwind.
+
+[application]
+name = "Task"
+default_platform = "desktop"
+
+[bundle]
+# The identifier of the App Store Connect record (TestFlight): the same one the
+# issuer has the sign-in redirect `app.fasttrackstudio.task://auth/callback`
+# registered for.
+identifier = "app.fasttrackstudio.task"
+publisher = "FastTrackStudio"
+category = "Productivity"
+copyright = "FastTrackStudio"
+short_description = "Task: your inbox, calendar and time, synced through Drive"
+# The master of the icon, 1024 square: the iPhone's catalog is compiled from
+# bundle/ios/Assets.xcassets in scripts/bundle/ios.sh.
+icon = ["bundle/ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png"]
+
+[web.app]
+title = "Task"
+
+[web.watcher]
+index_on_404 = true
+
+[ios]
+deployment_target = "16.0"
+
+[ios.plist]
+# What iOS shows under the icon.
+CFBundleDisplayName = "Task"
+CFBundleName = "Task"
+# App Store Connect needs it; dx omits it.
+CFBundlePackageType = "APPL"
+MinimumOSVersion = "16.0"
+# The system's launch screen, on the app's own background (LaunchBackground in
+# the catalog), so opening it is not a white flash before a dark shell.
+UILaunchScreen = { UIColorName = "LaunchBackground" }
+UIUserInterfaceStyle = "Dark"
+# ProMotion: without it an iPhone holds the webview to 60 Hz.
+CADisableMinimumFrameDurationOnPhone = true
+# A phone is upright (one column, a bottom tab bar); an iPad keeps every
+# orientation, so it keeps multitasking (App Store Connect 90474).
+"UISupportedInterfaceOrientations~iphone" = ["UIInterfaceOrientationPortrait"]
+"UISupportedInterfaceOrientations~ipad" = ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+UISupportedInterfaceOrientations = ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+# Drive's node on the same Wi-Fi: without the key iOS drops that traffic.
+NSLocalNetworkUsageDescription = "Task syncs with your Drive on the local network."
+ITSAppUsesNonExemptEncryption = false
+
+# The UIScene lifecycle (iOS 27 stops an app without it at launch). tao, the
+# window under Dioxus's webview, supplies its own scene delegate when multiple
+# scenes are supported, so none is named.
+[ios.plist.UIApplicationSceneManifest]
+UIApplicationSupportsMultipleScenes = true
+
+# Sign-in comes back on `<bundle id>://auth/callback` (platform/ios.rs): the
+# scheme is the bundle id, so the system hands that URL to this app alone.
+[[ios.plist.CFBundleURLTypes]]
+CFBundleURLName = "app.fasttrackstudio.task"
+CFBundleTypeRole = "Editor"
+CFBundleURLSchemes = ["app.fasttrackstudio.task"]

@@ -192,7 +192,8 @@ pub fn TimerView(services: TimerServices, #[props(default)] mode: Mode) -> Eleme
     use timer::Timers as _;
     use todo::Todos as _;
     let environment = use_environment();
-    let _ = use_second_tick();
+    let tick = use_second_tick();
+    let _ = tick();
     let session = use_hook(|| Rc::new(RefCell::new(Session::default())));
     let span = use_signal(Span::default);
     let mut mode = use_signal(|| mode);
