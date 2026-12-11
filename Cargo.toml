@@ -23,7 +23,11 @@ publish = false
 folders = "features"
 # An implementation is used by assemblies only, so editing one recompiles at
 # most three crates (itself aside), recorded or not.
-impl-recompile-limit = 3
+# 4, not Studio's 3: one assembly serves three programs (the app, the `task`
+# CLI, the always-on peer), so an implementation recompiles itself, the
+# assembly and those three apps, which is the guide's "itself, an assembly and
+# the apps". Splitting the assembly per program would copy its wiring three times.
+impl-recompile-limit = 4
 # An assembly wires parts and holds no logic: its own code, in tokens, is
 # capped (layout rule 9). Lowered as logic moves to the features it belongs to.
 assembly-token-limit = 48000
