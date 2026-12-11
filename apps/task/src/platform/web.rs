@@ -1,0 +1,179 @@
+//! A page: the browser's own storage, fetch, navigation and clock.
+
+use std::collections::BTreeMap;
+
+use kit::device::{Device, DeviceStore};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sign_in::{Attempt, Issuer, Session, authorize_url};
+use web_sys::Storage;
+
+use super::Browser;
+
+const SESSION: &str = "task:session";
+const PENDING: &str = "task:sign-in";
+const DEVICE: &str = "task:device";
+
+fn storage() -> Option<Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn location() -> Option<web_sys::Location> {
+    Some(web_sys::window()?.location())
+}
+
+/// The session this browser kept, or a new one.
+pub fn load_session() -> Session {
+    storage()
+        .and_then(|storage| storage.get_item(SESSION).ok().flatten())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Keep the session (it holds tokens: this page's origin only).
+pub fn save_session(session: &Session) {
+    if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(session)) {
+        let _ = storage.set_item(SESSION, &text);
+    }
+}
+
+/// The device's own settings, in the browser's storage under one key.
+struct StoredDevice;
+
+impl StoredDevice {
+    fn read() -> BTreeMap<String, String> {
+        storage()
+            .and_then(|storage| storage.get_item(DEVICE).ok().flatten())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+}
+
+impl DeviceStore for StoredDevice {
+    fn get(&self, key: &str) -> Option<String> {
+        StoredDevice::read().get(key).cloned()
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        let mut values = StoredDevice::read();
+        values.insert(key.to_string(), value.to_string());
+        if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(&values)) {
+            let _ = storage.set_item(DEVICE, &text);
+        }
+    }
+}
+
+pub fn device() -> Device {
+    Device::new(StoredDevice)
+}
+
+/// The node a page talks to: its own origin.
+pub fn default_node() -> String {
+    location().and_then(|location| location.origin().ok()).unwrap_or_default()
+}
+
+/// Whether the node is the page's own: always, for a page.
+pub const NODE_IS_THE_PAGES: bool = true;
+
+/// `GET url`, with `bearer` as the access token: the status and the JSON body.
+pub async fn get_json(url: String, bearer: Option<String>) -> Option<(u16, Value)> {
+    let mut request = reqwest::Client::new().get(&url);
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.ok()?;
+    let status = response.status().as_u16();
+    let text = response.text().await.ok()?;
+    Some((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+/// `POST url` with a form body: the status and the JSON body.
+pub async fn post_form(url: String, body: String) -> Option<(u16, Value)> {
+    let response = reqwest::Client::new()
+        .post(&url)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+        .ok()?;
+    let status = response.status().as_u16();
+    let text = response.text().await.ok()?;
+    Some((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+/// Go to a link: the browser hands a `season://` one to Season if it is there.
+pub fn open_url(url: &str) {
+    if let Some(location) = location() {
+        let _ = location.assign(url);
+    }
+}
+
+/// The browser's offset from UTC at `at` (seconds since the epoch), in seconds.
+pub fn local_offset(at: i64) -> i32 {
+    let moment = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at as f64 * 1000.0));
+    // JavaScript counts minutes *behind* UTC.
+    (-moment.get_timezone_offset() * 60.0) as i32
+}
+
+/// What waits in the page's storage while it is away at the issuer.
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    state: String,
+    verifier: String,
+    issuer: String,
+    client_id: String,
+    node: String,
+}
+
+/// Send the page to the issuer; it comes back to `/auth/callback`
+/// ([`finish`]).
+pub async fn browser_sign_in(issuer: &Issuer, attempt: Attempt, node: &str) -> Result<Browser, String> {
+    let origin = default_node();
+    let pending = Pending {
+        state: attempt.state.clone(),
+        verifier: attempt.verifier.clone(),
+        issuer: issuer.issuer.clone(),
+        client_id: issuer.client_id.clone(),
+        node: node.to_string(),
+    };
+    let text = serde_json::to_string(&pending).map_err(|why| why.to_string())?;
+    // Kept before leaving: once the page navigates this one is gone.
+    storage()
+        .ok_or("this browser keeps nothing")?
+        .set_item(PENDING, &text)
+        .map_err(|_| "this browser keeps nothing")?;
+    open_url(&authorize_url(issuer, &format!("{origin}/auth/callback"), &attempt));
+    Ok(Browser::Away)
+}
+
+/// What the page needs to finish a sign-in that began before it left: the
+/// code in the address, and what was kept. `None` when none was begun here.
+pub fn callback() -> Option<(Result<String, sign_in::CallbackError>, Issuer, Attempt, String, String)> {
+    let pending: Pending = serde_json::from_str(&storage()?.get_item(PENDING).ok().flatten()?).ok()?;
+    let search = location()?.search().ok()?;
+    let _ = storage()?.remove_item(PENDING);
+    let origin = default_node();
+    let outcome = sign_in::parse_callback(&search, Some(&pending.state));
+    let attempt = Attempt {
+        verifier: pending.verifier,
+        state: pending.state,
+    };
+    let issuer = Issuer {
+        issuer: pending.issuer,
+        client_id: pending.client_id,
+    };
+    Some((outcome, issuer, attempt, format!("{origin}/auth/callback"), pending.node))
+}
+
+/// A page has no `TASK_ORG`.
+pub fn default_org() -> Option<String> {
+    None
+}
+
+/// A page does not know who is using the computer.
+pub fn user_name() -> Option<String> {
+    None
+}
+
+/// A page keeps the documents' copies in its own storage: nothing to set up.
+pub fn prepare() {}

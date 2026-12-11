@@ -1,0 +1,28 @@
+[package]
+name = "shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task's frame: the desktop rail, side column and top bar, the phone's tab bar with its floating capture button, the capture surface, and the sign-in screen"
+
+[package.metadata.style]
+kind = "ui"
+
+[dependencies]
+kit.workspace = true
+time.workspace = true
+people.workspace = true
+capture.workspace = true
+timer.workspace = true
+inbox-view.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+capture-fake.workspace = true
+todo-fake.workspace = true
+event-fake.workspace = true
+timer-fake.workspace = true
+project-fake.workspace = true
+dioxus-ssr.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "caldav-document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The outside calendar accounts as a Loro document: where each is, which calendars are synced and how far, and never a credential"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+caldav.workspace = true
+document-items.workspace = true
+
+[dev-dependencies]
+caldav-conformance.workspace = true
+time.workspace = true

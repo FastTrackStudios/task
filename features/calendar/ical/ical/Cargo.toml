@@ -1,0 +1,18 @@
+[package]
+name = "ical"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Events to and from iCalendar (RFC 5545): VEVENT with its rule, exceptions, overridden meetings, time zones and all-day dates, and every property Task doesn't model kept for the way back"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+event.workspace = true
+time.workspace = true
+# The content-line parser: folding, parameters and nested components.
+# Everything above it (what a property means) is ours. See lib.rs for why.
+icalendar = { version = "0.17", default-features = false, features = ["parser"] }
+thiserror = { workspace = true, features = ["std"] }

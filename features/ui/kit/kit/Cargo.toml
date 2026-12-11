@@ -1,0 +1,19 @@
+[package]
+name = "kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What every Task screen shares: the theme and its CSS, buttons, sheets and toasts, the clock and device store a screen is handed, and the way a time is written"
+
+[package.metadata.style]
+kind = "ui"
+
+[dependencies]
+time.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+# The class merger (`cn`), at the pins Studio's kit uses.
+tw_merge = "0.1.21"
+clsx = "0.1.1"
+futures-util.workspace = true

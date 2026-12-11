@@ -1,0 +1,2 @@
+# Wide enough that a call reads on one line; rustfmt decides the rest.
+max_width = 140

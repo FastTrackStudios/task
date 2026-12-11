@@ -1,0 +1,16 @@
+[package]
+name = "capture-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Reads a capture's words like quick-add does: dates, #tags, @contexts, +project, !priority and repeats, and drafts the to-do they describe"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+time.workspace = true
+people.workspace = true
+todo.workspace = true
+project.workspace = true

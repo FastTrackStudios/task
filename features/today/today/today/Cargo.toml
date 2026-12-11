@@ -1,0 +1,21 @@
+[package]
+name = "today"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Today: the one rule for what is Today's work, its order, its count and badge, the sections of the list, and the one suggestion for now"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+time.workspace = true
+todo.workspace = true
+capture.workspace = true
+timer.workspace = true
+event.workspace = true
+project.workspace = true
+
+[dev-dependencies]
+people.workspace = true

@@ -1,0 +1,28 @@
+# /etc/task-peer/config.toml. Nothing in this file is a secret: the app
+# passwords and outside-calendar credentials are in `credentials_file`
+# (mode 0600), and the Drive token is in `drive.token_file` or the environment.
+# Every key can also be set as TASK_PEER_<NAME> (see docs/peer.md).
+
+org = "personal"                      # whose documents (<org>/task:event, ...)
+owner = "me"                          # the name a phone's calendar app sees
+zone = "Europe/London"                # the owner's zone: which day it is, floating times
+bind = "127.0.0.1:8780"               # put a TLS-terminating proxy in front of it
+data_dir = "/var/lib/task-peer"       # copies of the documents, the issuer's keys
+# credentials_file = "/var/lib/task-peer/credentials.toml"
+issuer = "https://auth.fasttrackstudio.app"
+
+[drive]
+node = "ws://127.0.0.1:8096/sync"     # the Drive node this peer syncs through
+token_file = "/etc/task-peer/drive-token"   # one line, mode 0600; or TASK_PEER_DRIVE_TOKEN
+
+[sync]
+every_seconds = 300                   # outside calendars
+
+[reminders]
+check_every_seconds = 30
+event_lead_minutes = 10
+event_grace_minutes = 15
+timer_limit_hours = 8
+
+[web]
+# dir = "/usr/share/task-peer/web"    # the web build; without it no web version is served

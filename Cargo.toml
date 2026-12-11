@@ -1,1048 +1,188 @@
-# task — ONE root workspace.
-#
-# Extracted from the FastTrackStudio monorepo into its own repo. Every
-# crate in the tree (apps/, crates/, features/) is a member here;
-# one lockfile, one target/, one [workspace.dependencies] table carrying
-# every intra-repo path dep exactly once.
-#
-# Three sibling repos supply what used to be path deps in the monorepo:
-#   architect  — the entity/RPC framework + architect-ui + telemetry
-#   vendor     — patched third-party (phon, phon-jit, styx-format)
-#   FastTrackStudio — the music-production domains (daw / session /
-#                     keyflow / engraver / input) Task consumes read-only
-
+# Task, rebuilt on the FastTrackStudios Rust style guide: a central inbox,
+# calendar and time tracker whose data is Loro documents synced through Drive.
+# AGENTS.md says how to work here; `just` lists every command.
 [workspace]
-resolver = "2"
-members = [
-    # ── apps ──────────────────────────────────────────────────────────
-    "apps/cli",
-    "apps/desktop",
-    "apps/mobile",
-    "apps/server",
-    "apps/web",
-    # ── crates/ — small shared crates ─────────────────────────────────
-    "crates/music-key",
-    "crates/node-host",
-    "crates/release-version",
-    "crates/note-tabs",
-    "crates/player-ui",
-    "crates/plugin",
-    "crates/task-client",
-    "crates/task-dial",
-    "crates/ui",
-    "crates/ui-core",
-    "crates/widgets",
-    # ── tests/ — the cross-feature integration suite ──────────────────
-    "tests/integration",
-    # ── xtask — build tooling; never in default-members ────────────────
-    "workspace-hack",
-    # ── xtask — build tooling; never in default-members ────────────────
-    "xtask",
-    # ── features/ — the feature slices ────────────────────────────────
-    "features/agent/agent-codex",
-    "features/agent/agent-dispatch",
-    "features/agent/agent-hermes",
-    "features/agent/agent-inbox",
-    "features/agent/agent-proto",
-    "features/agent/agent-ui",
-    "features/agent/agent-runners",
-    "features/agent/agent-tasks",
-    "features/agent/agent-wiki",
-    "features/agent/agent-worktree",
-    "features/app-docs/app-docs-proto",
-    "features/attachments/attachments-proto",
-    "features/collection/collection",
-    "features/collection/collection-proto",
-    "features/contacts/contacts",
-    "features/contacts/contacts-proto",
-    "features/live/live-proto",
-    "features/cycle/cycle",
-    "features/email/email-autoconfig",
-    "features/email/email-config",
-    "features/email/email-imap",
-    "features/email/email-integration-tests",
-    "features/email/email-jmap",
-    "features/email/email-link",
-    "features/email/email-maildir",
-    "features/email/email-mux",
-    "features/email/email-product",
-    "features/email/email-proto",
-    "features/email/email-secret",
-    "features/email/email-smtp",
-    "features/email/email-store",
-    "features/email/email-sync",
-    "features/email/email-ui",
-    # Email feature harness — standalone Dioxus binary exercising the
-    # email-* crates without the full task-ui shell.
-    "features/email/examples/email-client",
-    "features/files/files",
-    "features/files/files-client",
-    "features/files/files-daemon",
-    "features/files/files-daemon-proto",
-    "features/files/files-domain",
-    "crates/plugin-ui",
-    "crates/stores",
-    "apps/plugins/mealplan",
-    "apps/plugins/scripture",
-    "apps/plugins/email",
-    "apps/plugins/fitness",
-    "apps/plugins/home",
-    "apps/plugins/finance",
-    "apps/plugins/recall",
-    "apps/plugins/agent",
-    "apps/plugins/studio",
-    "apps/plugins/git",
-    "apps/plugins/bookings",
-    "apps/plugins/bundle",
-    "features/files/files-fileprovider",
-    "features/files/files-fuse",
-    "features/files/files-proto",
-    "features/files/files-storage",
-    "features/files/files-store",
-    "features/files/files-storage-proto",
-    "features/files/files-sync",
-    "features/files/files-transcode",
-    "features/files/files-ui",
-    "features/files/files-webdav",
-    "features/finance/finance",
-    "features/finance/finance-db",
-    "features/finance/finance-contract",
-    "features/finance/finance-proto",
-    "features/finance/finance-ui",
-    "features/fitness/body",
-    "features/fitness/exercises",
-    "features/fitness/fitness",
-    "features/fitness/fitness-ui",
-    "features/fitness/fitness-proto",
-    "features/fitness/intake",
-    "features/fitness/workouts",
-    "features/git/git-config",
-    "features/git/git-forgejo",
-    "features/git/git-github",
-    "features/git/git-proto",
-    "features/git/git-ui",
-    "features/goal/goal",
-    "features/goal/goal-proto",
-    "features/goal/goal-ui",
-    "features/identity/identity",
-    "features/identity/identity-proto",
-    "features/inbox/inbox",
-    "features/inbox/inbox-proto",
-    "features/inventory/inventory",
-    "features/inventory/inventory-proto",
-    "features/inventory/inventory-ui",
-    "features/label/label-proto",
-    "features/links/links",
-    "features/links/links-proto",
-    "features/links/links-ui",
-    "features/locations/locations",
-    "features/locations/locations-proto",
-    "features/locations/locations-ui",
-    "features/mealplan/cookbook",
-    "features/mealplan/cookbook/cookbook-proto",
-    "features/mealplan/mealplan",
-    "features/mealplan/mealplan/mealplan-proto",
-    "features/mealplan/mealplan-ui",
-    "features/mealplan/pantry",
-    "features/mealplan/pantry/pantry-proto",
-    "features/mealplan/recipe-import",
-    "features/media/media-proto",
-    "features/milestone/milestone",
-    "features/milestone/milestone-proto",
-    "features/mount/mount",
-    "features/mount/mount-proto",
-    "features/notify/notify",
-    "features/notify/notify-proto",
-    "features/org/org-proto",
-    "features/org/org-snapshot",
-    "features/prefs/prefs",
-    "features/prefs/prefs-proto",
-    "features/project/project",
-    "features/project/project-proto",
-    "features/recall/recall",
-    "features/recall/recall-proto",
-    "features/recall/recall-ui",
-    "features/resources/resources",
-    "features/resources/resources-proto",
-    "features/resources/resources-ui",
-    "features/scheduling/scheduling",
-    "features/scheduling/scheduling-proto",
-    "features/scheduling/scheduling-ui",
-    "features/scheduling/bookings-ui",
-    "features/scripture/scripture",
-    "features/scripture/scripture-proto",
-    "features/scripture/scripture-ui",
-    "features/share/share-proto",
-    "features/sharing/sharing-guest",
-    "features/ssg/ssg",
-    "features/ssg/ssg-build",
-    "features/ssg/ssg-ui",
-    "features/ssg/ssg-vault",
-    "features/tag/tag",
-    "features/tag/tag-proto",
-    "features/task/task",
-    "features/task/task-proto",
-    "features/task/task-ui",
-    "features/threads/threads",
-    "features/threads/threads-db",
-    "features/threads/threads-proto",
-    "features/threads/threads-ui",
-    "features/timer/timer",
-    "features/timer/timer-proto",
-    "features/vault/vault",
-    "features/vault/vault-collab",
-    "features/vault/vault-entity",
-    "features/vault/vault-live",
-    "features/vault/vault-obsidian",
-    "features/vault/vault-proto",
-    "features/vault/vault-doc",
-    "features/vault/vault-sync-client",
-    "features/view/view",
-    "features/view/view-calendar",
-    "features/view/view-gantt",
-    "features/view/view-heatmap",
-    "features/view/view-kanban",
-    "features/view/view-knowledge-graph",
-    "features/view/view-table",
-    "features/wiki/wiki-archive",
-    "features/wiki/wiki-extract",
-    "features/wiki/wiki-graph",
-    "features/wiki/wiki-live",
-    "features/wiki/wiki-proto",
-    "features/wiki/wiki-search",
-    "features/workflows/workflows-orchestrator",
-    "features/workflows/workflows-proto",
-    "features/workstream/workstream",
-    "features/workstream/workstream-proto",
-    # ── features/editor — the text/markdown/keyflow editor stack ──────
-    # Editor's vendored mermaid fork (see [patch.crates-io] below).
-    "features/spaced-repetition/spaced-repetition",
-]
-exclude = [
-    # Quarantined pdf renderer (fulgur/stylo trips a rustc trait-solver
-    # recursion limit inside the big workspace graph); it keeps its own
-    # [workspace]. `task-pdf-render` is the stdin/stdout interop point.
-    "features/pdf/pdf",
-    # Patched iroh-blobs (see [patch.crates-io] below): a dependency, not
-    # a member, so its own tests/examples stay out of workspace builds.
-    "vendor/iroh-blobs",
-]
+resolver = "3"
+# A crate's folder follows its kind, and `cargo xtask layout` checks it:
+# foundation/<crate> (contracts everything stands on),
+# features/<area>/<feature>/<crate>, apps/<crate> (apps and assemblies).
+# `cargo xtask new` makes a crate in the right one, so this list never changes.
+# (Cargo reads a glob that matches nothing as a literal path, so each of the
+# three folders must keep at least one crate.)
+members = ["foundation/*", "features/*/*/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "26.10.1"
+# CalVer, like the tags (v26.10.8): year.month.patch.
+version = "26.12.0"
 edition = "2024"
-# The floor clippy already lints against. These two disagreed — 1.87
-# here, 1.90 in clippy.toml — and clippy reports the disagreement as a
-# warning, which `just ci-clippy` turns into an error with `-D warnings`.
-# So the gate failed on every branch for a reason no branch introduced.
-#
-# 1.90 rather than 1.87 because 1.90 is the later statement of intent:
-# 1.87 arrived with the monorepo import and clippy.toml's 1.90 with the
-# workspace refactor a day after. Nothing here has ever been built on
-# 1.87 — the toolchain is pinned, now at 1.99.1 — so the lower number
-# was a claim no run has tested rather than a floor anybody held.
-rust-version = "1.90"
-authors = ["FastTrack Studio"]
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/FastTrackStudios/task"
+rust-version = "1.99"
+publish = false
+
+# Read by `cargo xtask layout`.
+[workspace.metadata.style]
+folders = "features"
+# An implementation is used by assemblies only, so editing one recompiles at
+# most four crates (itself aside), recorded or not.
+# 4, not Studio's 3: one assembly serves three programs (the app, the `task`
+# CLI, the always-on peer), so an implementation recompiles itself, the
+# assembly and those three apps, which is the guide's "itself, an assembly and
+# the apps". Splitting the assembly per program would copy its wiring three times.
+impl-recompile-limit = 4
+# An assembly wires parts and holds no logic: its own code, in tokens, is
+# capped (layout rule 9). Lowered as logic moves to the features it belongs to.
+assembly-token-limit = 48000
+# Outside crates a contract may depend on. `architect` is the service macro;
+# a contract uses it with no features, so it stays no_std. `schemars` lists
+# an action enum's variants for the CLI and MCP, so those can't drift from it.
+contract-allow = ["architect", "schemars", "serde", "thiserror"]
 
 [workspace.dependencies]
-# ── Internal — every crate in this repo, path declared ONCE ───────────
-# `-proto` crates that ship a wasm-clean surface keep
-# `default-features = false` (the consumer opts into `vox`/`server`/
-# `native`). Note that cargo ignores a member's `default-features = false`
-# on a workspace dependency unless the workspace entry sets it too.
-# crates/
-# The device's own node (offline.local) — native app mains only.
-task-node-host = { path = "crates/node-host" }
-task-note-tabs = { path = "crates/note-tabs" }
-task-player-ui = { path = "crates/player-ui" }
-task-plugin = { path = "crates/plugin" }
-task-ui-core = { path = "crates/ui-core" }
-task-widgets = { path = "crates/widgets" }
-ui = { path = "crates/ui" }
-# features/agent — LLM-agent integration
-agent-codex = { path = "features/agent/agent-codex" }
-agent-dispatch = { path = "features/agent/agent-dispatch" }
-agent-hermes = { path = "features/agent/agent-hermes" }
-agent-inbox = { path = "features/agent/agent-inbox" }
-agent-ui = { path = "features/agent/agent-ui" }
-agent-proto = { path = "features/agent/agent-proto" }
-agent-runners = { path = "features/agent/agent-runners" }
-agent-tasks = { path = "features/agent/agent-tasks" }
-agent-wiki = { path = "features/agent/agent-wiki" }
-agent-worktree = { path = "features/agent/agent-worktree" }
-# features/files — the Files platform (CAS chunk store, version store,
-# RPC surface, placement, sync, transcode, WebDAV bridge)
-files = { path = "features/files/files" }
-files-client = { path = "features/files/files-client" }
-files-daemon = { path = "features/files/files-daemon" }
-files-daemon-proto = { path = "features/files/files-daemon-proto" }
-files-domain = { path = "features/files/files-domain" }
-files-fileprovider = { path = "features/files/files-fileprovider" }
-task-plugin-mealplan = { path = "apps/plugins/mealplan" }
-task-plugin-scripture = { path = "apps/plugins/scripture" }
-task-plugin-email = { path = "apps/plugins/email" }
-task-plugin-fitness = { path = "apps/plugins/fitness" }
-task-plugin-home = { path = "apps/plugins/home" }
-task-plugin-finance = { path = "apps/plugins/finance" }
-task-plugin-recall = { path = "apps/plugins/recall" }
-task-plugin-agent = { path = "apps/plugins/agent" }
-task-plugin-studio = { path = "apps/plugins/studio" }
-task-plugin-git = { path = "apps/plugins/git" }
-task-plugin-bookings = { path = "apps/plugins/bookings" }
-task-plugins = { path = "apps/plugins/bundle" }
-task-plugin-ui = { path = "crates/plugin-ui" }
-task-stores = { path = "crates/stores" }
-files-fuse = { path = "features/files/files-fuse" }
-files-proto = { path = "features/files/files-proto", default-features = false }
-files-storage = { path = "features/files/files-storage" }
-files-storage-proto = { path = "features/files/files-storage-proto", default-features = false }
-files-store = { path = "features/files/files-store" }
-files-sync = { path = "features/files/files-sync" }
-files-transcode = { path = "features/files/files-transcode" }
-files-ui = { path = "features/files/files-ui" }
-files-webdav = { path = "features/files/files-webdav" }
-# features/vault — file-backed vault layer + CRDT reconciliation
-vault = { path = "features/vault/vault" }
-vault-collab = { path = "features/vault/vault-collab" }
-vault-entity = { path = "features/vault/vault-entity" }
-vault-live = { path = "features/vault/vault-live" }
-vault-obsidian = { path = "features/vault/vault-obsidian" }
-vault-proto = { path = "features/vault/vault-proto", default-features = false }
-vault-doc = { path = "features/vault/vault-doc" }
-vault-sync-client = { path = "features/vault/vault-sync-client" }
-# features/wiki — LLM-wiki (proto / live backend / graph / search)
-wiki-archive = { path = "features/wiki/wiki-archive" }
-wiki-extract = { path = "features/wiki/wiki-extract" }
-wiki-graph = { path = "features/wiki/wiki-graph" }
-wiki-live = { path = "features/wiki/wiki-live" }
-wiki-proto = { path = "features/wiki/wiki-proto" }
-wiki-search = { path = "features/wiki/wiki-search" }
-# features/email — EmailSync proto + backends
-email-config = { path = "features/email/email-config" }
-email-imap = { path = "features/email/email-imap" }
-email-link = { path = "features/email/email-link" }
-email-maildir = { path = "features/email/email-maildir" }
-email-mux = { path = "features/email/email-mux" }
-email-product = { path = "features/email/email-product" }
-email-proto = { path = "features/email/email-proto" }
-email-secret = { path = "features/email/email-secret" }
-email-smtp = { path = "features/email/email-smtp" }
-email-store = { path = "features/email/email-store" }
-email-sync = { path = "features/email/email-sync" }
-email-ui = { path = "features/email/email-ui" }
-# features/ — work primitives + the vault-superset slices
-app-docs-proto = { path = "features/app-docs/app-docs-proto", default-features = false }
-attachments-proto = { path = "features/attachments/attachments-proto" }
-body = { path = "features/fitness/body" }
-collection = { path = "features/collection/collection" }
-collection-proto = { path = "features/collection/collection-proto", default-features = false }
-contacts = { path = "features/contacts/contacts" }
-contacts-proto = { path = "features/contacts/contacts-proto", default-features = false }
-live-proto = { path = "features/live/live-proto" }
-cookbook = { path = "features/mealplan/cookbook" }
-cookbook-proto = { path = "features/mealplan/cookbook/cookbook-proto", default-features = false }
-cycle = { path = "features/cycle/cycle", default-features = false }
-exercises = { path = "features/fitness/exercises" }
-finance = { path = "features/finance/finance" }
-finance-db = { path = "features/finance/finance-db" }
-finance-contract = { path = "features/finance/finance-contract" }
-finance-proto = { path = "features/finance/finance-proto", default-features = false }
-finance-ui = { path = "features/finance/finance-ui" }
-fitness-proto = { path = "features/fitness/fitness-proto", default-features = false }
-fitness-ui = { path = "features/fitness/fitness-ui" }
-git-config = { path = "features/git/git-config" }
-git-forgejo = { path = "features/git/git-forgejo" }
-git-github = { path = "features/git/git-github" }
-git-ui = { path = "features/git/git-ui" }
-git-proto = { path = "features/git/git-proto" }
-goal = { path = "features/goal/goal" }
-goal-proto = { path = "features/goal/goal-proto", default-features = false }
-goal-ui = { path = "features/goal/goal-ui" }
-identity = { path = "features/identity/identity" }
-identity-proto = { path = "features/identity/identity-proto" }
-inbox = { path = "features/inbox/inbox" }
-inbox-proto = { path = "features/inbox/inbox-proto", default-features = false }
-intake = { path = "features/fitness/intake" }
-inventory = { path = "features/inventory/inventory" }
-inventory-ui = { path = "features/inventory/inventory-ui" }
-inventory-proto = { path = "features/inventory/inventory-proto", default-features = false }
-label-proto = { path = "features/label/label-proto" }
-links = { path = "features/links/links" }
-links-proto = { path = "features/links/links-proto", default-features = false }
-links-ui = { path = "features/links/links-ui" }
-locations = { path = "features/locations/locations" }
-locations-ui = { path = "features/locations/locations-ui" }
-locations-proto = { path = "features/locations/locations-proto", default-features = false }
-mealplan = { path = "features/mealplan/mealplan" }
-mealplan-ui = { path = "features/mealplan/mealplan-ui" }
-mealplan-proto = { path = "features/mealplan/mealplan/mealplan-proto", default-features = false }
-media-proto = { path = "features/media/media-proto" }
-milestone = { path = "features/milestone/milestone" }
-milestone-proto = { path = "features/milestone/milestone-proto", default-features = false }
-mount = { path = "features/mount/mount" }
-mount-proto = { path = "features/mount/mount-proto" }
-# features/notify — notifications (server-side notifier + the bell).
-# NOTE: this name shadows crates.io `notify`, which is renamed `notify-fs`
-# in the external block below.
-notify = { path = "features/notify/notify" }
-notify-proto = { path = "features/notify/notify-proto", default-features = false }
-org-proto = { path = "features/org/org-proto" }
-org-snapshot = { path = "features/org/org-snapshot" }
-pantry = { path = "features/mealplan/pantry" }
-pantry-proto = { path = "features/mealplan/pantry/pantry-proto", default-features = false }
-prefs = { path = "features/prefs/prefs" }
-prefs-proto = { path = "features/prefs/prefs-proto" }
-project = { path = "features/project/project", default-features = false }
-project-proto = { path = "features/project/project-proto", default-features = false }
-recall = { path = "features/recall/recall" }
-recall-ui = { path = "features/recall/recall-ui" }
-recall-proto = { path = "features/recall/recall-proto", default-features = false }
-recipe-import = { path = "features/mealplan/recipe-import" }
-resources = { path = "features/resources/resources" }
-resources-ui = { path = "features/resources/resources-ui" }
-resources-proto = { path = "features/resources/resources-proto", default-features = false }
-scheduling = { path = "features/scheduling/scheduling" }
-scheduling-proto = { path = "features/scheduling/scheduling-proto", default-features = false }
-bookings-ui = { path = "features/scheduling/bookings-ui" }
-scheduling-ui = { path = "features/scheduling/scheduling-ui" }
-scripture = { path = "features/scripture/scripture" }
-scripture-proto = { path = "features/scripture/scripture-proto", default-features = false }
-scripture-ui = { path = "features/scripture/scripture-ui" }
-share-proto = { path = "features/share/share-proto" }
-sharing-guest = { path = "features/sharing/sharing-guest" }
-tag = { path = "features/tag/tag" }
-tag-proto = { path = "features/tag/tag-proto" }
-task = { path = "features/task/task", default-features = false }
-task-proto = { path = "features/task/task-proto", default-features = false }
-task-ui = { path = "features/task/task-ui" }
-task-client = { path = "crates/task-client", default-features = false }
-# The dial itself, wasm and native — what a browser app depends on when
-# it wants typed clients and none of `task-client`'s native machinery.
-task-dial = { path = "crates/task-dial" }
-# Key names as data: parse, transpose, keep the spelling. Pure; the
-# `.base` formula `transpose_key` and any key-bearing note use it.
-music-key = { path = "crates/music-key" }
-task-release-version = { path = "crates/release-version" }
-task-server = { path = "apps/server" }
-threads = { path = "features/threads/threads" }
-threads-db = { path = "features/threads/threads-db" }
-threads-proto = { path = "features/threads/threads-proto", default-features = false }
-threads-ui = { path = "features/threads/threads-ui" }
-timer = { path = "features/timer/timer" }
-timer-proto = { path = "features/timer/timer-proto", default-features = false }
-workflows-orchestrator = { path = "features/workflows/workflows-orchestrator" }
-workflows-proto = { path = "features/workflows/workflows-proto" }
-workouts = { path = "features/fitness/workouts" }
-workstream = { path = "features/workstream/workstream" }
-workstream-proto = { path = "features/workstream/workstream-proto", default-features = false }
-# features/view — view components
-view = { path = "features/view/view" }
-view-calendar = { path = "features/view/view-calendar" }
-view-gantt = { path = "features/view/view-gantt" }
-view-heatmap = { path = "features/view/view-heatmap" }
-view-kanban = { path = "features/view/view-kanban" }
-view-knowledge-graph = { path = "features/view/view-knowledge-graph" }
-view-table = { path = "features/view/view-table" }
-# ── editor — its own repo since the 2026-08 split ─────────────────────
-# (FastTrackStudios/editor: the document model, the markdown pass, the
-# Dioxus view, vim, tree-sitter syntax, CRDT, LSP.) It sits BELOW keyflow
-# and depends on dioxus and crates.io only — that is what makes it
-# embeddable, and why it is no longer hosted here.
-#
-# `default-features = false` on both: the ```typst and ```mermaid fence
-# renderers (a Typst compiler, a Mermaid layout engine) are features of
-# the editor, and Task registers only ```kf. Off, a fence of either kind
-# shows its source — which is also what a failed render shows. Turning
-# them on is the single largest thing the editor can add to the wasm.
-#
-# The chart renderer registers itself through `editor_state::fence_renderer`
-# rather than editor-state depending on it. See docs/SPLIT.md in that repo.
-editor ={ git = "https://github.com/FastTrackStudios/editor", tag = "v0.1.25", default-features = false }
-editor-crdt = { git = "https://github.com/FastTrackStudios/editor", tag = "v0.1.25" }
-editor-state = { git = "https://github.com/FastTrackStudios/editor", tag = "v0.1.25", default-features = false }
-# The editor's keyflow half moved to the keyflow repo with v0.2.0: both
-# crates need `editor-state` from below AND `keyflow-text`/`engraver` from
-# above, so that is the only repo where they can live.
-editor-keyflow = { git = "https://github.com/FastTrackStudios/keyflow", tag = "v0.3.0" }
-# features/spaced-repetition — the FSRS scheduler the recall deck runs on
-spaced-repetition = { path = "features/spaced-repetition/spaced-repetition" }
+# ── our crates: `cargo xtask new` adds each one here, in order ──
+app-items = { path = "features/calendar/app-items/app-items" }
+app-items-conformance = { path = "features/calendar/app-items/app-items-conformance" }
+app-items-fake = { path = "features/calendar/app-items/app-items-fake" }
+caldav = { path = "features/calendar/caldav/caldav" }
+caldav-client = { path = "features/calendar/caldav/caldav-client" }
+caldav-conformance = { path = "features/calendar/caldav/caldav-conformance" }
+caldav-document = { path = "features/calendar/caldav/caldav-document" }
+caldav-fake = { path = "features/calendar/caldav/caldav-fake" }
+caldav-server = { path = "features/calendar/caldav-server/caldav-server" }
+caldav-wire = { path = "features/calendar/caldav/caldav-wire" }
+calendar-view = { path = "features/calendar/event/calendar-view" }
+capture = { path = "features/inbox/capture/capture" }
+capture-conformance = { path = "features/inbox/capture/capture-conformance" }
+capture-document = { path = "features/inbox/capture/capture-document" }
+capture-fake = { path = "features/inbox/capture/capture-fake" }
+capture-parser = { path = "features/inbox/capture/capture-parser" }
+commands = { path = "features/surface/commands/commands" }
+document-items = { path = "features/storage/shared/document-items" }
+drive-documents = { path = "features/storage/drive-documents/drive-documents" }
+event = { path = "features/calendar/event/event" }
+event-conformance = { path = "features/calendar/event/event-conformance" }
+event-document = { path = "features/calendar/event/event-document" }
+event-fake = { path = "features/calendar/event/event-fake" }
+ical = { path = "features/calendar/ical/ical" }
+inbox-view = { path = "features/inbox/process/inbox-view" }
+issuer-token = { path = "features/peer/sign-in/issuer-token" }
+kit = { path = "features/ui/kit/kit" }
+link = { path = "foundation/link" }
+old-task = { path = "features/import/old-task/old-task" }
+old-task-folder = { path = "features/import/old-task/old-task-folder" }
+peer-config = { path = "features/peer/config/peer-config" }
+peer-server = { path = "features/peer/server/peer-server" }
+people = { path = "foundation/people" }
+process = { path = "features/inbox/process/process" }
+process-sink = { path = "features/inbox/process/process-sink" }
+project = { path = "features/project/project/project" }
+project-conformance = { path = "features/project/project/project-conformance" }
+project-document = { path = "features/project/project/project-document" }
+project-fake = { path = "features/project/project/project-fake" }
+season-items = { path = "features/calendar/season-items/season-items" }
+shell = { path = "features/ui/shell/shell" }
+sign-in = { path = "features/session/sign-in/sign-in" }
+reminder = { path = "features/reminder/reminder/reminder" }
+reminder-conformance = { path = "features/reminder/reminder/reminder-conformance" }
+reminder-document = { path = "features/reminder/reminder/reminder-document" }
+reminder-fake = { path = "features/reminder/reminder/reminder-fake" }
+task-assembly = { path = "apps/task-assembly" }
+telemetry = { path = "features/platform/telemetry/telemetry" }
+time = { path = "foundation/time" }
+time-report = { path = "features/time/time-report/time-report" }
+timer = { path = "features/time/timer/timer" }
+timer-conformance = { path = "features/time/timer/timer-conformance" }
+timer-document = { path = "features/time/timer/timer-document" }
+timer-fake = { path = "features/time/timer/timer-fake" }
+timer-view = { path = "features/time/timer/timer-view" }
+today = { path = "features/today/today/today" }
+today-view = { path = "features/today/today/today-view" }
+todo = { path = "features/inbox/todo/todo" }
+todo-conformance = { path = "features/inbox/todo/todo-conformance" }
+todo-document = { path = "features/inbox/todo/todo-document" }
+todo-fake = { path = "features/inbox/todo/todo-fake" }
+todo-view = { path = "features/inbox/todo/todo-view" }
+zone-database = { path = "features/time/zone-database/zone-database" }
 
-# ── features/ssg — vaults as static sites ─────────────────────────────
-# Consumed from OTHER repos (keyflow, signal, ignition, session) as a git
-# dependency: `ssg-build` from their build scripts, `ssg`/`ssg-ui` from
-# the site crate itself. Nothing here depends on the rest of Task, which
-# is what keeps that dependency cheap for them.
-ssg = { path = "features/ssg/ssg" }
-ssg-build = { path = "features/ssg/ssg-build" }
-ssg-ui = { path = "features/ssg/ssg-ui" }
-ssg-vault = { path = "features/ssg/ssg-vault" }
+# ── outside crates ──
+architect = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
+architect-surface = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
+architect-mcp = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
+architect-luau = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
+# The shared layout tool `cargo xtask layout` runs.
+layout = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
+# Documents: Task's data is Loro documents synced through Drive.
+loro = "=1.18.0"
+drive-client = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+# What Season has scheduled, read from its household document (read-only, no
+# UI). `season-items` is the one crate that names it.
+season-schedule = { git = "https://github.com/Codys-Wright/season", rev = "ba9394b9ad69178b62d5c4a69496aa1c97ff33a6" }
 
-# ── architect — the entity/RPC framework, its own repo ────────────────
-# Formerly libs/architect/* + libs/fts-ui + crates/task/telemetry in the
-# monorepo. `fts-ui` is now `architect-ui`; `task-telemetry` is now
-# `architect-telemetry`.
-architect = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21", features = ["iroh"] }
-architect-auth = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-architect-permissions = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-architect-permissions-proto = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-architect-telemetry = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-architect-ui = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# The Action List as an MCP server (named tools): Task's MCP lane runs its
-# pilot tools through it (`apps/server/src/actions/`).
-architect-mcp = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# The primitives architect-ui is built on — the same git source and
-# tag, so cargo unifies them. Task renders its own toasts from these
-# (`crates/ui/src/toasts.rs`) to show toast action buttons.
-dioxus-primitives = { git = "https://github.com/FastTrackStudios/dioxus-components", package = "dioxus-primitives", tag = "fts-upstream-2026-11", default-features = false }
-auth = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-auth-proto = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# `auth_client::oidc` is the shared redirect sign-in — PKCE and the
-# request/response shapes, one implementation for all five apps rather
-# than five chances to build a challenge wrong.
-auth-client = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-crdt = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# `crdt::docs`'s SeaORM catalog + persistence: each org's app docs.
-crdt-seaorm = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# The keymap engine (key trie, input processor, which-key) behind the
-# app-wide shortcuts (`crates/ui/src/shortcuts.rs`).
-architect-input = { git = "https://github.com/FastTrackStudios/architect", rev = "5e43e3531aeeda8416cccc7e0e3604ba19bf2e21" }
-# The device database engine (offline.md) — Turso's LOCAL engine only;
-# its sync is never used. Default features off: `mimalloc` would install
-# a global allocator from inside a library.
-turso = { version = "0.8.3", default-features = false }
-
-# ── FastTrackStudio monorepo — the music-production domains ───────────
-# These stay in the FTS monorepo; Task consumes them cross-repo. REPIN
-# from `branch = "main"` to a tag as soon as the FTS repo is tagged —
-# a branch dep means every `cargo update` can move the whole domain
-# surface underneath this tree.
-actions-proto = { git = "https://github.com/FastTrackStudios/FastTrackStudio", tag = "v0.1.0" }
-actions-standalone = { git = "https://github.com/FastTrackStudios/FastTrackStudio", tag = "v0.1.0" }
-
-# ── Facet reflection + vox RPC — the rc.7 fleet ───────────────────────
-#
-# The fleet moves together. facet's reflection is what encodes the vox
-# handshake schema, so a client on rc.7 and a server on rc.5 do not
-# negotiate — they fail with "schema decode consumed N of M bytes", which
-# reads like a vox bug and is not one. So every repo that dials this
-# server (keyflow, session, fasttrackstudio, architect) must be on the
-# same rc as it.
-#
-# Caret ranges, not `=` pins: the version here is a FLOOR (`0.50.0-rc.7`
-# means `>=0.50.0-rc.7, <0.51.0`), and the floor is what enforces "same
-# rc" — nothing that builds against this can resolve rc.5. The exact
-# version is the lockfile's job. An `=` pin also made every consumer's
-# graph unsolvable the moment one repo moved ahead of another, which is
-# the opposite of moving together. Bump the floor across the fleet in one
-# step, and `cargo update -p` the families here in the same commit.
-facet = { version = "0.50.0-rc.7", features = ["reflect", "chrono", "uuid"] }
-facet-json = "0.50.0-rc.7"
-vox = { version = "0.10.0-rc.7", default-features = false, features = ["runtime"] }
-vox-core = "0.10.0-rc.7"
-vox-types = "0.10.0-rc.7"
-vox-websocket = "0.10.0-rc.7"
-# `cargo xtask` TS-type generation (xtask/).
-vox-codegen = "0.10.0-rc.7"
-
-# ── UI framework ──────────────────────────────────────────────────────
-# dioxus 0.8 line — git rev pinned; it must stay in lockstep across every
-# dioxus-* entry AND the FTS fork branches that pin the same rev.
-dioxus = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false, features = ["lib"] }
-dioxus-native = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", features = ["prelude", "system-fonts", "svg", "autofocus", "data-uri"] }
-dioxus-router = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false }
-# The headless Blitz render (task-ui's / threads-ui's `shot` feature and
-# their `*_shot` examples): a dioxus VirtualDom into a Blitz document,
-# painted by Vello into a PNG — the same paint path a dioxus-native host
-# (Studio) takes. Behind a feature nothing enables by default, so neither
-# `cargo check --workspace` nor clippy's `--all-targets` builds wgpu.
-dioxus-native-dom = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41" }
-blitz-dom = "=0.3.0-beta.4"
-blitz-paint = "=0.3.0-beta.4"
-blitz-traits = "=0.3.0-beta.4"
-anyrender = "0.14"
-anyrender_vello = "0.15"
-image = { version = "0.25", default-features = false, features = ["png"] }
-# Render-to-string, for UI markup snapshots in tests (crates/ui toasts).
-dioxus-ssr ={ git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41" }
-dioxus-icons = { git = "https://github.com/FastTrackStudios/dioxus-icons", tag = "v0.1.0" }
-neo_frizbee = { version = "0.11", features = ["match_end_col"] }
-nucleo-matcher = "0.3"
-
-# ── Editor stack externals ────────────────────────────────────────────
-arborium = { version = "2.16.0", default-features = false }
-arborium-theme = "2.16.0"
-arborium-tree-sitter = "2.16.0"
-ropey = "1.6"
-
-# ── Server / storage ──────────────────────────────────────────────────
-axum = { version = "0.8", features = ["ws"] }
-sea-orm = { version = "1", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono"] }
-sea-orm-migration = { version = "1", features = ["sqlx-sqlite", "runtime-tokio-rustls"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-octocrab = "0.46"
-
-# ── Files platform (ADR 0001) ─────────────────────────────────────────
-# Streaming FastCDC content-defined chunking, blake3 content addressing,
-# iroh-blobs as the local blob store.
-fastcdc = { version = "4", features = ["tokio"] }
-iroh = { version = "1.0" }
-iroh-blobs = { version = "0.103", default-features = false, features = ["fs-store"] }
-blake3 = "1.8"
-# Whole-file placement: reflink where the filesystem clones extents,
-# hardlink otherwise (see ChunkStore::write_path).
-reflink-copy = "0.1"
-# Files version-store engine: jj-lib's `Backend` trait, implemented over
-# the chunk store above. Pinned (jj-lib is pre-1.0 per the ADR).
-jj-lib = "=0.44.0"
-# Software File Roots are colocated git: the `files` feature talks to the
-# root's real `.git` directly alongside jj-lib's `GitBackend`. Same version
-# jj-lib itself pins, so there is one gix in the tree.
-gix = { version = "0.85", default-features = false, features = ["index", "max-performance-safe", "sha1"] }
-
-# ── Filesystem watching ───────────────────────────────────────────────
-# crates.io `notify`, used by the Files cadence engine for activity
-# *hints*. Renamed: `notify` is already taken by the in-tree
-# features/notify member, and one name can only mean one crate here.
-notify-fs = { package = "notify", version = "8" }
-globset = "0.4"
-walkdir = "2"
-
-# ── Async runtime ─────────────────────────────────────────────────────
-tokio = { version = "1.48", features = ["full"] }
-tokio-util = { version = "0.7", features = ["compat"] }
-futures = "0.3"
-futures-channel = "0.3"
+# The async pieces, each crate naming the features it uses.
+tokio = { version = "1", default-features = false }
+tokio-stream = { version = "0.1", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-async-trait = "0.1"
-pollster = "0.4.0"
+futures-executor = { version = "0.3", default-features = false, features = ["std"] }
+# Drive's wire messages: the fake node in `drive-documents` speaks them. Same
+# rev as `drive-client`, so one copy.
+drive-proto = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+# The screens: Dioxus at the revision old Task and Studio's rewrite both build
+# on (the git 0.8 line), with Studio's lucide icons pin.
+dioxus = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false, features = ["lib"] }
+dioxus-ssr = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false }
+lucide-dioxus = { git = "https://github.com/FastTrackStudios/lucide", tag = "fts-upstream-2026-11", features = ["all-icons"] }
 
-# ── Serialization ─────────────────────────────────────────────────────
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-serde_yaml = "0.9"
-thiserror = "2.0"
-# Loro, the CRDT under `crdt` — read directly where a doc is decoded
-# without the sync stack (`app-docs-proto`'s face reader).
-loro = "1.13"
-eyre = "0.6"
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+schemars = { version = "1", default-features = false, features = ["derive"] }
+serde_json = "1"
+thiserror = { version = "2", default-features = false }
 
-# ── Observability ─────────────────────────────────────────────────────
-tracing = { version = "0.1", features = ["std"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
-# Sentry error/crash telemetry — rustls (not native-tls) for iOS.
-sentry = { version = "0.44", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
-# In-process CPU sampling for the operator profiling endpoint
-# (`GET /server/debug/profile`, Linux only). `prost-codec` ships
-# pre-generated code, so no `protoc` at build time.
-pprof = { version = "0.15", default-features = false, features = ["flamegraph", "prost-codec"] }
-flate2 = "1"
+# Telemetry (the `telemetry` crate's `setup` feature).
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tracing-opentelemetry = "0.34"
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "internal-logs"] }
 
-# ── wasm / browser ────────────────────────────────────────────────────
-web-sys = "0.3.98"
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-gloo-timers = { version = "0.3", features = ["futures"] }
+# ── Profiles: Studio's, so kache keys for the crates both use match ──
+# Change them only fleet-wide.
 
-# ── Utilities ─────────────────────────────────────────────────────────
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
-uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
-base64 = "0.22"
-sha2 = "0.10"
-indexmap = "2"
-regex = "1"
-rrule = "0.11"
-rust_decimal = "1.39"
-cooklang = "0.18"
-pulldown-cmark = { version = "0.10", default-features = false }
-libc = "0.2"
-
-# ── Test / dev ────────────────────────────────────────────────────────
-fake = { version = "4", features = ["derive", "uuid", "chrono"] }
-proptest = "1"
-tempfile = "3"
-
-# ── Patches ───────────────────────────────────────────────────────────
-[patch.crates-io]
-# vox-core with `Caller::with_global_middleware` — the service-agnostic
-# middleware seam the native iroh transport needs to present a bearer on
-# every call of a connection (crates/ui-core/src/vox_clients.rs; the CLI
-# documents the same gap in `dial_authenticated`). Branch
-# `feat/global-client-middleware-rc7` on the Codys-Wright/vox fork: one
-# additive change over the published rc.7 (the rc.5 original was rev
-# 98d6798 on `feat/global-client-middleware`).
-#
-# Pinned by `rev`, never the branch: a patch that moves when somebody
-# pushes is a build that changes without a commit here saying so.
-vox-core = { git = "https://github.com/Codys-Wright/vox", rev = "08db2c4e8db643d235bf325462dd171dcb06cbaf" }
-# Blitz from the FTS fork, the same tag architect pins: DioxusLabs/blitz
-# main (0.3.0-beta.4+) with the FTS work carried on top (fts-focus: focus
-# follows pointerdown for all focusable content, so the editor's tabindex
-# div takes a mouse focus; touch as pointer events; the iOS safe area and
-# pacing; layered compositing; the measure fix). The fork's FTS.md lists
-# where it departs from upstream. dioxus git pins `=0.3.0-beta.4`. One tag
-# across all blitz crates, and anyrender from the same tag.
-blitz-dom = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-blitz-traits = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-blitz-paint = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-blitz-shell = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-blitz-net = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-blitz-html = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-anyrender = { git = "https://github.com/FastTrackStudios/blitz", tag = "fts-upstream-2026-11" }
-# The renderer and windowing forks a Blitz app needs, at architect's
-# vendor tag (each one's reason is in vendor's README): Vello's window
-# renderer and the compositor, the hybrid renderer's resize, Vello's
-# surface on Metal, winit's UIKit backend, wgpu's Metal layer.
-anyrender_vello = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-anyrender_vello_hybrid = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-winit-uikit = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-wgpu-hal = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-raw-window-metal = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-# Vendored one-line fix: quote scalars containing `<`/`>` — upstream
-# styx-format emits them bare but styx-parse rejects them, so serialized
-# keybind configs (`keys "<C-s>"`) could not be re-parsed.
-styx-format = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.2.0" }
-# The FastTrackStudios/vendor forks, on the rc.7 fleet. Each entry's
-# reason is in vendor's README. phon and facet-core carry their rc.7
-# forward-ports from vendor v0.4.0; phon-jit and vox-phon were already on
-# rc.7 at earlier tags.
-#
-# phon rc.7 + derive support for parse/display opaque scalars (Uuid,
-# chrono DateTime/NaiveDate, url, …). Upstream PANICS (and the reply path
-# aborts the process) the first time a vox RPC reply contains such a
-# field — every task-server list/stats call died.
-phon = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.4.0" }
-# phon-jit rc.7 with a build.rs fix: build the tail-call stencils on the
-# pinned stable rustc (upstream's nightly detection misfires on it →
-# E0658 on `become`).
-phon-jit = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.2.3" }
-# facet-core rc.7 with one change: chrono's display fns keep sub-second
-# precision. chrono types are opaque scalars whose only encode path is
-# `display`, so upstream's `SecondsFormat::Secs` rounded EVERY timestamp
-# on every vox RPC to the second — and anything ordered by one could
-# invert when two events shared a second.
-facet-core = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.4.0" }
-# vox-phon rc.7 without the bogus post-decode length check in
-# `parse_schema_bytes`: upstream rc.7 fails every real schema exchange
-# with "schema decode consumed N of M bytes" (it compares phon-schema's
-# allocation count against the slice length).
-vox-phon = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.3.0" }
-# iOS release builds crashed on every launch: tao returned its scene
-# configuration already released (vendor README, `tao`).
-tao = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.4.2" }
-# iroh-blobs 0.103.0 + one additive entry point, `FsStore::load_with_opts_on`,
-# that opens a store on a caller's runtime. Upstream builds a private
-# multi-thread runtime per store sized to the core count, and the server
-# opens one store per root: roots × cores threads (1,280 for 40 roots on
-# 32 cores), each with its own malloc arena — ~250 MiB/h of RSS growth.
-# files-store's `chunk::runtime` opens every store on one bounded runtime
-# instead (TASK_BLOB_STORE_THREADS). 0.103 exposes no runtime hook and
-# upstream main still builds its own, so this is a patch; in-tree because
-# it is a ~30-line diff over the published crate (vendor/iroh-blobs/PATCHED.md).
-iroh-blobs = { path = "vendor/iroh-blobs" }
-# The editor's vendored mermaid-rs-renderer fork now lives in the editor
-# repo, so it arrives as an ordinary transitive dep of `editor-mermaid`
-# and needs no patch entry here.
-
-# ONE engraver. `editor-keyflow{,-lang}` come from the keyflow repo
-# (v0.0.3), whose workspace carries its own copy of `engraver`,
-# `engraver-proto`, `keyflow-text` and `keyflow-chordpro`; everything
-# else here takes the same crates from FastTrackStudio v0.1.0.
-# Unpatched, cargo sees two distinct git sources and links BOTH
-# engravers — two copies of the notation fonts and the layout engine,
-# ~10 MB of the web bundle — plus the keyflow repo's private
-# `keyflow-proto`/`keyflow-syntax` (from `daw` v0.0.2) and an
-# `architect` v0.0.2 for good measure.
-#
-# The keyflow copy is the newer of the two (it adds `api::pipeline`,
-# which `editor-keyflow` needs, and `ChartFontBundle::embeddable_fonts`),
-# so the FastTrackStudio consumers are pointed at IT — and the keyflow
-# copy's `Chart` types are pointed back at FastTrackStudio's
-# `keyflow-proto`/`keyflow-syntax`, so a chart parsed by the `keyflow`
-# facade is the type the engraver lays out. Same crate names and
-# versions in both repos (the keyflow repo is a split of the same tree).
-#
-# The right fix lives upstream: FastTrackStudio should take `engraver`
-# and `keyflow-text` from the keyflow repo instead of carrying its own
-# copies (or the keyflow repo should stop carrying them). Until one of
-# those ships, this is that fix, applied at the consumer.
-#
-# Keyflow is pinned to its v0.3.0 tag (architect v0.10.0, editor
-# v0.1.25, the same editor-state Task takes); move this tag,
-# `editor-keyflow`'s and the `daw` block's together. At that tag
-# `engraver-proto`, `keyflow-text`, `keyflow-chordpro` and
-# `keyflow-syntax` are folded into `engraver` and `keyflow-lang`, so only
-# these two entries are left.
-[patch."https://github.com/FastTrackStudios/FastTrackStudio"]
-engraver = { git = "https://github.com/FastTrackStudios/keyflow", tag = "v0.3.0" }
-keyflow-proto = { git = "https://github.com/FastTrackStudios/keyflow", tag = "v0.3.0" }
-
-[patch."https://github.com/FastTrackStudios/daw"]
-keyflow-proto = { git = "https://github.com/FastTrackStudios/keyflow", tag = "v0.3.0" }
-
-# The Dioxus crates from the FTS vendor fork, the same tag architect pins
-# (each one's reason is in its UPSTREAM.md): dioxus-native — the iOS
-# simulator's renderer, winit beta.4 to match Blitz main;
-# dioxus-native-dom — `text_input_focused`, focus and measurements that
-# never panic on a busy document; dioxus-vdom (upstream's renamed
-# dioxus-core) — a dropped handler's owner is not a panic.
-#
-# This replaces the Brahmastra-Labs dioxus-core patch (DioxusLabs/dioxus
-# #5668's suspense fixes), which sat on the old e1c6342 base and has no
-# counterpart on 430cfb56, where the virtual DOM is `dioxus-vdom`.
-# #5668 is still open; vendor v0.7.1 (v0.7.0 + its core-suspense half,
-# FastTrackStudios/task#410) carries the fix in dioxus-vdom, so the
-# wasm-split web build keeps it. architect pins v0.7.0 until it takes
-# v0.7.1 too.
-[patch."https://github.com/DioxusLabs/dioxus"]
-dioxus-native = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-dioxus-native-dom = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-dioxus-vdom = { git = "https://github.com/FastTrackStudios/vendor", tag = "v0.7.1" }
-
-# ── Lints ─────────────────────────────────────────────────────────────
-[workspace.lints.rust]
-dead_code = "warn"
-unused = "warn"
-unused_unsafe = "warn"
-
-[workspace.lints.rustdoc]
-broken_intra_doc_links = "allow"
-private_intra_doc_links = "allow"
-redundant_explicit_links = "allow"
-
-[workspace.lints.clippy]
-# Clippy (rust-toolchain.toml's) lints Dioxus `rsx!`
-# expansions: every `"{x}"` attribute or text node is a `format!` to it, and
-# every `attr: if a { … } else { … }` an oddly formatted else (182 hits,
-# none outside rsx!). Drop these two when clippy stops linting rsx's
-# expansion.
-useless_format = "allow"
-suspicious_else_formatting = "allow"
-field_reassign_with_default = "allow"
-redundant_closure = "allow"
-nonminimal_bool = "allow"
-clone_on_copy = "allow"
-useless_vec = "allow"
-type_complexity = "allow"
-manual_clamp = "allow"
-needless_range_loop = "allow"
-not_unsafe_ptr_arg_deref = "allow"
-only_used_in_recursion = "allow"
-unnecessary_sort_by = "allow"
-unusual_byte_groupings = "allow"
-manual_c_str_literals = "allow"
-branches_sharing_code = "allow"
-needless_borrow = "allow"
-needless_borrows_for_generic_args = "allow"
-collapsible_if = "allow"
-map_clone = "allow"
-unnecessary_map_or = "allow"
-if_same_then_else = "allow"
-redundant_locals = "allow"
-large_enum_variant = "allow"
-explicit_counter_loop = "allow"
-manual_strip = "allow"
-too_many_arguments = "allow"
-double_must_use = "allow"
-vec_init_then_push = "allow"
-collapsible_match = "allow"
-filter_next = "allow"
-
-# ── Profiles ──────────────────────────────────────────────────────────
 [profile.dev]
 opt-level = 1
-
-# Debuginfo discipline. Full DWARF was the single biggest cost in the
-# monorepo: a `debug` test binary measured 1.62 GB, of which 98% was
-# `.debug_*` sections, copied into every artifact on every relink.
-#
-#   line-tables-only  keeps file:line in backtraces + profiler symbols
-#                     (samply/perf still work); drops variable/type DWARF,
-#                     so a *debugger* can't inspect locals.
-#   unpacked          leaves the remaining DWARF in the .o files under
-#                     deps/ instead of copying it into each artifact.
-#
-# Need a real debugger session? Build with `--profile dev-dbg`.
+# line-tables-only keeps file:line in backtraces and profiles; unpacked
+# leaves the DWARF in the object files instead of copying it into every
+# binary on every link. `--profile dev-dbg` for a debugger.
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
-# The integration suite's own crate, unoptimised in test builds.
-#
-# It is harness code — boot two servers, sign people in, assert — and forty
-# chapters of it in one crate (tests/integration/tests/it/). After an edit
-# below the server that crate recompiles, and at `opt-level = 1` each
-# recompile is also an optimisation pass nothing needs.
-#
-# Deliberately NOT every workspace crate. That was measured first and it
-# broke a test: `files-sync`'s `mount_writeback` runs a real inotify watcher
-# against a virtual cadence, and unoptimised code missed its window — 4
-# failures in 5 alone at opt 0, 5 passes in 5 at opt 1, same load — and
-# optimising only the `files*` crates back did not fix it (3 of 6), so the
-# timing-sensitive code reaches further than a list could safely name. The
-# servers these chapters boot live in other crates and stay optimised.
-[profile.test.package.integration]
-opt-level = 0
+# The release build you run while working on it: release's optimisation,
+# but incremental, with many codegen units.
+[profile.release-fast]
+inherits = "release"
+incremental = true
+codegen-units = 256
 
-# Escape hatch: full DWARF for stepping in gdb/lldb.
+# Full DWARF, for stepping in gdb/lldb. Its own target subdirectory.
 [profile.dev-dbg]
 inherits = "dev"
 debug = 2
 split-debuginfo = "packed"
 
-# `inherits` carries dev's package overrides along, including the
-# dependencies' `debug = false` — put their DWARF back here too.
 [profile.dev-dbg.package."*"]
 debug = 2
 
-# The desktop app's release build. dx makes this profile ad hoc
-# (`inherits = "release"`, and always `strip = false`) unless it is defined
-# here; defining it exactly so lets the bundle's other binaries — the sync
-# agent and the CLI, built by `apps/desktop/macos/build-dmg.sh` with
-# `--profile desktop-release --target aarch64-apple-darwin` — reuse every
-# dependency the app's build compiled, instead of a second `release` cache.
-[profile.desktop-release]
-inherits = "release"
-strip = false
-
-# dx web builds: native debuginfo in the wasm module blew past Chrome's
-# 1 GiB WebAssembly module cap (1.14 GB observed). Wasm dev builds don't
-# need it — strip it and dev bundles come back to a loadable size.
-[profile.wasm-dev]
-inherits = "dev"
-debug = false
-strip = "debuginfo"
-
-[profile.wasm-dev.package."*"]
-opt-level = 3
-
-# dx web RELEASE builds. `wasm-release` is the profile name dx picks for
-# `dx build --release --platform web` when none is given; defining it
-# here replaces dx's ad-hoc one (`inherits = "release"`, `opt-level = "s"`)
-# so the production bundle is governed from this file, not the tool.
-#
-# The server keeps the plain `release` profile — none of this is worth
-# paying for on a native binary, and `panic = "abort"` would change
-# how the server's tests report failures.
-#
-#   opt-level = "z"      smallest code; measured smaller than "s" here
-#   lto = "fat"          one LTO unit across every crate — also what
-#                        `dx --wasm-split` needs to see the whole call
-#                        graph when it carves the binary into chunks
-#   codegen-units = 1    lets LTO dedupe across the whole module
-#   panic = "abort"      drops the unwinding tables; a panic on the web
-#                        is fatal anyway (console_error_panic_hook still
-#                        prints the message before the trap)
-#   debug = line-tables  wasm-split reads symbol names to find its
-#                        `#[wasm_split]` boundaries, so the profile may
-#                        not strip; dx runs wasm-opt --strip-debug on
-#                        the final chunks (`--debug-symbols false`), so
-#                        none of this reaches the wire.
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = "fat"
-codegen-units = 1
-panic = "abort"
-debug = "line-tables-only"
-strip = "none"
-
-# Dependencies at opt-level 1: gets rid of the pathological O0 debug
-# codegen at a fraction of the compile cost. Applies to dependencies only
-# — workspace members are governed by profile.dev's base opt-level.
-#
-# And no debuginfo for dependencies: workspace crates keep line tables, so
-# a panic's backtrace still names our file:line; a frame inside a
-# dependency shows its function name without a line. Measured on
-# THEBATTLESHIP (docs/agents/build-strategy.md): a cold workspace test
-# build 471 s -> 430 s, the target after check + test build 93 -> 56 GB
-# (42 -> 36 GB on disk under zstd), the server's `it` test binary
-# 541 -> 375 MB; relinking it is unchanged (~6.4 s — split-debuginfo
-# already kept the DWARF out of the link). Need a dependency's lines or
-# locals? Use `--profile dev-dbg`, which sets debug = 2 for everything.
+# Dependencies at 1: no pathological O0 code, at a fraction of O3's compile
+# cost. Third-party crates get no debuginfo.
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
 
-# Dependencies kept at opt-level 3: the crates that run per sample, per
-# chunk or per frame. phon is vox's JIT DSP engine; blake3 hashes every
-# chunk the Files CAS ingests (every checkpoint and import); the rest is
-# studio's list (the audio path, sample-pack zstd, the Blitz/Vello
-# renderer and the Dioxus core under it), kept here for the crates this
-# tree also builds.
-#
-# This list, `package."*"` above and the build-override below are the
-# fleet's dev profile for dependencies, the same in Task, architect,
-# studio, keyflow and frame (architect:
-# skills/architect/references/xtask-tooling.md, "Fleet toolchain"). kache
-# keys a crate on its opt-level and debuginfo, and on the bytes of every
-# crate it links against, so one differing line rebuilds that crate and
-# everything above it in each repo instead of sharing one build.
-[profile.dev.package.blake3]
-opt-level = 3
-[profile.dev.package.phon]
-opt-level = 3
-[profile.dev.package.phon-engine]
-opt-level = 3
-[profile.dev.package.phon-jit]
-opt-level = 3
-[profile.dev.package.num-complex]
-opt-level = 3
-[profile.dev.package.zstd-safe]
-opt-level = 3
-[profile.dev.package.zstd-sys]
-opt-level = 3
-[profile.dev.package.dioxus-core]
-opt-level = 3
-[profile.dev.package.dioxus-native-dom]
-opt-level = 3
-[profile.dev.package.blitz-dom]
-opt-level = 3
-[profile.dev.package.blitz-paint]
-opt-level = 3
-[profile.dev.package.blitz-traits]
-opt-level = 3
-[profile.dev.package.anyrender]
-opt-level = 3
-[profile.dev.package.anyrender_vello]
-opt-level = 3
-[profile.dev.package.vello]
-opt-level = 3
-[profile.dev.package.vello_encoding]
-opt-level = 3
-[profile.dev.package.wgpu]
-opt-level = 3
-[profile.dev.package.wgpu-core]
-opt-level = 3
-[profile.dev.package.wgpu-hal]
-opt-level = 3
-[profile.dev.package.naga]
-opt-level = 3
-[profile.dev.package.stylo]
-opt-level = 3
-[profile.dev.package.selectors]
-opt-level = 3
-[profile.dev.package.taffy]
-opt-level = 3
-[profile.dev.package.parley]
-opt-level = 3
-[profile.dev.package.skrifa]
-opt-level = 3
-[profile.dev.package.read-fonts]
-opt-level = 3
-[profile.dev.package.fontique]
-opt-level = 3
-[profile.dev.package.peniko]
-opt-level = 3
-[profile.dev.package.kurbo]
-opt-level = 3
+# opentelemetry_sdk's batch span processor counts a span after sending it,
+# so the count can wrap below zero for a moment; with overflow checks that
+# panics. Built as release builds it.
+[profile.dev.package.opentelemetry_sdk]
+overflow-checks = false
 
-# Build scripts + proc macros and their deps. `package."*"` does NOT cover
-# these — cargo routes them through build-override, where they land at
-# opt-level 0 with full debuginfo. This tree leans hard on derive macros
-# (facet, architect, dioxus rsx), executed thousands of times per build.
+# Build scripts and proc macros: compiled once at O3, run thousands of times.
 [profile.dev.build-override]
 opt-level = 3
 debug = false

@@ -1,0 +1,149 @@
+//! Toasts: the line that says what just happened ("Filed", "Marked done"),
+//! with an **Undo** when the thing can be taken back. Where they sit is
+//! decided here: bottom-centre on a phone, clear of the tab bar;
+//! bottom-right on a desk.
+
+use dioxus::prelude::*;
+
+use crate::environment::use_environment;
+
+/// How long a toast stays: long enough to reach for Undo.
+pub const TOAST_SECONDS: u32 = 6;
+
+/// How many show at once; older ones drop off.
+pub const MAX_TOASTS: usize = 4;
+
+/// One toast.
+#[derive(Clone, PartialEq)]
+pub struct ToastItem {
+    pub id: u64,
+    pub title: String,
+    pub detail: Option<String>,
+    pub undo: Option<Callback<()>>,
+}
+
+/// The toasts showing, and a way to raise one. Held in context by
+/// [`ToastRegion`]; every screen asks for it with [`use_toasts`].
+#[derive(Clone, Copy)]
+pub struct Toasts {
+    items: Signal<Vec<ToastItem>>,
+    next: Signal<u64>,
+}
+
+impl Toasts {
+    /// Say something happened; with `undo`, offer to take it back.
+    pub fn show(&mut self, title: &str, detail: Option<&str>, undo: Option<Callback<()>>) {
+        let id = *self.next.peek();
+        self.next.set(id + 1);
+        let item = ToastItem {
+            id,
+            title: title.to_string(),
+            detail: detail.map(str::to_string),
+            undo,
+        };
+        self.items.with_mut(|items| *items = keep_newest(std::mem::take(items), item));
+    }
+
+    pub fn dismiss(&mut self, id: u64) {
+        self.items.with_mut(|items| items.retain(|item| item.id != id));
+    }
+
+    /// The titles showing now, oldest first (for tests).
+    pub fn titles(&self) -> Vec<String> {
+        self.items.peek().iter().map(|item| item.title.clone()).collect()
+    }
+}
+
+/// `item` added to the end of `items`, with the oldest dropped past
+/// [`MAX_TOASTS`].
+pub fn keep_newest(mut items: Vec<ToastItem>, item: ToastItem) -> Vec<ToastItem> {
+    items.push(item);
+    let extra = items.len().saturating_sub(MAX_TOASTS);
+    items.drain(..extra);
+    items
+}
+
+/// The toasts of this tree.
+pub fn use_toasts() -> Toasts {
+    use_context::<Toasts>()
+}
+
+/// Provides [`Toasts`] to everything inside, and draws them.
+#[component]
+pub fn ToastRegion(children: Element) -> Element {
+    let items = use_signal(Vec::<ToastItem>::new);
+    let next = use_signal(|| 1u64);
+    use_context_provider(|| Toasts { items, next });
+    rsx! {
+        {children}
+        div {
+            role: "region",
+            aria_label: "Notifications",
+            class: "pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-[60] flex justify-center px-3 md:inset-x-auto md:bottom-10 md:right-4 md:justify-end md:px-0",
+            ol { class: "flex w-full max-w-sm flex-col gap-2",
+                for item in items.read().iter().cloned() {
+                    ToastView { key: "{item.id}", item }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ToastView(item: ToastItem) -> Element {
+    let environment = use_environment();
+    let mut toasts = use_toasts();
+    let id = item.id;
+    use_future(move || {
+        let environment = environment.clone();
+        async move {
+            environment.sleep(TOAST_SECONDS).await;
+            toasts.dismiss(id);
+        }
+    });
+    rsx! {
+        li { class: "pointer-events-auto flex items-center gap-3 rounded-2xl bg-popover px-4 py-3 text-foreground shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)]",
+            div { class: "flex min-w-0 flex-1 flex-col",
+                span { class: "truncate text-sm font-medium", "{item.title}" }
+                if let Some(detail) = item.detail.clone() {
+                    span { class: "truncate text-xs text-muted-foreground", "{detail}" }
+                }
+            }
+            if let Some(undo) = item.undo {
+                button {
+                    r#type: "button",
+                    "data-toast-action": "true",
+                    class: "shrink-0 rounded-lg px-2 py-1 text-sm font-semibold text-primary active:bg-foreground/10",
+                    onclick: move |_| {
+                        toasts.dismiss(id);
+                        undo.call(());
+                    },
+                    "Undo"
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: u64) -> ToastItem {
+        ToastItem {
+            id,
+            title: format!("t{id}"),
+            detail: None,
+            undo: None,
+        }
+    }
+
+    #[test]
+    fn the_oldest_drop_off_past_four() {
+        let mut items = Vec::new();
+        for id in 1..=6 {
+            items = keep_newest(items, item(id));
+        }
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 4, 5, 6]);
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "capture-document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The captures as a Loro document: one map per capture, written by diffing what an action changed, told of every change from any device"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+capture.workspace = true
+document-items.workspace = true
+architect.workspace = true
+
+[dev-dependencies]
+capture-conformance.workspace = true
+people.workspace = true
+time.workspace = true
+futures-util.workspace = true

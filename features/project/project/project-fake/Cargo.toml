@@ -1,0 +1,19 @@
+[package]
+name = "project-fake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A project store in memory for tests, kept by the contract's rules"
+
+[package.metadata.style]
+kind = "fake"
+
+[dependencies]
+project.workspace = true
+architect.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+project-conformance.workspace = true

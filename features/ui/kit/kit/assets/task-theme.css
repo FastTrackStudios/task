@@ -1,0 +1,23 @@
+/*
+ * Task palette: an override layer over the canonical FTS design tokens
+ * (fts-theme.css, carried over from architect-ui). Obsidian dark: editor
+ * #1e1e1e, panels #161616. These nine tokens are the whole of Task's
+ * departure from the canonical dark palette. `--primary-foreground` is
+ * listed on purpose: canonical dark pairs a near-white primary with a
+ * near-black foreground, whereas Task's primary is the purple #7f6df2 and
+ * needs near-white text on it. Keep `OBSIDIAN_DARK` in `src/theme.rs` in
+ * step with this block.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1e1e1e;
+    --foreground: #dadada;
+    --card: #161616;
+    --card-foreground: #dadada;
+    --popover: #1e1e1e;
+    --popover-foreground: #dadada;
+    --primary: #7f6df2;
+    --primary-foreground: oklch(0.985 0 0);
+    --sidebar: #161616;
+  }
+}
