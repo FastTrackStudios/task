@@ -12,6 +12,15 @@
 //!   offline demo.
 //! - [`build`] builds them over any source, for a test with a fake node.
 //!
+//! Also here, for the always-on peer and the command line:
+//!
+//! - [`build_with_zones`] and [`live_with_zones`]: the same, with a time zone
+//!   database for the calendar (the plain ones know UTC and fixed offsets).
+//! - [`Live::source`]: the documents themselves, so another assembly can open
+//!   `task:caldav` or `task:reminder` through the same connection.
+//! - [`reminders`]: the reminders document, for a screen that shows them.
+//! - `From<&Services>` for `commands::Services`: what a command runs on.
+//!
 //! The one piece of glue is [`Projects`'s source](ProjectDocumentSource):
 //! project documents are `project:<id>` names of the same source.
 
@@ -27,6 +36,9 @@ use event_document::EventDocument;
 use process_sink::Stores;
 use project::{ProjectId, ProjectsRef};
 use project_document::{Handle, PREFIX, ProjectDocuments, ProjectSource, document_name, project_of};
+use reminder::RemindersRef;
+use reminder_document::ReminderDocument;
+use time::{FixedZones, Zones};
 use timer::TimersRef;
 use timer_document::TimerDocument;
 use todo::TodosRef;
@@ -55,17 +67,42 @@ impl Services {
     }
 }
 
+impl From<&Services> for commands::Services {
+    fn from(services: &Services) -> commands::Services {
+        commands::Services {
+            captures: services.captures.clone(),
+            todos: services.todos.clone(),
+            events: services.events.clone(),
+            projects: services.projects.clone(),
+            timers: services.timers.clone(),
+        }
+    }
+}
+
 /// Build the services over `source`: the documents are opened by name
 /// (`task:capture`, `task:todo`, `task:event`, `task:timer`) and each
 /// project's as `project:<id>`.
 pub fn build(source: Arc<dyn DocumentSource>) -> Services {
+    build_with_zones(source, FixedZones)
+}
+
+/// [`build`], with `zones` saying what a wall-clock time means in a named
+/// zone (`Europe/London`), so a weekly event keeps its hour across a change
+/// of clocks. Without them only UTC and fixed offsets are known.
+pub fn build_with_zones(source: Arc<dyn DocumentSource>, zones: impl Zones + Send + Sync + 'static) -> Services {
     Services {
         captures: Arc::new(Traced(CaptureDocument::new(source.open(capture_document::NAME)))),
         todos: Arc::new(Traced(TodoDocument::new(source.open(todo_document::NAME)))),
-        events: Arc::new(Traced(EventDocument::new(source.open(event_document::NAME)))),
+        events: Arc::new(Traced(EventDocument::with_zones(source.open(event_document::NAME), zones))),
         projects: Arc::new(Traced(ProjectDocuments::new(ProjectDocumentSource(source.clone())))),
         timers: Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME)))),
     }
+}
+
+/// The reminders the always-on peer writes (a later capture come due, an
+/// event about to start), as the document `task:reminder` of `source`.
+pub fn reminders(source: &dyn DocumentSource) -> RemindersRef {
+    Arc::new(Traced(ReminderDocument::new(source.open(reminder_document::NAME))))
 }
 
 /// The services over documents kept in memory.
@@ -97,13 +134,23 @@ pub struct Live {
 /// once, with this device's own copies; the node's changes arrive as they
 /// come, offline too.
 pub fn live(options: Options) -> Live {
+    live_with_zones(options, FixedZones)
+}
+
+/// [`live`], with `zones` for the calendar ([`build_with_zones`]).
+pub fn live_with_zones(options: Options, zones: impl Zones + Send + Sync + 'static) -> Live {
     let drive = DriveDocuments::connect(&options.org, options.node, options.token);
     drive.run_events();
-    let services = build(Arc::new(drive.clone()));
+    let services = build_with_zones(Arc::new(drive.clone()), zones);
     Live { services, drive }
 }
 
 impl Live {
+    /// The org's documents, by name, through this connection.
+    pub fn source(&self) -> Arc<dyn DocumentSource> {
+        Arc::new(self.drive.clone())
+    }
+
     /// Whether the connection to the node is open now.
     pub fn online(&self) -> bool {
         self.drive.online()

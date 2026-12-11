@@ -313,6 +313,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "caldav-document"
+version = "26.12.0"
+dependencies = [
+ "caldav",
+ "caldav-conformance",
+ "document-items",
+ "time",
+]
+
+[[package]]
 name = "caldav-fake"
 version = "26.12.0"
 dependencies = [
@@ -508,6 +518,34 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "commands"
+version = "26.12.0"
+dependencies = [
+ "architect-mcp",
+ "architect-surface",
+ "capture",
+ "capture-fake",
+ "capture-parser",
+ "event",
+ "event-fake",
+ "people",
+ "process",
+ "project",
+ "project-fake",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "time-report",
+ "timer",
+ "timer-fake",
+ "today",
+ "todo",
+ "todo-fake",
 ]
 
 [[package]]
@@ -2009,6 +2047,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "issuer-token"
+version = "26.12.0"
+
+[[package]]
 name = "itertools"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2040,6 +2082,48 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jiff"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jni"
@@ -2904,6 +2988,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "peer-config"
+version = "26.12.0"
+
+[[package]]
+name = "peer-server"
+version = "26.12.0"
+
+[[package]]
 name = "people"
 version = "26.12.0"
 dependencies = [
@@ -2956,6 +3048,15 @@ name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "postcard"
@@ -3369,6 +3470,54 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "reminder"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "capture",
+ "event",
+ "people",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "timer",
+]
+
+[[package]]
+name = "reminder-conformance"
+version = "26.12.0"
+dependencies = [
+ "futures-util",
+ "reminder",
+ "time",
+]
+
+[[package]]
+name = "reminder-document"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "document-items",
+ "futures-util",
+ "reminder",
+ "reminder-conformance",
+ "time",
+]
+
+[[package]]
+name = "reminder-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "reminder",
+ "reminder-conformance",
+ "tokio",
+ "tokio-stream",
+]
 
 [[package]]
 name = "reqwest"
@@ -3993,6 +4142,7 @@ dependencies = [
  "architect",
  "capture",
  "capture-document",
+ "commands",
  "document-items",
  "drive-documents",
  "event",
@@ -4002,6 +4152,8 @@ dependencies = [
  "process-sink",
  "project",
  "project-document",
+ "reminder",
+ "reminder-document",
  "time",
  "timer",
  "timer-document",
@@ -4014,25 +4166,43 @@ name = "task-cli"
 version = "26.12.0"
 dependencies = [
  "architect-mcp",
- "architect-surface",
- "capture",
- "capture-parser",
- "event",
+ "commands",
  "people",
- "process",
- "project",
- "schemars",
- "serde",
  "serde_json",
  "task-assembly",
+ "task-import-assembly",
  "telemetry",
  "thiserror 2.0.21",
  "time",
- "time-report",
- "timer",
- "today",
- "todo",
 ]
+
+[[package]]
+name = "task-import-assembly"
+version = "26.12.0"
+dependencies = [
+ "capture",
+ "event",
+ "old-task",
+ "old-task-folder",
+ "project",
+ "task-assembly",
+ "thiserror 2.0.21",
+ "time",
+ "timer",
+ "todo",
+ "zone-database",
+]
+
+[[package]]
+name = "task-peer"
+version = "26.12.0"
+dependencies = [
+ "telemetry",
+]
+
+[[package]]
+name = "task-peer-assembly"
+version = "26.12.0"
 
 [[package]]
 name = "telemetry"
@@ -5296,3 +5466,11 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zone-database"
+version = "26.12.0"
+dependencies = [
+ "jiff",
+ "time",
+]

@@ -1,0 +1,14 @@
+[package]
+name = "task-peer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "TODO: what a person would call it, in one line"
+
+[package.metadata.style]
+kind = "app"
+
+[dependencies]
+# Where spans and metrics go: one setup function, called first in `main`.
+telemetry = { workspace = true, features = ["setup"] }

@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::{CaptureRow, EntryRow, EventRow, Reply, TodoRow};
+use commands::{CaptureRow, EntryRow, EventRow, Reply, TodoRow};
 
 /// The reply as lines of text.
 pub fn render(reply: &Reply) -> String {

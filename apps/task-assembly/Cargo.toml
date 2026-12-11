@@ -13,6 +13,7 @@ kind = "assembly"
 architect = { workspace = true, features = ["tracing"] }
 capture.workspace = true
 capture-document.workspace = true
+commands.workspace = true
 document-items.workspace = true
 drive-documents.workspace = true
 event.workspace = true
@@ -20,6 +21,9 @@ event-document.workspace = true
 process-sink.workspace = true
 project.workspace = true
 project-document.workspace = true
+reminder.workspace = true
+reminder-document.workspace = true
+time.workspace = true
 timer.workspace = true
 timer-document.workspace = true
 todo.workspace = true
@@ -28,4 +32,3 @@ todo-document.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 people.workspace = true
-time.workspace = true

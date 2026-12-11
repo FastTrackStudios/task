@@ -37,6 +37,7 @@ contract-allow = ["architect", "schemars", "serde", "thiserror"]
 caldav = { path = "features/calendar/caldav/caldav" }
 caldav-client = { path = "features/calendar/caldav/caldav-client" }
 caldav-conformance = { path = "features/calendar/caldav/caldav-conformance" }
+caldav-document = { path = "features/calendar/caldav/caldav-document" }
 caldav-fake = { path = "features/calendar/caldav/caldav-fake" }
 caldav-server = { path = "features/calendar/caldav-server/caldav-server" }
 caldav-wire = { path = "features/calendar/caldav/caldav-wire" }
@@ -46,6 +47,7 @@ capture-conformance = { path = "features/inbox/capture/capture-conformance" }
 capture-document = { path = "features/inbox/capture/capture-document" }
 capture-fake = { path = "features/inbox/capture/capture-fake" }
 capture-parser = { path = "features/inbox/capture/capture-parser" }
+commands = { path = "features/surface/commands/commands" }
 document-items = { path = "features/storage/shared/document-items" }
 drive-documents = { path = "features/storage/drive-documents/drive-documents" }
 event = { path = "features/calendar/event/event" }
@@ -54,10 +56,13 @@ event-document = { path = "features/calendar/event/event-document" }
 event-fake = { path = "features/calendar/event/event-fake" }
 ical = { path = "features/calendar/ical/ical" }
 inbox-view = { path = "features/inbox/process/inbox-view" }
+issuer-token = { path = "features/peer/sign-in/issuer-token" }
 kit = { path = "features/ui/kit/kit" }
 link = { path = "foundation/link" }
 old-task = { path = "features/import/old-task/old-task" }
 old-task-folder = { path = "features/import/old-task/old-task-folder" }
+peer-config = { path = "features/peer/config/peer-config" }
+peer-server = { path = "features/peer/server/peer-server" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
 process-sink = { path = "features/inbox/process/process-sink" }
@@ -65,7 +70,13 @@ project = { path = "features/project/project/project" }
 project-conformance = { path = "features/project/project/project-conformance" }
 project-document = { path = "features/project/project/project-document" }
 project-fake = { path = "features/project/project/project-fake" }
+reminder = { path = "features/reminder/reminder/reminder" }
+reminder-conformance = { path = "features/reminder/reminder/reminder-conformance" }
+reminder-document = { path = "features/reminder/reminder/reminder-document" }
+reminder-fake = { path = "features/reminder/reminder/reminder-fake" }
 task-assembly = { path = "apps/task-assembly" }
+task-import-assembly = { path = "apps/task-import-assembly" }
+task-peer-assembly = { path = "apps/task-peer-assembly" }
 telemetry = { path = "features/platform/telemetry/telemetry" }
 time = { path = "foundation/time" }
 time-report = { path = "features/time/time-report/time-report" }
@@ -81,6 +92,7 @@ todo-conformance = { path = "features/inbox/todo/todo-conformance" }
 todo-document = { path = "features/inbox/todo/todo-document" }
 todo-fake = { path = "features/inbox/todo/todo-fake" }
 todo-view = { path = "features/inbox/todo/todo-view" }
+zone-database = { path = "features/time/zone-database/zone-database" }
 
 # ── outside crates ──
 architect = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }

@@ -1,0 +1,36 @@
+[package]
+name = "commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task's commands as one action: capture, inbox, to-dos, today, events, timer and report, for the terminal and for MCP tools, over stdio or HTTP"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+architect-surface.workspace = true
+capture.workspace = true
+capture-parser.workspace = true
+event.workspace = true
+people.workspace = true
+process.workspace = true
+project.workspace = true
+schemars.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+time.workspace = true
+time-report.workspace = true
+timer.workspace = true
+today.workspace = true
+todo.workspace = true
+
+[dev-dependencies]
+architect-mcp.workspace = true
+capture-fake.workspace = true
+event-fake.workspace = true
+project-fake.workspace = true
+timer-fake.workspace = true
+todo-fake.workspace = true
