@@ -56,6 +56,8 @@ ical = { path = "features/calendar/ical/ical" }
 inbox-view = { path = "features/inbox/process/inbox-view" }
 kit = { path = "features/ui/kit/kit" }
 link = { path = "foundation/link" }
+old-task = { path = "features/import/old-task/old-task" }
+old-task-folder = { path = "features/import/old-task/old-task-folder" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
 process-sink = { path = "features/inbox/process/process-sink" }

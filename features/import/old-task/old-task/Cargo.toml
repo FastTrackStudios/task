@@ -1,0 +1,33 @@
+[package]
+name = "old-task"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Old Task's data (to-dos, captures, events, projects, time) turned into the new contracts' actions, with a report of what came across and what could not"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+time.workspace = true
+people.workspace = true
+link.workspace = true
+capture.workspace = true
+todo.workspace = true
+event.workspace = true
+timer.workspace = true
+project.workspace = true
+serde.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+# The YAML old Task read and wrote (its own pin), so a file reads the same here.
+serde_yaml = "0.9"
+# Old Task's path-derived ids are version 5 UUIDs of the path.
+uuid = { version = "1", default-features = false, features = ["v5"] }
+
+[dev-dependencies]
+capture-fake.workspace = true
+todo-fake.workspace = true
+event-fake.workspace = true
+timer-fake.workspace = true
+project-fake.workspace = true
