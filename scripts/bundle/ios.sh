@@ -14,7 +14,7 @@
 #     shell's SDKROOT/DEVELOPER_DIR name the macOS SDK, so an iOS build needs
 #     the real xcrun first on PATH, both unset, and the C compiler and linker
 #     for each iOS target the Xcode SDK's clang (written into target/bin-ios);
-#   - the icon catalog: dx's `[bundle] icon` is not an asset catalog, so
+#   - the icon catalog (ACTOOL_DEVELOPER_DIR picks the Xcode for it): dx's `[bundle] icon` is not an asset catalog, so
 #     apps/task/bundle/ios/Assets.xcassets is compiled into the .app
 #     (AppIcon, LaunchBackground) with `actool`;
 #   - CFBundleShortVersionString = MARKETING_VER (default: the workspace
@@ -63,8 +63,13 @@ app="$(find "$out" -maxdepth 1 -name '*.app' -type d | head -1)"
 
 # The icon and the launch colour: compiled from the catalog into Assets.car,
 # and the icon's name into Info.plist.
+# ACTOOL_DEVELOPER_DIR names another Xcode for this one step: a macOS newer
+# than the Xcode's simulator SDK can make its actool abort before writing
+# Assets.car (TestFlight then rejects the app, 90022/90023/91111).
 partial="$(mktemp)"
-xcrun --sdk "$sdk" actool "$ROOT/apps/task/bundle/ios/Assets.xcassets" \
+actool_env=()
+[ -z "${ACTOOL_DEVELOPER_DIR:-}" ] || actool_env=(env "DEVELOPER_DIR=$ACTOOL_DEVELOPER_DIR")
+${actool_env[@]+"${actool_env[@]}"} xcrun --sdk "$sdk" actool "$ROOT/apps/task/bundle/ios/Assets.xcassets" \
     --compile "$app" --platform "$sdk" --minimum-deployment-target 16.0 \
     --app-icon AppIcon --target-device iphone --target-device ipad \
     --output-partial-info-plist "$partial" >&2 || true
