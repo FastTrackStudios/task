@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<B:calendar-multiget xmlns:B="urn:ietf:params:xml:ns:caldav">
+  <A:prop xmlns:A="DAV:">
+    <A:getetag/>
+    <B:calendar-data/>
+  </A:prop>
+  <A:href xmlns:A="DAV:">@HREF@</A:href>
+</B:calendar-multiget>
