@@ -48,6 +48,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # Season's schedule crate (a git dependency) is in a private repository.
+      # A read-only fts-forge token for that one repository, used by git for
+      # github.com/Codys-Wright only, never written to the checkout.
+      - name: Read access to Season
+        id: season
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FORGE_APP_ID }}
+          private-key: ${{ secrets.FORGE_APP_PRIVATE_KEY }}
+          owner: Codys-Wright
+          repositories: season
+          permission-contents: read
+      - name: Git uses it for Season
+        env:
+          TOKEN: ${{ steps.season.outputs.token }}
+        run: |
+          git config --global url."https://x-access-token:${TOKEN}@github.com/Codys-Wright/".insteadOf "https://github.com/Codys-Wright/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+
       # The pool: the devenv shell, the same one every worktree uses.
       - if: ${{ runner.environment == 'self-hosted' }}
         uses: ./.github/actions/devenv
