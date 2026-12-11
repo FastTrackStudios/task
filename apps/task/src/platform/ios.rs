@@ -31,9 +31,6 @@ use super::Browser;
 /// The URL scheme the callback arrives on: the bundle id.
 const SCHEME: &str = "app.fasttrackstudio.task";
 
-/// The client the issuer registered the scheme's redirect for.
-const CLIENT: &str = "task";
-
 define_class!(
     /// Tells the session which window to present its sheet over. Required on
     /// iOS 13+; without it `start` fails with "presentation context invalid".
@@ -167,7 +164,7 @@ fn authenticate(url: &str, done: Box<dyn FnOnce(Result<String, String>) + Send +
 pub async fn sign_in(issuer: &Issuer, attempt: Attempt) -> Result<Browser, String> {
     let issuer = Issuer {
         issuer: issuer.issuer.clone(),
-        client_id: CLIENT.to_string(),
+        client_id: sign_in::CLIENT_ID.to_string(),
     };
     let redirect = format!("{SCHEME}://auth/callback");
     let (tell, hear) = futures_channel::oneshot::channel::<Result<String, String>>();

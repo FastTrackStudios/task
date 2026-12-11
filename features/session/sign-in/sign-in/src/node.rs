@@ -2,11 +2,34 @@
 
 use serde_json::Value;
 
+/// The one client Task signs in as, on every platform: the issuer has its
+/// redirects registered for `task` (the app's own scheme on a phone, a
+/// loopback address on a desktop, `/app/auth/callback` of its page). A node's
+/// `/orgs` names a client of its own (`drive`); that one is Drive's.
+pub const CLIENT_ID: &str = "task";
+
+/// The issuer, when the node does not say where it is.
+pub const DEFAULT_ISSUER: &str = "https://auth.fasttrackstudio.app";
+
+/// The owner's hosted Drive node: where a device with no Drive of its own
+/// (an iPhone) syncs. Its sync socket is `wss://drive.fasttrackstudio.app/sync`.
+pub const HOSTED_NODE: &str = "https://drive.fasttrackstudio.app";
+
 /// How to reach the issuer, as the node says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issuer {
     pub issuer: String,
     pub client_id: String,
+}
+
+impl Issuer {
+    /// The issuer at `issuer`, as Task signs in to it.
+    pub fn task(issuer: &str) -> Issuer {
+        Issuer {
+            issuer: issuer.to_string(),
+            client_id: CLIENT_ID.to_string(),
+        }
+    }
 }
 
 /// A node's answer at `/orgs`.
@@ -20,8 +43,16 @@ pub struct NodeInfo {
     pub orgs: Vec<String>,
     /// The one the node opens by default (empty: none).
     pub default: String,
-    /// Where to sign in. `None`: the node has no issuer, nothing to sign in to.
+    /// Where the node says to sign in, as the `task` client. `None`: it names
+    /// no issuer (see [`NodeInfo::issuer_or_default`]).
     pub issuer: Option<Issuer>,
+}
+
+impl NodeInfo {
+    /// Where to sign in: the node's issuer, else [`DEFAULT_ISSUER`].
+    pub fn issuer_or_default(&self) -> Issuer {
+        self.issuer.clone().unwrap_or_else(|| Issuer::task(DEFAULT_ISSUER))
+    }
 }
 
 /// Read a node's `/orgs` answer. Anything missing reads as nothing.
@@ -35,10 +66,10 @@ pub fn node_info(answer: &Value) -> NodeInfo {
             .map(|orgs| orgs.iter().filter_map(text).collect())
             .unwrap_or_default(),
         default: text(&answer["default"]).unwrap_or_default(),
-        issuer: match (text(&answer["auth"]["issuer"]), text(&answer["auth"]["client_id"])) {
-            (Some(issuer), Some(client_id)) if !issuer.is_empty() => Some(Issuer { issuer, client_id }),
-            _ => None,
-        },
+        // The node's `client_id` is Drive's own: Task is always `task`.
+        issuer: text(&answer["auth"]["issuer"])
+            .filter(|issuer| !issuer.is_empty())
+            .map(|issuer| Issuer::task(&issuer)),
     }
 }
 
@@ -78,5 +109,17 @@ fn http_base(node: &str) -> String {
         base.to_string()
     } else {
         format!("https://{base}")
+    }
+}
+
+/// The node a device opens when none was chosen: `DRIVE_NODE` (`env`) if
+/// set; else this computer's own (`local`) when it has a Drive agent
+/// (`has_agent`); else the owner's [`HOSTED_NODE`]. An iPhone never has an
+/// agent.
+pub fn default_node(env: Option<&str>, has_agent: bool, local: &str) -> String {
+    match env.map(str::trim).filter(|node| !node.is_empty()) {
+        Some(node) => node.to_string(),
+        None if has_agent => local.to_string(),
+        None => HOSTED_NODE.to_string(),
     }
 }

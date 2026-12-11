@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use kit::device::{Device, DeviceStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sign_in::{Attempt, Issuer, Session, authorize_url};
+use sign_in::{APP, Attempt, Issuer, Session, WebConfig, api_base, authorize_url, callback_url, parse_config};
 use web_sys::Storage;
 
 use super::Browser;
@@ -67,9 +67,51 @@ pub fn device() -> Device {
     Device::new(StoredDevice)
 }
 
-/// The node a page talks to: its own origin.
-pub fn default_node() -> String {
+thread_local! {
+    /// The deploy's `config.json`, once read ([`load_config`]); none in dev.
+    static CONFIG: std::cell::RefCell<Option<WebConfig>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Read `config.json` beside the page (`/app/config.json`), before the app
+/// starts. Without one (a dev server answers it with the page, or with
+/// nothing) the page's own origin is the node.
+pub async fn load_config() {
+    let config = fetch_config().await;
+    CONFIG.with(|slot| *slot.borrow_mut() = config);
+}
+
+async fn fetch_config() -> Option<WebConfig> {
+    use wasm_bindgen::JsCast as _;
+    let window = web_sys::window()?;
+    let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(&format!("{APP}/config.json")))
+        .await
+        .ok()?;
+    let response: web_sys::Response = response.dyn_into().ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let text = wasm_bindgen_futures::JsFuture::from(response.text().ok()?)
+        .await
+        .ok()?
+        .as_string()?;
+    parse_config(&text)
+}
+
+/// The page's own origin (`https://task.fasttrackstudio.app`).
+fn origin() -> String {
     location().and_then(|location| location.origin().ok()).unwrap_or_default()
+}
+
+/// The node a page talks to: Drive's API on its own origin (`config.json`'s
+/// `drive`, `/studio/api`), else the origin itself.
+pub fn default_node() -> String {
+    CONFIG.with(|config| api_base(&origin(), config.borrow().as_ref()))
+}
+
+/// Where the issuer sends the page back to: `config.json`'s `callback`
+/// (`/app/auth/callback`) on its own origin.
+fn redirect() -> String {
+    CONFIG.with(|config| callback_url(&origin(), config.borrow().as_ref()))
 }
 
 /// Whether the node is the page's own: always, for a page.
@@ -125,10 +167,9 @@ struct Pending {
     node: String,
 }
 
-/// Send the page to the issuer; it comes back to `/auth/callback`
+/// Send the page to the issuer; it comes back to `/app/auth/callback`
 /// ([`finish`]).
 pub async fn browser_sign_in(issuer: &Issuer, attempt: Attempt, node: &str) -> Result<Browser, String> {
-    let origin = default_node();
     let pending = Pending {
         state: attempt.state.clone(),
         verifier: attempt.verifier.clone(),
@@ -142,7 +183,7 @@ pub async fn browser_sign_in(issuer: &Issuer, attempt: Attempt, node: &str) -> R
         .ok_or("this browser keeps nothing")?
         .set_item(PENDING, &text)
         .map_err(|_| "this browser keeps nothing")?;
-    open_url(&authorize_url(issuer, &format!("{origin}/auth/callback"), &attempt));
+    open_url(&authorize_url(issuer, &redirect(), &attempt));
     Ok(Browser::Away)
 }
 
@@ -152,7 +193,6 @@ pub fn callback() -> Option<(Result<String, sign_in::CallbackError>, Issuer, Att
     let pending: Pending = serde_json::from_str(&storage()?.get_item(PENDING).ok().flatten()?).ok()?;
     let search = location()?.search().ok()?;
     let _ = storage()?.remove_item(PENDING);
-    let origin = default_node();
     let outcome = sign_in::parse_callback(&search, Some(&pending.state));
     let attempt = Attempt {
         verifier: pending.verifier,
@@ -162,7 +202,7 @@ pub fn callback() -> Option<(Result<String, sign_in::CallbackError>, Issuer, Att
         issuer: pending.issuer,
         client_id: pending.client_id,
     };
-    Some((outcome, issuer, attempt, format!("{origin}/auth/callback"), pending.node))
+    Some((outcome, issuer, attempt, redirect(), pending.node))
 }
 
 /// A page has no `TASK_ORG`.

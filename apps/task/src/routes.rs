@@ -19,7 +19,7 @@ use todo_view::{TodoDetail, TodoServices, TodoView};
 
 use crate::{
     items, platform,
-    state::{Composing, Connected, Controller, org_of},
+    state::{self, Composing, Connected, Controller, org_of},
 };
 
 /// How far back and ahead the calendar is given other apps' items.
@@ -257,7 +257,7 @@ fn SettingsPage() -> Element {
     let controller = use_context::<Controller>();
     let (session, status) = (controller.session.read().clone(), controller.status.read().clone());
     let account = Account {
-        node: session.node.clone(),
+        node: state::node_of(&session),
         node_editable: !platform::NODE_IS_THE_PAGES,
         signed_in: session.is_signed_in(),
         who: session.who.clone(),

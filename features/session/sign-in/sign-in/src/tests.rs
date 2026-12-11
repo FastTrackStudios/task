@@ -124,12 +124,22 @@ fn a_node_says_who_it_is_which_orgs_and_where_to_sign_in() {
         signed_in.issuer,
         Some(Issuer {
             issuer: "https://auth.example".into(),
-            client_id: "drive".into()
-        })
+            client_id: "task".into()
+        }),
+        "the node's own client (`drive`) is not the one Task signs in as"
     );
 
     let signed_out = node_info(&json!({"signed_in": false, "auth": null, "orgs": [], "default": ""}));
-    assert_eq!(signed_out, NodeInfo::default(), "no issuer: nothing to sign in to");
+    assert_eq!(signed_out, NodeInfo::default(), "no issuer named");
+    assert_eq!(
+        signed_out.issuer_or_default(),
+        Issuer {
+            issuer: "https://auth.fasttrackstudio.app".into(),
+            client_id: "task".into()
+        },
+        "the production issuer, as the one client"
+    );
+    assert_eq!(signed_in.issuer_or_default().issuer, "https://auth.example");
     assert_eq!(node_info(&json!("not an object")), NodeInfo::default());
 }
 
@@ -227,4 +237,82 @@ fn a_session_and_its_tokens_never_print_a_token_and_signing_out_keeps_the_place(
     assert_eq!(Session::default().org_or_personal(), "personal");
     let json = serde_json::to_string(&session).expect("json");
     assert_eq!(serde_json::from_str::<Session>(&json).expect("back"), session);
+}
+
+#[test]
+fn every_platform_signs_in_as_the_task_client_whatever_the_node_names() {
+    for client in [json!("drive"), json!("other"), json!(null)] {
+        let info = node_info(&json!({"auth": {"issuer": "https://auth.example", "client_id": client}}));
+        let issuer = info.issuer_or_default();
+        assert_eq!(issuer.client_id, CLIENT_ID);
+        let url = authorize_url(&issuer, "http://127.0.0.1:5000/auth/callback", &attempt());
+        assert!(url.contains("&client_id=task&"), "{url}");
+    }
+    assert_eq!(Issuer::task(DEFAULT_ISSUER).client_id, "task");
+}
+
+#[test]
+fn a_device_with_no_drive_of_its_own_uses_the_hosted_node() {
+    let local = "http://127.0.0.1:8096";
+    assert_eq!(default_node(None, false, local), "https://drive.fasttrackstudio.app", "an iPhone");
+    assert_eq!(default_node(Some(""), false, local), HOSTED_NODE, "an empty DRIVE_NODE is unset");
+    assert_eq!(default_node(Some("  "), false, local), HOSTED_NODE);
+    assert_eq!(default_node(None, true, local), local, "a computer with a Drive agent keeps it");
+    assert_eq!(
+        default_node(Some(" http://10.0.0.5:8096 "), true, local),
+        "http://10.0.0.5:8096",
+        "DRIVE_NODE wins"
+    );
+    assert_eq!(default_node(Some("http://10.0.0.5:8096"), false, local), "http://10.0.0.5:8096");
+    assert_eq!(sync_url(HOSTED_NODE), "wss://drive.fasttrackstudio.app/sync");
+}
+
+#[test]
+fn config_json_is_read_and_its_paths_join_the_origin() {
+    let config = parse_config(r#"{"drive": "/studio/api", "callback": "/app/auth/callback"}"#).expect("a config");
+    assert_eq!(config.drive, "/studio/api");
+    let origin = "https://task.fasttrackstudio.app";
+    assert_eq!(api_base(origin, Some(&config)), "https://task.fasttrackstudio.app/studio/api");
+    assert_eq!(
+        callback_url(origin, Some(&config)),
+        "https://task.fasttrackstudio.app/app/auth/callback"
+    );
+    // The node's addresses under that base, as Drive serves them (`--api-at`).
+    assert_eq!(
+        orgs_url(&api_base(origin, Some(&config))),
+        "https://task.fasttrackstudio.app/studio/api/orgs"
+    );
+    assert_eq!(
+        sync_url(&api_base(origin, Some(&config))),
+        "wss://task.fasttrackstudio.app/studio/api/sync"
+    );
+
+    let absolute = parse_config(r#"{"drive": "https://drive.example/api/", "callback": "https://task.example/cb"}"#).expect("a config");
+    assert_eq!(
+        api_base(origin, Some(&absolute)),
+        "https://drive.example/api",
+        "a full address is kept"
+    );
+    assert_eq!(callback_url(origin, Some(&absolute)), "https://task.example/cb");
+
+    assert_eq!(
+        on_origin("http://localhost:8080/", "studio/api"),
+        "http://localhost:8080/studio/api"
+    );
+}
+
+#[test]
+fn a_page_with_no_config_uses_its_own_origin_and_the_app_callback() {
+    let origin = "http://localhost:8080";
+    assert_eq!(api_base(origin, None), origin);
+    assert_eq!(callback_url(origin, None), "http://localhost:8080/app/auth/callback");
+    let only_drive = parse_config(r#"{"drive": "/studio/api"}"#).expect("a config");
+    assert_eq!(only_drive.callback, "/app/auth/callback", "the callback has a default");
+    assert_eq!(
+        parse_config("<!doctype html><title>Task</title>"),
+        None,
+        "a dev server answers every path with the page"
+    );
+    assert_eq!(parse_config(r#"{"drive": ""}"#), None);
+    assert_eq!(parse_config(r#"{}"#), None);
 }

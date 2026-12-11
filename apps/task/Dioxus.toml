@@ -27,9 +27,23 @@ icon = ["bundle/ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png"]
 
 [web.app]
 title = "Task"
+# Served under /app/ of its own domain (task.fasttrackstudio.app/app/): the
+# routes, the assets and the sign-in's callback (/app/auth/callback) are all
+# under it. The site writes /app/config.json beside index.html, and proxies
+# Drive's API at /studio/api on the same origin.
+base_path = "app"
 
 [web.watcher]
 index_on_404 = true
+
+# Each file also written brotli- and gzip-compressed beside itself, for the
+# server to send as they are.
+[web]
+pre_compress = true
+
+[web.wasm_opt]
+# Smallest for its speed, as Studio's pages.
+level = "z"
 
 [ios]
 deployment_target = "16.0"
