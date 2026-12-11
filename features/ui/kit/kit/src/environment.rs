@@ -24,9 +24,9 @@ pub trait Clock {
     /// A new id, unique across devices (a UUID in the app).
     fn new_id(&self) -> String;
 
-    /// Wait this many seconds. A fixed clock never wakes, so a test's screen
-    /// stands still.
-    fn sleep(&self, seconds: u32) -> Pin<Box<dyn Future<Output = ()>>>;
+    /// Wait this many milliseconds. A fixed clock never wakes, so a test's
+    /// screen stands still.
+    fn sleep(&self, millis: u64) -> Pin<Box<dyn Future<Output = ()>>>;
 }
 
 /// A clock a screen can hold in its props: cheap to clone, equal when it is
@@ -63,7 +63,11 @@ impl Environment {
     }
 
     pub async fn sleep(&self, seconds: u32) {
-        self.0.sleep(seconds).await;
+        self.0.sleep(u64::from(seconds) * 1000).await;
+    }
+
+    pub async fn sleep_millis(&self, millis: u64) {
+        self.0.sleep(millis).await;
     }
 
     /// Now, as the person's zone reads it.
@@ -115,7 +119,7 @@ impl Clock for FixedClock {
         format!("id-{id}")
     }
 
-    fn sleep(&self, _seconds: u32) -> Pin<Box<dyn Future<Output = ()>>> {
+    fn sleep(&self, _millis: u64) -> Pin<Box<dyn Future<Output = ()>>> {
         Box::pin(std::future::pending())
     }
 }
