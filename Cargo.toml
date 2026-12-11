@@ -40,6 +40,7 @@ caldav-conformance = { path = "features/calendar/caldav/caldav-conformance" }
 caldav-fake = { path = "features/calendar/caldav/caldav-fake" }
 caldav-server = { path = "features/calendar/caldav-server/caldav-server" }
 caldav-wire = { path = "features/calendar/caldav/caldav-wire" }
+calendar-view = { path = "features/calendar/event/calendar-view" }
 capture = { path = "features/inbox/capture/capture" }
 capture-conformance = { path = "features/inbox/capture/capture-conformance" }
 capture-document = { path = "features/inbox/capture/capture-document" }
@@ -52,6 +53,8 @@ event-conformance = { path = "features/calendar/event/event-conformance" }
 event-document = { path = "features/calendar/event/event-document" }
 event-fake = { path = "features/calendar/event/event-fake" }
 ical = { path = "features/calendar/ical/ical" }
+inbox-view = { path = "features/inbox/process/inbox-view" }
+kit = { path = "features/ui/kit/kit" }
 link = { path = "foundation/link" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
@@ -68,11 +71,14 @@ timer = { path = "features/time/timer/timer" }
 timer-conformance = { path = "features/time/timer/timer-conformance" }
 timer-document = { path = "features/time/timer/timer-document" }
 timer-fake = { path = "features/time/timer/timer-fake" }
+timer-view = { path = "features/time/timer/timer-view" }
 today = { path = "features/today/today/today" }
+today-view = { path = "features/today/today/today-view" }
 todo = { path = "features/inbox/todo/todo" }
 todo-conformance = { path = "features/inbox/todo/todo-conformance" }
 todo-document = { path = "features/inbox/todo/todo-document" }
 todo-fake = { path = "features/inbox/todo/todo-fake" }
+todo-view = { path = "features/inbox/todo/todo-view" }
 
 # ── outside crates ──
 architect = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
@@ -93,6 +99,11 @@ futures-executor = { version = "0.3", default-features = false, features = ["std
 # Drive's wire messages: the fake node in `drive-documents` speaks them. Same
 # rev as `drive-client`, so one copy.
 drive-proto = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+# The screens: Dioxus at the revision old Task and Studio's rewrite both build
+# on (the git 0.8 line), with Studio's lucide icons pin.
+dioxus = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false, features = ["lib"] }
+dioxus-ssr = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false }
+lucide-dioxus = { git = "https://github.com/FastTrackStudios/lucide", tag = "fts-upstream-2026-11", features = ["all-icons"] }
 
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 schemars = { version = "1", default-features = false, features = ["derive"] }

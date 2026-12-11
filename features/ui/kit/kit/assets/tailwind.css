@@ -1,0 +1,36 @@
+/*
+ * THE Tailwind input for Task's screens (old Task's apps/tailwind.css, with
+ * the @source list rewritten to this layout). An app compiles it:
+ *   tailwindcss -i features/ui/kit/kit/assets/tailwind.css -o <app>/assets/tailwind.css
+ * `source(none)` turns off automatic detection (rooted at the working
+ * directory), so the output is the same from any cwd; every source is named.
+ * Paths are relative to this file. A @source that matches nothing is silent:
+ * the classes just never arrive. Add a line when a screen crate is added.
+ */
+@import "tailwindcss" source(none);
+@import "./fts-theme.css";
+@import "./task-theme.css";
+
+@source "../src/**/*.rs";
+@source "../../../*/*/*-view/src/**/*.rs";
+
+@theme {
+    --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+    html { color-scheme: dark; }
+
+    /* Thin, theme-tinted scrollbars: the default fat gutters fight the shell. */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in oklch, var(--border) 85%, transparent) transparent;
+    }
+    *::-webkit-scrollbar { width: 7px; height: 7px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+        background: color-mix(in oklch, var(--border) 85%, transparent);
+        border-radius: 9999px;
+    }
+    *::-webkit-scrollbar-thumb:hover { background: var(--border); }
+}
