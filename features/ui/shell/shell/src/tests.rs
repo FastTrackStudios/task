@@ -245,18 +245,27 @@ fn settings_html(account: Account) -> String {
 #[test]
 fn signed_out_settings_offers_sign_in_and_a_node_to_sign_in_to() {
     let html = settings_html(Account {
+        node: "https://drive.fasttrackstudio.app".into(),
         node_editable: true,
         ..Account::default()
     });
     assert!(html.contains("Sign in"));
     assert!(html.contains("aria-label=\"Drive node\""));
+    assert!(
+        html.contains("value=\"https://drive.fasttrackstudio.app\""),
+        "the node in use is the field's value"
+    );
     assert!(!html.contains("Sign out"));
 }
 
 #[test]
-fn on_the_web_the_node_is_the_pages_own_and_is_not_asked_for() {
-    let html = settings_html(Account::default());
+fn on_the_web_the_node_is_the_pages_own_and_is_shown_not_asked_for() {
+    let html = settings_html(Account {
+        node: "https://task.example/studio/api".into(),
+        ..Account::default()
+    });
     assert!(!html.contains("aria-label=\"Drive node\""));
+    assert!(html.contains("https://task.example/studio/api"), "which node it is");
 }
 
 #[test]

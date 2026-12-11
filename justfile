@@ -45,6 +45,10 @@ css:
 bundle-ios mode="sim":
     scripts/bundle/ios.sh {{mode}}
 
+# The web release as the site serves it: `dist/task-web-TAG.tar.gz` (built for /app/, index.html at the top, hashed files under assets/, a .br and .gz beside each) and `dist/SHA256SUMS`. `just web-bundle v26.12.1`
+web-bundle tag="dev":
+    scripts/bundle/web.sh {{tag}}
+
 # Task in a browser: `dx build` (or `bundle`) of the `web` feature. dx needs the wasm-bindgen-cli the lockfile names (0.2.130 today)
 web:
     cd apps/task && dx build --platform web --package task --bin task-app --no-default-features --features web

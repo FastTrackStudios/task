@@ -187,7 +187,7 @@ impl Controller {
         let info = account::discover(&node, None)
             .await
             .ok_or_else(|| format!("Could not reach a Drive node at {node}."))?;
-        let issuer = info.issuer.ok_or("This node has no sign-in.")?;
+        let issuer = info.issuer_or_default();
         let attempt = Attempt::new(platform::random_hex).ok_or("This device has no randomness to sign in with.")?;
         match platform::browser_sign_in(&issuer, attempt, &node).await? {
             Browser::Away => Ok(()),

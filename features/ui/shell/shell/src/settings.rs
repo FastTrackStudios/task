@@ -11,7 +11,8 @@ use crate::chrome::Connection;
 /// What Settings shows: plain values, computed by the app.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Account {
-    /// The Drive node's address as set (empty: this computer's own).
+    /// The Drive node's address in use: the one chosen, else this device's
+    /// default (this computer's own, or the hosted one).
     pub node: String,
     /// Whether the address can be changed here (not on the web, where the
     /// node is the page's own).
@@ -65,12 +66,17 @@ pub fn SettingsView(
                         span { class: "text-muted-foreground", "Drive node" }
                         input {
                             class: "rounded-md border border-border bg-background px-3 py-2",
-                            placeholder: "This computer's own Drive",
+                            placeholder: "https://drive.fasttrackstudio.app",
                             "aria-label": "Drive node",
                             value: "{node}",
                             disabled: busy,
                             oninput: move |event| node.set(event.value()),
                         }
+                    }
+                } else {
+                    p { class: "text-sm", "data-testid": "node",
+                        span { class: "text-muted-foreground", "Drive node " }
+                        span { class: "font-medium break-all", "{node}" }
                     }
                 }
             }

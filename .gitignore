@@ -4,3 +4,4 @@
 .devenv.flake.nix
 devenv.local.nix
 .env
+/dist

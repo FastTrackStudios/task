@@ -96,10 +96,24 @@ pub fn device() -> Device {
     })
 }
 
-/// The node this computer uses when none was chosen (`DRIVE_NODE`, else the
-/// one beside this app), as an HTTP address.
+/// The node this device uses when none was chosen: `DRIVE_NODE`, else this
+/// computer's own when it has a Drive agent, else the owner's hosted node
+/// (always, on an iPhone).
 pub fn default_node() -> String {
-    drive_client::node_http()
+    let env = std::env::var("DRIVE_NODE").ok();
+    sign_in::default_node(env.as_deref(), has_agent(), &drive_client::node_http())
+}
+
+/// Whether this computer has a Drive agent's config, where `drive-client`
+/// looks for it: `DRIVE_AGENT_DIR`, else `drive-agent` in `XDG_DATA_HOME`
+/// (or `~/.local/share`).
+fn has_agent() -> bool {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let dir = var("DRIVE_AGENT_DIR").or_else(|| {
+        let data = var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local").join("share")))?;
+        Some(data.join("drive-agent"))
+    });
+    dir.is_some_and(|dir| dir.join("config.json").is_file())
 }
 
 /// Whether the node is the page's own: never, for an installed app.

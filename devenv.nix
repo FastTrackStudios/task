@@ -34,6 +34,13 @@ in
   # The web app is built with `dx bundle --platform web`: dx must be the
   # version of the dioxus crate in Cargo.lock (nix/dx.nix).
   fleet.dioxus.package = pkgsDx.callPackage ./nix/dx.nix { };
+  # wasm-bindgen-cli at the wasm-bindgen of Cargo.lock (0.2.130): the fleet's
+  # default is 0.2.127, and dx refuses a CLI that is not the lockfile's.
+  fleet.dioxus.wasmBindgen = {
+    version = "0.2.130";
+    hash = "sha256-9Og1O/6/VC3sc5hBjoIWBErmLW2UHGMsTQO+6+m/dng=";
+    cargoHash = "sha256-j81sUf1m5yXU4FJfGj7GV+hdqVCV8mRmNb0QIsMCjqw=";
+  };
 
   packages = with pkgs; [ pkg-config ] ++ lib.optionals stdenv.isLinux webview;
 

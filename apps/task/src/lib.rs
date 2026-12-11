@@ -49,8 +49,20 @@ pub fn Root() -> Element {
     }
 }
 
-/// Run the app in this platform's window.
+/// Run the app in this platform's window. A page first reads its
+/// `config.json`.
 pub fn launch() {
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(async {
+        platform::load_config().await;
+        dioxus::launch(Root);
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    launch_native();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn launch_native() {
     #[cfg(all(feature = "desktop", not(feature = "mobile")))]
     {
         use dioxus::desktop::{Config, WindowBuilder};
