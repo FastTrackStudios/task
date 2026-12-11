@@ -18,7 +18,7 @@ here. Lose its disk and it re-syncs.
 
 ## Running it on a server
 
-The crate is `apps/task-peer` (assembly `apps/task-peer-assembly`). Build it
+The crate is `apps/task-peer` (its assembly is `task_assembly::peer`, behind the `peer` feature of `apps/task-assembly`). Build it
 with `cargo build --release -p task-peer` and copy `target/release/task-peer`
 to `/usr/local/bin`.
 
