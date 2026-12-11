@@ -1,0 +1,21 @@
+[package]
+name = "todo-document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The to-dos as a Loro document: one map per to-do, tags, contexts and completed dates as sets, written by diffing what an action changed"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+todo.workspace = true
+document-items.workspace = true
+architect.workspace = true
+
+[dev-dependencies]
+todo-conformance.workspace = true
+people.workspace = true
+time.workspace = true
+futures-util.workspace = true

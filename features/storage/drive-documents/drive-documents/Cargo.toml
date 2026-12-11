@@ -1,0 +1,18 @@
+[package]
+name = "drive-documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task's Loro documents carried through Drive: local edits go out, remote edits arrive live, and a fake Drive node for tests"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+document-items.workspace = true
+drive-client.workspace = true
+drive-proto.workspace = true
+loro.workspace = true
+futures-executor.workspace = true
+futures-util.workspace = true

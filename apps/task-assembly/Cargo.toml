@@ -1,0 +1,31 @@
+[package]
+name = "task-assembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task's services, built: the five documents over Drive (or over memory), each wrapped in Traced once, handed to front ends"
+
+[package.metadata.style]
+kind = "assembly"
+
+[dependencies]
+architect = { workspace = true, features = ["tracing"] }
+capture.workspace = true
+capture-document.workspace = true
+document-items.workspace = true
+drive-documents.workspace = true
+event.workspace = true
+event-document.workspace = true
+process-sink.workspace = true
+project.workspace = true
+project-document.workspace = true
+timer.workspace = true
+timer-document.workspace = true
+todo.workspace = true
+todo-document.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+people.workspace = true
+time.workspace = true

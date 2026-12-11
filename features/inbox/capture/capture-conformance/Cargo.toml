@@ -16,4 +16,4 @@ capture.workspace = true
 time.workspace = true
 people.workspace = true
 # Reading a subscription without waiting: `now_or_never`.
-futures-util = "0.3"
+futures-util.workspace = true

@@ -27,3 +27,12 @@ new kind name feature="":
 # How many crates recompile when each crate is edited, widest first
 rebuilds:
     cargo xtask layout --rebuilds
+
+# Live sync through a real Drive node: starts Drive's isolated dev stack (its own folder and port, never the live Drive), runs the ignored test against it, and stops the stack. `just live-documents`
+live-documents drive="/run/media/Development/fasttrackstudio/drive" root="/run/media/Development/task/dev-drive-documents" port="18110":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export DRIVE_DEV_ROOT={{root}} DRIVE_DEV_PORT={{port}}
+    trap '{{drive}}/scripts/dev.sh down' EXIT
+    (cd {{drive}} && scripts/dev.sh up)
+    cargo test -p drive-documents --test dev_stack -- --ignored --nocapture

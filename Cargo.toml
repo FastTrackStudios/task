@@ -36,26 +36,35 @@ contract-allow = ["architect", "schemars", "serde", "thiserror"]
 # ── our crates: `cargo xtask new` adds each one here, in order ──
 capture = { path = "features/inbox/capture/capture" }
 capture-conformance = { path = "features/inbox/capture/capture-conformance" }
+capture-document = { path = "features/inbox/capture/capture-document" }
 capture-fake = { path = "features/inbox/capture/capture-fake" }
 capture-parser = { path = "features/inbox/capture/capture-parser" }
+document-items = { path = "features/storage/shared/document-items" }
+drive-documents = { path = "features/storage/drive-documents/drive-documents" }
 event = { path = "features/calendar/event/event" }
 event-conformance = { path = "features/calendar/event/event-conformance" }
+event-document = { path = "features/calendar/event/event-document" }
 event-fake = { path = "features/calendar/event/event-fake" }
 link = { path = "foundation/link" }
 people = { path = "foundation/people" }
 process = { path = "features/inbox/process/process" }
+process-sink = { path = "features/inbox/process/process-sink" }
 project = { path = "features/project/project/project" }
 project-conformance = { path = "features/project/project/project-conformance" }
+project-document = { path = "features/project/project/project-document" }
 project-fake = { path = "features/project/project/project-fake" }
+task-assembly = { path = "apps/task-assembly" }
 telemetry = { path = "features/platform/telemetry/telemetry" }
 time = { path = "foundation/time" }
 time-report = { path = "features/time/time-report/time-report" }
 timer = { path = "features/time/timer/timer" }
 timer-conformance = { path = "features/time/timer/timer-conformance" }
+timer-document = { path = "features/time/timer/timer-document" }
 timer-fake = { path = "features/time/timer/timer-fake" }
 today = { path = "features/today/today/today" }
 todo = { path = "features/inbox/todo/todo" }
 todo-conformance = { path = "features/inbox/todo/todo-conformance" }
+todo-document = { path = "features/inbox/todo/todo-document" }
 todo-fake = { path = "features/inbox/todo/todo-fake" }
 
 # ── outside crates ──
@@ -68,6 +77,15 @@ layout = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba
 # Documents: Task's data is Loro documents synced through Drive.
 loro = "=1.18.0"
 drive-client = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+
+# The async pieces, each crate naming the features it uses.
+tokio = { version = "1", default-features = false }
+tokio-stream = { version = "0.1", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-executor = { version = "0.3", default-features = false, features = ["std"] }
+# Drive's wire messages: the fake node in `drive-documents` speaks them. Same
+# rev as `drive-client`, so one copy.
+drive-proto = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
 
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 schemars = { version = "1", default-features = false, features = ["derive"] }

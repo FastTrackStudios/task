@@ -155,6 +155,9 @@ pub struct Failed {
 
 /// Where writes go: the five stores. An assembly implements it over the
 /// services; a test over plain values.
+// conformance:none. Sink is a funnel with no rule of its own: each write is
+// the five contracts' own `execute`, which their conformance suites cover;
+// `process-sink` is tested against their fakes.
 pub trait Sink {
     fn write(&mut self, write: &Write) -> Result<(), WriteError>;
 }
