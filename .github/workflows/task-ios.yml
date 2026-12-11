@@ -1,0 +1,137 @@
+# Task for iPhone: build, sign and (on a release tag) upload to TestFlight.
+#
+#   tag v*.*.*                 build, sign, upload to TestFlight. The tag must be the
+#                              workspace version (Cargo.toml), or the run stops.
+#   push to rw/ios, rewrite    build and sign only; nothing is uploaded. This
+#                              proves the Mac, the keychain and the App Store Connect
+#                              key end to end before a release tag is cut.
+#   workflow_dispatch          the same as a branch push (build only), unless run on a
+#                              release tag, which uploads.
+#
+# Runs on airlock's `task-release-mac` pool (a headless Mac mini), where the signing
+# identity is in fts-build.keychain and the App Store Connect API key is in
+# ~/.appstoreconnect. Neither is in GitHub, and nothing here prints them.
+#
+# The build is scripts/bundle/ios.sh (`dx bundle --platform ios`); the signing and
+# the upload are scripts/bundle/testflight.sh. No watch companion and no widgets yet.
+#
+# Versions (scripts/apple-release.sh): marketing version = the workspace version;
+# build number = unix seconds, above every build App Store Connect already holds.
+name: iOS
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+    branches: [rw/ios, rewrite]
+  workflow_dispatch:
+
+# One run at a time per kind, queued and never cancelled: a build-only run can
+# never take the place of a release waiting its turn.
+concurrency:
+  group: ios-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'build' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # the build line in the tag's GitHub Release
+
+jobs:
+  ios:
+    runs-on: [self-hosted, macos, task-release-mac]
+    # A job with no runner just queues and is eventually cancelled, which reads
+    # as "cancelled", not "failed". A timeout turns a missing Mac into a red X.
+    timeout-minutes: 90
+    env:
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      # The runner's work dir lives on an external SSD. If it is not mounted
+      # (after a reboot or a power cut) every later step fails with "no such
+      # file"; fail here with the reason.
+      - name: Preflight, build volume mounted
+        run: |
+          if [ ! -d /Volumes/build-disk ]; then
+            echo "ERROR: /Volumes/build-disk is not mounted on this runner; remount it, then re-run." >&2
+            exit 1
+          fi
+          df -h /Volumes/build-disk | tail -1
+
+      # A runner's PATH is whatever its LaunchAgent plist says, which
+      # `svc.sh install` regenerates as a bare /usr/bin:/bin:/usr/sbin:/sbin.
+      # Set it here, in git, so a reinstalled runner can't drop it.
+      - name: Preflight, tool PATH
+        run: |
+          for d in /opt/homebrew/bin /nix/var/nix/profiles/default/bin "$HOME/.nix-profile/bin"; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          done
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:$PATH"
+          for tool in devenv ruby openssl; do
+            command -v "$tool" >/dev/null || { echo "ERROR: $tool is not installed on this runner" >&2; exit 1; }
+          done
+          if [ "$RELEASE" = true ]; then
+            command -v gh >/dev/null || { echo "ERROR: gh is not installed on this runner" >&2; exit 1; }
+          fi
+
+      - name: Which Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode-select -p
+          xcodebuild -version
+
+      # clean:false keeps target/ between runs, so cargo builds incrementally.
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+          fetch-depth: 1
+
+      # The runner's work folder held old Task's checkout, and clean:false leaves
+      # what it left behind (apps/desktop with no manifest, which `apps/*` then
+      # matches). Remove every untracked path but the build cache and the dev
+      # shell's own state.
+      - name: Remove what the last checkout left
+        run: git clean -ffdx -e target -e .devenv -e .direnv
+
+      # Only a release tag uploads, and the tag is the workspace version.
+      - name: Tag guard
+        if: ${{ env.RELEASE == 'true' }}
+        run: bash scripts/apple-release.sh tag-guard
+
+      - name: Version and build number
+        run: |
+          v="$(bash scripts/apple-release.sh version)"
+          n="$(bash scripts/apple-release.sh build-number)"
+          echo "MARKETING_VER=$v" >> "$GITHUB_ENV"
+          echo "BUILD_NO=$n" >> "$GITHUB_ENV"
+          echo "marketing version: $v, build number: $n"
+
+      - name: Build, sign${{ startsWith(github.ref, 'refs/tags/v') && ' and upload to TestFlight' || ' (nothing is uploaded)' }}
+        env:
+          KEYCHAIN: fts-build.keychain
+          # Not a secret: the dedicated keychain's own password, as old Task's workflow had it.
+          KEYCHAIN_PW: fts-build
+          # No ACTOOL_DEVELOPER_DIR: the runner's own Xcode (27.0, from xcode-select)
+          # compiles the icon catalog. /Applications/Xcode-beta.app, which old Task
+          # pointed it at, is gone. Set it only if that Xcode's actool breaks again.
+          UPLOAD: ${{ env.RELEASE == 'true' && '1' || '0' }}
+          # A build-only run mints its own profile, so it can never delete the
+          # one a release is signing with.
+          PROFILE_NAME: ${{ env.RELEASE == 'true' && 'Task App Store' || 'Task App Store Build' }}
+        run: |
+          set -euo pipefail
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          bash scripts/bundle/testflight.sh
+
+      # One line in the tag's GitHub Release: version, build, this run.
+      - name: Record the build in the GitHub Release
+        if: ${{ env.RELEASE == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          bash scripts/apple-release.sh note "iOS (TestFlight)" "$MARKETING_VER" "$BUILD_NO"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Task iOS"
+            echo "commit \`$(git rev-parse --short HEAD)\`, version \`${MARKETING_VER:-?}\`, build \`${BUILD_NO:-?}\`, $([ "$RELEASE" = true ] && echo uploaded to TestFlight || echo 'build only, nothing uploaded')"
+          } >> "$GITHUB_STEP_SUMMARY"

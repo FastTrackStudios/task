@@ -363,7 +363,7 @@ mod tests {
         let inside = plan_day(day("2026-12-11"), Some(550), &items);
         assert!(
             !inside.timeline.iter().any(|slot| matches!(slot, Slot::Now(_))),
-            "now inside an item is drawn through it"
+            "now inside an item is marked on it, not given a row"
         );
     }
 }

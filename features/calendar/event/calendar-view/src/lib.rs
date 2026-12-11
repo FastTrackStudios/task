@@ -409,8 +409,11 @@ fn Planner(reading: Reading, day: Date, now: Option<u16>, on_open: EventHandler<
                                     if item.is_read_only() {
                                         span { class: "text-xs opacity-70", "read-only" }
                                     }
+                                    // Now, inside this item: a rose bar along its bottom edge, as far
+                                    // along as the item is. (A line across the block read as a
+                                    // strikethrough of its title.)
                                     if let Some(fraction) = across {
-                                        span { class: "absolute inset-x-0 h-px bg-rose-400", style: "top: {fraction * 100.0}%" }
+                                        span { class: "pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-rose-400", title: "Now", style: "width: {fraction * 100.0}%" }
                                     }
                                 }
                             }
