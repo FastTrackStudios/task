@@ -1,0 +1,94 @@
+# CI for Task: `just ci` (formatting, clippy for every target with warnings as
+# errors, the crate layout check, every test). One job in one target dir,
+# so the graph is built (or restored by kache) once and every step reuses it.
+#
+# Runs on pull requests and on pushes to main and rewrite.
+name: CI
+on:
+  push:
+    branches:
+      - main
+      - rewrite
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a work branch replaces the run; every rewrite run finishes.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/rewrite' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # `PR checks` is the status main's ruleset requires before a squash merge.
+    name: PR checks
+    # Where it runs is the runner pool's gate, not ours. The self-hosted pool on
+    # thebattleship (label `thebattleship`, as Studio uses; it shares the
+    # machine's kache store) takes a public repository's job only for a push to
+    # main or a release, or a same-repo pull request opened by the fts-forge bot
+    # or the owner (its job-started hook, fts-ci-job-gate.sh). So a pull request
+    # into main or rewrite from either runs there, and everything else (pushes,
+    # other authors) runs on GitHub's hosted runners, cold, with no kache.
+    runs-on: >-
+      ${{ (github.event_name == 'pull_request'
+           && github.event.pull_request.head.repo.full_name == github.repository
+           && (github.event.pull_request.user.login == 'fts-forge[bot]' || github.event.pull_request.user.login == 'Codys-Wright'))
+          && fromJSON('["self-hosted","thebattleship"]') || 'ubuntu-latest' }}
+    # A pull request from a fork runs nowhere: the repository is public.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 45
+    env:
+      # As Studio's CI. kache normalises `-C incremental`, so keys
+      # still match local builds. No RUSTFLAGS and no CARGO_TARGET_DIR: the
+      # first replaces .cargo/config.toml's flags, the second kache's keys.
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # Season's schedule crate (a git dependency) is in a private repository.
+      # A read-only fts-forge token for that one repository, used by git for
+      # github.com/Codys-Wright only, never written to the checkout.
+      - name: Read access to Season
+        id: season
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FORGE_APP_ID }}
+          private-key: ${{ secrets.FORGE_APP_PRIVATE_KEY }}
+          owner: Codys-Wright
+          repositories: season
+          permission-contents: read
+      - name: Git uses it for Season
+        env:
+          TOKEN: ${{ steps.season.outputs.token }}
+        run: |
+          git config --global url."https://x-access-token:${TOKEN}@github.com/Codys-Wright/".insteadOf "https://github.com/Codys-Wright/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+
+      # The pool: the devenv shell, the same one every worktree uses.
+      - if: ${{ runner.environment == 'self-hosted' }}
+        uses: ./.github/actions/devenv
+      - name: The devenv shell, and the pinned toolchain
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: |
+          devenv shell -- fleet-doctor
+          echo "IN=devenv shell --" >> "$GITHUB_ENV"
+
+      # GitHub's runners: rustup reads rust-toolchain.toml (1.99.1), and mold
+      # comes from apt, for .cargo/config.toml's `-fuse-ld=mold`. The desktop app (Dioxus on WebKitGTK) links GTK and WebKit, from apt too.
+      - name: Toolchain and mold
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mold libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+          rustc --version
+          echo "IN=" >> "$GITHUB_ENV"
+      - name: just
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: curl --proto '=https' --tlsv1.2 -sSf https://just.systems/install.sh | sudo bash -s -- --tag 1.40.0 --to /usr/local/bin
+
+      - name: just ci
+        run: $IN just ci

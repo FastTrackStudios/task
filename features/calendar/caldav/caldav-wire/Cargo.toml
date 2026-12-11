@@ -1,0 +1,16 @@
+[package]
+name = "caldav-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "CalDAV on the wire, both ends: the XML of PROPFIND and REPORT and their multistatus answers, HTTP as plain values, and a server's request handler over a store"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+time.workspace = true
+event.workspace = true
+ical.workspace = true
+thiserror = { workspace = true, features = ["std"] }

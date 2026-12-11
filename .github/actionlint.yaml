@@ -1,7 +1,0 @@
-# Shared Linux slots; Apple releases stay on Airlock.
-self-hosted-runner:
-  labels:
-    - airlock
-    - thebattleship
-    - thebattleship-release
-    - task-release-mac

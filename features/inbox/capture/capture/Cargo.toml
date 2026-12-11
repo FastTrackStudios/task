@@ -1,0 +1,26 @@
+[package]
+name = "capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Captures: words, kept verbatim, that land in the inbox first; their actions, the rule for each, the due queue and the spaced-repetition snooze"
+
+[package.metadata.style]
+kind = "contract"
+
+[features]
+# `FakeCaptures`, for other crates' tests.
+fake = ["architect/fake"]
+
+[dependencies]
+time.workspace = true
+people.workspace = true
+architect.workspace = true
+serde.workspace = true
+schemars.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+architect = { workspace = true, features = ["fake"] }
+serde_json.workspace = true

@@ -20,17 +20,17 @@
     "devenv-fleet": {
       "flake": false,
       "locked": {
-        "lastModified": 1793915787,
-        "narHash": "sha256-91dnNYTCKRA9xAWBEtcTrQJK1Kc46rS/TP8pNUfetzE=",
+        "lastModified": 1795656309,
+        "narHash": "sha256-Jg8h8WHMrADVJrg5x2ocQWf/6oTuzWQfA9Kq04PblhI=",
         "owner": "FastTrackStudios",
         "repo": "devenv-fleet",
-        "rev": "c4ddec850ad97b5da74c746bff39a988f02b13a4",
+        "rev": "8d18c794bb627377415af2aae3f067d136f6ddfd",
         "type": "github"
       },
       "original": {
         "owner": "FastTrackStudios",
         "repo": "devenv-fleet",
-        "rev": "c4ddec850ad97b5da74c746bff39a988f02b13a4",
+        "rev": "8d18c794bb627377415af2aae3f067d136f6ddfd",
         "type": "github"
       }
     },

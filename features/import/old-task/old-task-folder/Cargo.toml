@@ -1,0 +1,30 @@
+[package]
+name = "old-task-folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Reads a copy of an old Task org folder from disk and imports it into the new stores"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+time.workspace = true
+old-task.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+# The SQLite old Task kept billable time in, built in so no system library is needed.
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[dev-dependencies]
+capture.workspace = true
+capture-fake.workspace = true
+todo.workspace = true
+todo-fake.workspace = true
+event.workspace = true
+event-fake.workspace = true
+timer.workspace = true
+timer-fake.workspace = true
+project.workspace = true
+project-fake.workspace = true
+tempfile = "3"

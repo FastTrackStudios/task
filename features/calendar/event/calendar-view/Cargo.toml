@@ -1,0 +1,23 @@
+[package]
+name = "calendar-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The calendar: planner, day, week and month, events and to-dos placed in time, recurring edits, and other apps' items"
+
+[package.metadata.style]
+kind = "ui"
+
+[dependencies]
+kit.workspace = true
+time.workspace = true
+event.workspace = true
+todo.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+event-fake.workspace = true
+todo-fake.workspace = true
+dioxus-ssr.workspace = true

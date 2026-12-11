@@ -1,0 +1,16 @@
+[package]
+name = "zone-database"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The IANA time zone database as time::Zones: what Europe/London or America/New_York means on any day, with the database built in"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+time.workspace = true
+# The tz database is compiled in, so a server with no /usr/share/zoneinfo
+# (a minimal container, NixOS) answers the same as a desktop.
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }

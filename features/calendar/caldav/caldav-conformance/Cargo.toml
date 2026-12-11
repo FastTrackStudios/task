@@ -1,0 +1,20 @@
+[package]
+name = "caldav-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What every CalDAV account's server must do for Task, and every account store: tests the fake and the real client both run"
+
+# A library only tests use: each implementation of `Remote` or `Accounts` takes
+# it as a dev-dependency and runs `suite!`. It uses UTC only, so no
+# implementation needs a tz database to pass.
+[package.metadata.style]
+kind = "conformance"
+
+[dependencies]
+caldav.workspace = true
+event.workspace = true
+time.workspace = true
+# Each promise is a plain test: it runs the one future it needs to the end.
+futures-executor = "0.3"

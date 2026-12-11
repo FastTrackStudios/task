@@ -2,23 +2,13 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-publish = false
+rust-version.workspace = true
+publish.workspace = true
+description = "cargo xtask: checks the crate layout, and makes a new crate of a given kind in the folder its kind belongs in"
 
-[[bin]]
-name = "xtask"
-path = "src/main.rs"
+[package.metadata.style]
+kind = "tool"
 
 [dependencies]
-vox-codegen.workspace = true
-vox-types.workspace = true
-
-# Proto crates whose vox service descriptors feed `cargo xtask codegen`.
-# The `vox` feature turns on the #[architect::rpc] descriptor fns.
-project = { workspace = true, features = ["vox"] }
-task = { workspace = true, features = ["vox"] }
-auth-proto = { workspace = true, features = ["vox"] }
-milestone-proto = { workspace = true, features = ["vox"] }
-workstream-proto = { workspace = true, features = ["vox"] }
-
-[lints]
-workspace = true
+# The style guide's layout rules, shared by every workspace that follows it.
+layout.workspace = true

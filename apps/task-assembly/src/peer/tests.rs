@@ -1,0 +1,273 @@
+//! The syncer, over a fake server that answers in memory: no network.
+
+use std::sync::Arc;
+
+use caldav::{Account, AccountId, Accounts, CalendarState};
+use caldav_fake::{MemoryAccounts, MemoryServer};
+use event::{EventId, Events};
+use event_fake::MemoryEvents;
+use futures_executor::block_on;
+use peer_config::{Secret, Secrets};
+use peer_server::{files::SharedSecrets, sync::Syncer};
+use time::{FixedZones, Instant};
+
+use super::CaldavSyncer;
+
+const SERVER: &str = "https://fake.test/";
+
+fn ics(uid: &str, title: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Provider//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261214T150000Z\r\nDTEND:20261214T160000Z\r\nSUMMARY:{title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+struct World {
+    server: MemoryServer,
+    events: Arc<MemoryEvents>,
+    accounts: Arc<MemoryAccounts>,
+    id: AccountId,
+}
+
+fn world() -> World {
+    let server = MemoryServer::new();
+    let calendar = server.calendar_href("work");
+    let mut state = CalendarState::new(&calendar, "Work");
+    state.enabled = true;
+    let accounts = Arc::new(MemoryAccounts::new());
+    let id = AccountId("church".into());
+    accounts
+        .put(Account {
+            id: id.clone(),
+            name: "Church".into(),
+            integration: "caldav".into(),
+            server: SERVER.into(),
+            username: "me".into(),
+            secret_ref: "caldav/church".into(),
+            calendars: [(calendar, state)].into(),
+        })
+        .expect("a good record");
+    World {
+        server,
+        events: Arc::new(MemoryEvents::new()),
+        accounts,
+        id,
+    }
+}
+
+fn syncer(world: &World, kept: bool) -> CaldavSyncer<impl Fn() -> Result<caldav_fake::Http, String> + Send + Sync + 'static, FixedZones> {
+    let mut secrets = Secrets::default();
+    if kept {
+        secrets.set_account(
+            "caldav/church",
+            Secret::Basic {
+                user: "me".into(),
+                password: "not-a-real-password".into(),
+            },
+        );
+    }
+    let server = world.server.clone();
+    CaldavSyncer::new(
+        world.accounts.clone(),
+        world.events.clone(),
+        Arc::new(SharedSecrets::fixed(secrets)),
+        move || Ok(server.http()),
+        FixedZones,
+    )
+}
+
+#[test]
+fn the_syncer_names_the_accounts_there_are() {
+    let world = world();
+    assert_eq!(syncer(&world, true).accounts(), vec![world.id.clone()]);
+}
+
+#[test]
+fn an_event_on_the_outside_calendar_comes_in_and_the_summary_counts_it() {
+    let world = world();
+    world.server.put_raw("work", "u1.ics", &ics("u1", "Council"));
+    let summary = block_on(syncer(&world, true).sync(&world.id, Instant(1_797_100_000))).expect("synced");
+    assert_eq!((summary.calendars, summary.created, summary.problems), (1, 1, 0), "{summary:?}");
+    assert_eq!(world.events.get(EventId("u1".into())).expect("it came in").title, "Council");
+}
+
+#[test]
+fn an_account_with_no_credential_kept_says_how_to_add_one_and_asks_the_server_nothing() {
+    let world = world();
+    let why = block_on(syncer(&world, false).sync(&world.id, Instant(1_797_100_000))).expect_err("nothing to sign in with");
+    assert!(why.contains("task-peer caldav add church"), "{why}");
+    assert!(world.server.requests().is_empty());
+}
+
+#[test]
+fn an_account_that_is_gone_is_an_error_not_a_panic() {
+    let world = world();
+    let why = block_on(syncer(&world, true).sync(&AccountId("nobody".into()), Instant(1_797_100_000))).expect_err("no such account");
+    assert!(why.contains("nobody"), "{why}");
+}
+
+// ── the routes, with the real CalDAV server over the real services ───────
+
+mod routes {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use peer_server::{
+        auth::Authenticator,
+        clock::{Clock, SystemClock},
+        files::SharedSecrets,
+        keys::KeyCache,
+    };
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::peer::routes;
+
+    const PASSWORD: &str = "phone-secret-pass";
+
+    fn app() -> axum::Router {
+        let config = peer_config::Config::parse("zone = \"Europe/London\"\n", &Default::default()).expect("settings");
+        let mut secrets = Secrets::default();
+        secrets.add_app_password("iphone", PASSWORD).expect("added");
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let auth = Authenticator::new(
+            &config.org,
+            &config.owner,
+            &config.issuer,
+            Arc::new(SharedSecrets::fixed(secrets)),
+            Arc::new(KeyCache::new()),
+            clock,
+        );
+        routes(&config, &crate::in_memory(), Arc::new(auth), Arc::new(|| true))
+    }
+
+    fn basic(password: &str) -> String {
+        // "me:<password>", base64 by hand: this is a test of the routes, not of encoding.
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes = format!("me:{password}").into_bytes();
+        let mut out = String::from("Basic ");
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0_u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    out.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+        let reply = app.clone().oneshot(request).await.expect("infallible");
+        let (status, headers) = (reply.status(), reply.headers().clone());
+        let body = to_bytes(reply.into_body(), usize::MAX).await.expect("a body");
+        (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    fn propfind(path: &str, authorization: Option<&str>, property: &str) -> Request<Body> {
+        let mut request = Request::builder()
+            .method("PROPFIND")
+            .uri(path)
+            .header("Depth", "0")
+            .header("Content-Type", "text/xml");
+        if let Some(authorization) = authorization {
+            request = request.header("Authorization", authorization);
+        }
+        request
+            .body(Body::from(format!(
+                r#"<?xml version="1.0"?><A:propfind xmlns:A="DAV:" xmlns:B="urn:ietf:params:xml:ns:caldav"><A:prop>{property}</A:prop></A:propfind>"#
+            )))
+            .expect("a request")
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+    }
+
+    #[test]
+    fn a_phone_given_only_the_host_or_the_well_known_address_is_sent_to_the_calendars_before_sign_in() {
+        runtime().block_on(async {
+            let app = app();
+            let (status, headers, _) = send(
+                &app,
+                Request::builder()
+                    .uri("/.well-known/caldav")
+                    .body(Body::empty())
+                    .expect("a request"),
+            )
+            .await;
+            assert_eq!(
+                (status, headers["location"].to_str().expect("text")),
+                (StatusCode::MOVED_PERMANENTLY, "/dav/")
+            );
+            let (status, headers, _) = send(&app, propfind("/", None, "<A:current-user-principal/>")).await;
+            assert_eq!(
+                (status, headers["location"].to_str().expect("text")),
+                (StatusCode::MOVED_PERMANENTLY, "/dav/")
+            );
+        });
+    }
+
+    #[test]
+    fn no_sign_in_or_a_wrong_password_is_challenged_and_the_app_password_discovers_the_calendar() {
+        runtime().block_on(async {
+            let app = app();
+            let (status, headers, _) = send(&app, propfind("/dav/", None, "<A:current-user-principal/>")).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert!(
+                headers["www-authenticate"]
+                    .to_str()
+                    .expect("text")
+                    .starts_with("Basic realm=\"Task\"")
+            );
+            let (status, ..) = send(&app, propfind("/dav/", Some(&basic("wrong")), "<A:current-user-principal/>")).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+            let good = basic(PASSWORD);
+            let (status, _, body) = send(&app, propfind("/dav/", Some(&good), "<A:current-user-principal/>")).await;
+            assert_eq!(status.as_u16(), 207, "{body}");
+            assert!(body.contains("/dav/principals/me/"), "{body}");
+            let (status, _, body) = send(&app, propfind("/dav/principals/me/", Some(&good), "<B:calendar-home-set/>")).await;
+            assert_eq!(status.as_u16(), 207, "{body}");
+            assert!(body.contains("/dav/calendars/me/"), "{body}");
+        });
+    }
+
+    #[test]
+    fn mcp_over_http_lists_the_same_tools_as_task_mcp_behind_the_same_sign_in() {
+        runtime().block_on(async {
+            let app = app();
+            let post = |authorization: Option<&str>, session: Option<&str>, body: &str| {
+                let mut request = Request::builder().method("POST").uri("/mcp").header("Content-Type", "application/json");
+                if let Some(authorization) = authorization {
+                    request = request.header("Authorization", authorization);
+                }
+                if let Some(session) = session {
+                    request = request.header("Mcp-Session-Id", session);
+                }
+                request.body(Body::from(body.to_string())).expect("a request")
+            };
+            let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+            assert_eq!(send(&app, post(None, None, initialize)).await.0, StatusCode::UNAUTHORIZED);
+            let authorization = basic(PASSWORD);
+            let (status, headers, body) = send(&app, post(Some(&authorization), None, initialize)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let session = headers["mcp-session-id"].to_str().expect("text").to_string();
+            let (status, _, body) = send(
+                &app,
+                post(Some(&authorization), Some(&session), r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("task_inbox") && body.contains("task_capture"), "{body}");
+        });
+    }
+}

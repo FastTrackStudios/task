@@ -1,0 +1,16 @@
+[package]
+name = "app-items-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What every implementation of the other-apps schedule promises: a window read in order, and changes heard"
+
+[package.metadata.style]
+kind = "conformance"
+
+[dependencies]
+app-items.workspace = true
+time.workspace = true
+# Reading a subscription without waiting: `now_or_never`.
+futures-util.workspace = true

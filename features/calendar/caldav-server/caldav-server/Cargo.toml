@@ -1,0 +1,26 @@
+[package]
+name = "caldav-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task's events as a CalDAV calendar, for iPhone and Mac Calendar and DAVx5: discovery, PROPFIND, the three reports, and GET, PUT and DELETE with ETags, as an axum router"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+caldav.workspace = true
+caldav-wire.workspace = true
+ical.workspace = true
+event.workspace = true
+time.workspace = true
+# Only the router and its request and response types: no listener, no
+# runtime. The app that mounts it brings its own server.
+axum = { version = "0.8", default-features = false }
+
+[dev-dependencies]
+event-fake.workspace = true
+architect.workspace = true
+futures-executor = "0.3"
+tower = { version = "0.5", default-features = false, features = ["util"] }

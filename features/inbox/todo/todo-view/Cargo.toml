@@ -1,0 +1,28 @@
+[package]
+name = "todo-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The to-do list (grouped list and board), the quick-add line with its live preview, and one to-do in full"
+
+[package.metadata.style]
+kind = "ui"
+
+[dependencies]
+kit.workspace = true
+time.workspace = true
+people.workspace = true
+todo.workspace = true
+timer.workspace = true
+project.workspace = true
+today.workspace = true
+capture-parser.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+todo-fake.workspace = true
+timer-fake.workspace = true
+project-fake.workspace = true
+dioxus-ssr.workspace = true

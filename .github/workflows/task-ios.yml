@@ -1,138 +1,99 @@
-# Task iOS TestFlight — build the Task iPhone app + its embedded watchOS
-# companion and upload to TestFlight when a release tag `vX.Y.Z` is pushed.
-# A push to main builds nothing: a release is a tag (fleet
-# `release-workflow` skill; skills/release-workflow.md).
+# Task for iPhone: build, sign and (on a release tag) upload to TestFlight.
 #
-# Runs on airlock's `task-release-mac` pool, the same three runners as
-# task-macos.yml and the macOS node binary, so a release's Apple builds run
-# side by side instead of queueing behind each other. Each runner has its
-# own work folder, and the build keychain is only read.
+#   tag v*.*.*                 build, sign, upload to TestFlight. The tag must be the
+#                              workspace version (Cargo.toml), or the run stops.
+#   push to rw/ios, rewrite    build and sign only; nothing is uploaded. This
+#                              proves the Mac, the keychain and the App Store Connect
+#                              key end to end before a release tag is cut.
+#   workflow_dispatch          the same as a branch push (build only), unless run on a
+#                              release tag, which uploads.
 #
-# This does NOT add a new build script — it reuses the proven, parameterized
-# `apps/mobile/ios/deploy-testflight.sh` with Task's env overrides
-# (documented in that script's header + `apps/watchos/project.yml`):
-#   DX_PACKAGE=task-app-mobile, DX_APP_DIR=apps/mobile, Task bundle ids,
-#   WATCH_APP=apps/watchos. The watch companion is embedded in the iOS
-#   build so it installs on the paired watch and auto-updates.
+# Runs on airlock's `task-release-mac` pool (a headless Mac mini), where the signing
+# identity is in fts-build.keychain and the App Store Connect API key is in
+# ~/.appstoreconnect. Neither is in GitHub, and nothing here prints them.
 #
-# ONCE PER RELEASE: the trigger is the release tag, and the build is marked
-# with the release's version (the Version step). There is no `paths:` filter
-# (tag pushes ignore them): every release builds, so the TestFlight build
-# always contains what production runs. workflow_dispatch rebuilds a
-# release: select the TAG as the ref (a branch fails the tag guard: uploads
-# come only from a release tag). dry_run validates and stops before the build.
+# The build is scripts/bundle/ios.sh (`dx bundle --platform ios`); the signing and
+# the upload are scripts/bundle/testflight.sh. No watch companion and no widgets yet.
 #
-# Versions (scripts/apple-release.sh): marketing version = the tag's =
-# the workspace version, on the app, the watch companion and the widget
-# extension alike; build number = unix seconds, the one scheme task-macos
-# shares. After the upload the tag's GitHub Release gets a line with both.
-
+# Versions (scripts/apple-release.sh): marketing version = the workspace version;
+# build number = unix seconds, above every build App Store Connect already holds.
 name: iOS
 
 on:
   push:
     tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+    branches: [rw/ios, rewrite]
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Validate the tag (guard, versions, build number) and stop before the build."
-        type: boolean
-        default: false
 
-# One run per workflow at a time; queue, never cancel.
+# One run at a time per kind, queued and never cancelled: a build-only run can
+# never take the place of a release waiting its turn.
 concurrency:
-  # Per-WORKFLOW, not shared across the three Apple workflows.
-  #
-  # They used to share one `ios-testflight` group, intending to stop the
-  # single Mac running two Apple builds at once. The effect was the
-  # opposite of the intent: a concurrency group holds only ONE pending
-  # run, so task-ios and task-macos evicted each other — every merge
-  # fires both, the later arrival takes the pending slot, and the other
-  # is CANCELLED. task-ios lost that race every time, which is why
-  # TestFlight went stale while every run showed "cancelled".
-  #
-  # Nor is that serialization wanted any more: `task-release-mac` is a pool
-  # of three runners on airlock (airlock-task-release, -2, -3), so iOS,
-  # macOS and the macOS node binary build at once. With one runner they
-  # queued, and a release's Deploy waited 30+ minutes for the node binary
-  # behind both TestFlight builds. (Studio has its own `studio-release-mac`
-  # pool on the same Mac.)
-  #
-  # Keeping the group per-workflow preserves the useful half — a newer
-  # run of the SAME workflow supersedes an older queued one.
-  #
-  # A dry run gets its own group, so it can never supersede a queued upload.
-  group: ios-testflight-${{ github.workflow }}${{ inputs.dry_run && '-dry' || '' }}
+  group: ios-${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'build' }}
   cancel-in-progress: false
 
+permissions:
+  contents: write # the build line in the tag's GitHub Release
+
 jobs:
-  testflight:
+  ios:
     runs-on: [self-hosted, macos, task-release-mac]
-    permissions:
-      contents: write   # the build line in the tag's GitHub Release
-      checks: read      # the tag guard reads the tagged commit's `CI passed`
-    # Fail loudly when the airlock Mac isn't there. Without this a job
-    # with no available runner just QUEUES, and is eventually cancelled —
-    # which reads as "cancelled", not "failed", so nothing alerts and
-    # nobody looks. That is exactly how TestFlight silently missed every
-    # merge from 2026-08-09 onward while the runner was offline: four
-    # cancelled runs in a row, discovered only by picking up the phone.
-    # A timeout turns a missing runner into a red X within the hour.
+    # A job with no runner just queues and is eventually cancelled, which reads
+    # as "cancelled", not "failed". A timeout turns a missing Mac into a red X.
     timeout-minutes: 90
+    env:
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      # The runner's work dir lives on an external SSD (/Volumes/build-disk).
-      # If that volume is not mounted — after a reboot or a power cut — the
-      # runner's checkout path simply does not exist, and every later step
-      # fails with a confusing "no such file" instead of "the disk is gone".
-      # Fail here, with the reason.
-      - name: Preflight — build volume mounted
+      # The runner's work dir lives on an external SSD. If it is not mounted
+      # (after a reboot or a power cut) every later step fails with "no such
+      # file"; fail here with the reason.
+      - name: Preflight, build volume mounted
         run: |
           if [ ! -d /Volumes/build-disk ]; then
-            echo "ERROR: /Volumes/build-disk is not mounted on this runner." >&2
-            echo "  The runner's _work dir and ~/fts, ~/.cargo and" >&2
-            echo "  ~/task-macos-deploy all live there (see" >&2
-            echo "  docs/airlock-build-volume.md). Remount it, then re-run." >&2
+            echo "ERROR: /Volumes/build-disk is not mounted on this runner; remount it, then re-run." >&2
             exit 1
           fi
           df -h /Volumes/build-disk | tail -1
-      # The job's tools (gh, nix) come from rat's nix profile and
-      # Homebrew, but a runner's PATH is whatever its LaunchAgent plist says:
-      # `svc.sh install` regenerates that plist with a bare
-      # /usr/bin:/bin:/usr/sbin:/sbin, which is how v26.10.6's tag guard
-      # died with "gh: command not found" on airlock-task-release-2. Set
-      # the PATH here, in git, so a reinstalled runner can't drop it.
-      - name: Preflight — tool PATH
+
+      # A runner's PATH is whatever its LaunchAgent plist says, which
+      # `svc.sh install` regenerates as a bare /usr/bin:/bin:/usr/sbin:/sbin.
+      # Set it here, in git, so a reinstalled runner can't drop it.
+      - name: Preflight, tool PATH
         run: |
           for d in /opt/homebrew/bin /nix/var/nix/profiles/default/bin "$HOME/.nix-profile/bin"; do
             [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
           done
           PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:$PATH"
-          command -v gh >/dev/null || { echo "ERROR: gh is not installed on this runner" >&2; exit 1; }
-      # clean:false keeps target/ between runs so nix+cargo build incrementally.
+          for tool in devenv ruby openssl; do
+            command -v "$tool" >/dev/null || { echo "ERROR: $tool is not installed on this runner" >&2; exit 1; }
+          done
+          if [ "$RELEASE" = true ]; then
+            command -v gh >/dev/null || { echo "ERROR: gh is not installed on this runner" >&2; exit 1; }
+          fi
+
+      - name: Which Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcode-select -p
+          xcodebuild -version
+
+      # clean:false keeps target/ between runs, so cargo builds incrementally.
       - uses: actions/checkout@v4
         with:
           clean: false
-          fetch-depth: 0
+          fetch-depth: 1
 
-      # Releases commit no version: on a release tag, write the tag's into
-      # this checkout (the next checkout's --force discards it again).
-      - name: Stamp the release version
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        run: bash scripts/release.sh stamp "$GITHUB_REF_NAME"
+      # The runner's work folder held old Task's checkout, and clean:false leaves
+      # what it left behind (apps/desktop with no manifest, which `apps/*` then
+      # matches). Remove every untracked path but the build cache and the dev
+      # shell's own state.
+      - name: Remove what the last checkout left
+        run: git clean -ffdx -e target -e .devenv -e .direnv
 
-      # The ref must be a release tag: vX.Y.Z on a commit of main or a
-      # release/v* hotfix line, with `CI passed` green on it. Push AND
-      # dispatch: TestFlight is uploaded only from a release tag, never
-      # from a branch.
+      # Only a release tag uploads, and the tag is the workspace version.
       - name: Tag guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/release.sh tag-guard
+        if: ${{ env.RELEASE == 'true' }}
+        run: bash scripts/apple-release.sh tag-guard
 
-      # One version for every shipped thing: the release's, which the stamp
-      # above wrote into [workspace.package] in Cargo.toml. TestFlight shows
-      # the same number as the GitHub Release and the server. The build
-      # number is the one task-macos uses too (scripts/apple-release.sh).
       - name: Version and build number
         run: |
           v="$(bash scripts/apple-release.sh version)"
@@ -141,89 +102,36 @@ jobs:
           echo "BUILD_NO=$n" >> "$GITHUB_ENV"
           echo "marketing version: $v, build number: $n"
 
-      - name: Dry run — stop before the build
-        if: ${{ inputs.dry_run }}
-        run: echo "dry run, $GITHUB_REF validated ($MARKETING_VER, build $BUILD_NO); nothing built or uploaded."
-
-      - name: Build, sign, and upload Task to TestFlight
-        if: ${{ !inputs.dry_run }}
+      - name: Build, sign${{ startsWith(github.ref, 'refs/tags/v') && ' and upload to TestFlight' || ' (nothing is uploaded)' }}
         env:
           KEYCHAIN: fts-build.keychain
+          # Not a secret: the dedicated keychain's own password, as old Task's workflow had it.
           KEYCHAIN_PW: fts-build
-          # MARKETING_VER and BUILD_NO come from the Version step.
-          # 26.6 GM builds/signs/uploads; the beta's actool compiles the icon
-          # catalog (26.6's actool can't produce Assets.car on macOS 27).
-          ACTOOL_DEVELOPER_DIR: /Applications/Xcode-beta.app/Contents/Developer
-          # Sentry DSN baked into the build at compile time (option_env! in
-          # architect-telemetry). Sourced from the repo secret — never committed
-          # (public repo). Empty when the secret is unset → telemetry no-op.
-          TASK_SENTRY_DSN: ${{ secrets.TASK_SENTRY_DSN }}
-          # OTLP export, baked the same way (option_env! in architect-telemetry).
-          # The endpoint is task-server's authenticated /otlp proxy, not the
-          # collector — the collector is a ClusterIP on purpose. The token is
-          # a static ingest bearer: an OTLP exporter is constructed at process
-          # start, before anyone signs in, so a session token can't be the
-          # credential. Both empty → the client stays telemetry-free.
-          TASK_OTLP_ENDPOINT: ${{ vars.TASK_OTLP_ENDPOINT }}
-          TASK_OTLP_TOKEN: ${{ secrets.TASK_OTLP_TOKEN }}
-          # The server a fresh install dials (option_env! in ui-core's
-          # vox_session). Without it the phone opens on "Restoring your
-          # session…" and waits for a server URL typed by hand.
-          TASK_VOX_URL_NATIVE: ${{ vars.TASK_VOX_URL_NATIVE || 'wss://task.fasttrackstudio.app/vox' }}
-          # ── Task product overrides (see deploy-testflight.sh header) ──
-          DX_PACKAGE: task-app-mobile
-          DX_APP_DIR: apps/mobile
-          # Explicitly empty = Task's default cargo features (honored: the
-          # script uses `${DX_FEATURES-<default>}`, not `:-`).
-          DX_FEATURES: ""
-          DX_BUNDLE_ID: app.fasttrackstudio.task
-          # Home-screen name. Without this the device shows
-          # "TaskAppMobile" (dx derives it from the Dioxus.toml
-          # `[application] name`). The watch companion already sets its
-          # own CFBundleDisplayName to Task.
-          APP_DISPLAY_NAME: Task
-          # Relative to DX_APP_DIR. The three Task apps share ONE tailwind
-          # input at apps/tailwind.css (each app's assets/tailwind.css
-          # is generated, gitignored output).
-          DX_TAILWIND: ../tailwind.css
-          ICONS_DIR: ${{ github.workspace }}/apps/mobile/ios/Assets.xcassets
-          # ── Embedded watchOS companion (apps/watchos/project.yml) ──
-          WATCH_APP: apps/watchos
-          WATCH_SCHEME: TaskWatch
-          WATCH_PRODUCT: Task
-          WATCH_BUNDLE_ID: app.fasttrackstudio.task.watch
+          # No ACTOOL_DEVELOPER_DIR: the runner's own Xcode (27.0, from xcode-select)
+          # compiles the icon catalog. /Applications/Xcode-beta.app, which old Task
+          # pointed it at, is gone. Set it only if that Xcode's actool breaks again.
+          UPLOAD: ${{ env.RELEASE == 'true' && '1' || '0' }}
+          # A build-only run mints its own profile, so it can never delete the
+          # one a release is signing with.
+          PROFILE_NAME: ${{ env.RELEASE == 'true' && 'Task App Store' || 'Task App Store Build' }}
         run: |
           set -euo pipefail
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
-          export NIX=/nix/var/nix/profiles/default/bin/nix
-          # Build kind "ios" — see the same step in task-macos.yml.
-          if command -v python3 >/dev/null; then
-            python3 scripts/target-sweep.py run ios -- bash apps/mobile/ios/deploy-testflight.sh
-          else
-            bash apps/mobile/ios/deploy-testflight.sh
-          fi
+          bash scripts/bundle/testflight.sh
 
       # One line in the tag's GitHub Release: version, build, this run.
       - name: Record the build in the GitHub Release
-        if: ${{ !inputs.dry_run }}
+        if: ${{ env.RELEASE == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           export PATH="/opt/homebrew/bin:$PATH"
-          bash scripts/apple-release.sh note "iOS + watchOS (TestFlight)" "$MARKETING_VER" "$BUILD_NO"
-
-      # target/ persists (clean: false) and is shared with task-macos.
-      # Keep the latest build of each kind (ios, macos, desktop-release).
-      - name: Bound the target dir
-        if: ${{ always() && !inputs.dry_run }}
-        run: |
-          command -v python3 >/dev/null || exit 0
-          python3 scripts/target-sweep.py sweep --protect-hours 2 || true
-          python3 scripts/target-sweep.py status || true
-          du -sh target || true
+          bash scripts/apple-release.sh note "iOS (TestFlight)" "$MARKETING_VER" "$BUILD_NO"
 
       - name: Summary
         if: always()
         run: |
-          echo "### Task iOS TestFlight" >> "$GITHUB_STEP_SUMMARY"
-          echo "commit \`$(git rev-parse --short HEAD)\`, version \`${MARKETING_VER:-?}\`, build \`${BUILD_NO:-?}\`${{ inputs.dry_run && ' (dry run: nothing built)' || '' }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Task iOS"
+            echo "commit \`$(git rev-parse --short HEAD)\`, version \`${MARKETING_VER:-?}\`, build \`${BUILD_NO:-?}\`, $([ "$RELEASE" = true ] && echo uploaded to TestFlight || echo 'build only, nothing uploaded')"
+          } >> "$GITHUB_STEP_SUMMARY"
