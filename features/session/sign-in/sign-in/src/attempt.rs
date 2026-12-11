@@ -100,6 +100,12 @@ impl std::fmt::Display for CallbackError {
 
 impl std::error::Error for CallbackError {}
 
+/// The `state` the issuer sent back in `search` (`?code=…&state=…`), so a
+/// page can find which of its attempts this answer is for.
+pub fn callback_state(search: &str) -> Option<String> {
+    query_param(search, "state").filter(|state| !state.is_empty())
+}
+
 /// The code in the issuer's answer at the callback (`search`, its query),
 /// checked against the `state` this sign-in sent (`None`: none started). The
 /// state is checked first, so an answer that is not this sign-in's, even a

@@ -167,6 +167,12 @@ impl Controller {
     /// own node): in the browser, then come back with tokens. A page goes
     /// away to the issuer instead and finishes in [`Controller::resume`].
     pub async fn sign_in(self, node_text: String) {
+        // One sign-in at a time: a second click while the first is asking the
+        // node would start another attempt, and on a page the browser leaves
+        // with one attempt while the other is the one kept.
+        if self.status.peek().busy {
+            return;
+        }
         self.tell(|status| {
             status.busy = true;
             status.message = None;
