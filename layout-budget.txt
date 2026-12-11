@@ -1,51 +1,62 @@
 # How many other crates recompile when each crate is edited.
 # Written by `cargo xtask layout --record`. A number here may only go up on purpose.
-   4 caldav
-   0 caldav-client
-   2 caldav-conformance
-   1 caldav-fake
-   0 caldav-server
-   3 caldav-wire
+  10 caldav
+   3 caldav-client
+   3 caldav-conformance
+   3 caldav-document
+   3 caldav-fake
+   3 caldav-server
+   7 caldav-wire
    0 calendar-view
-  13 capture
+  20 capture
    2 capture-conformance
-   2 capture-document
-   5 capture-fake
-   3 capture-parser
-   7 document-items
-   2 drive-documents
-  21 event
+   3 capture-document
+   7 capture-fake
+   6 capture-parser
+   3 commands
+  10 document-items
+   3 drive-documents
+  30 event
    2 event-conformance
-   2 event-document
-   8 event-fake
-   4 ical
+   3 event-document
+  11 event-fake
+   8 ical
    0 inbox-view
+   4 issuer-token
    5 kit
-  28 link
-   1 old-task
-   0 old-task-folder
-  21 people
-   4 process
-   2 process-sink
-  20 project
+  37 link
+   4 old-task
+   3 old-task-folder
+   4 peer-config
+   3 peer-server
+  28 people
+   6 process
+   3 process-sink
+  22 project
    2 project-conformance
-   2 project-document
-   6 project-fake
-   1 task-assembly
+   3 project-document
+   7 project-fake
+   7 reminder
+   2 reminder-conformance
+   3 reminder-document
+   1 reminder-fake
+   2 task-assembly
    0 task-cli
-   1 telemetry
-  42 time
-   2 time-report
-  15 timer
+   0 task-peer
+   2 telemetry
+  52 time
+   5 time-report
+  22 timer
    2 timer-conformance
-   2 timer-document
-   7 timer-fake
+   3 timer-document
+   9 timer-fake
    0 timer-view
-   3 today
+   6 today
    0 today-view
-  16 todo
+  18 todo
    2 todo-conformance
-   2 todo-document
-   8 todo-fake
+   3 todo-document
+   9 todo-fake
    0 todo-view
    0 xtask
+   3 zone-database
