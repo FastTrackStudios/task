@@ -13,8 +13,8 @@ kind = "fake"
 event.workspace = true
 time.workspace = true
 architect.workspace = true
-tokio = { version = "1", default-features = false, features = ["sync"] }
-tokio-stream = { version = "0.1", default-features = false, features = ["sync"] }
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 event-conformance.workspace = true

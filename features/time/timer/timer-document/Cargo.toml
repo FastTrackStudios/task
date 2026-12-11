@@ -1,0 +1,20 @@
+[package]
+name = "timer-document"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The timer as a Loro document: one map per time entry, read settled so two timers started offline leave one running"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+timer.workspace = true
+document-items.workspace = true
+architect.workspace = true
+
+[dev-dependencies]
+timer-conformance.workspace = true
+time.workspace = true
+futures-util.workspace = true

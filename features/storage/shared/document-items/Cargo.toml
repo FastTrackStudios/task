@@ -1,0 +1,19 @@
+[package]
+name = "document-items"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Things kept in a Loro document: one map per id, written by diffing before and after, read back whole, with a feed of every change, here or remote"
+
+[package.metadata.style]
+kind = "library"
+
+[dependencies]
+architect.workspace = true
+loro.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream = { workspace = true, features = ["sync"] }
+futures-util.workspace = true

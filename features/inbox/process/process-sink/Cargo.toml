@@ -1,0 +1,28 @@
+[package]
+name = "process-sink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Where a processed capture's writes go: the capture, to-do, event, project and timer services"
+
+[package.metadata.style]
+kind = "impl"
+
+[dependencies]
+architect.workspace = true
+capture.workspace = true
+event.workspace = true
+process.workspace = true
+project.workspace = true
+timer.workspace = true
+todo.workspace = true
+
+[dev-dependencies]
+capture-fake.workspace = true
+event-fake.workspace = true
+project-fake.workspace = true
+timer-fake.workspace = true
+todo-fake.workspace = true
+people.workspace = true
+time.workspace = true
