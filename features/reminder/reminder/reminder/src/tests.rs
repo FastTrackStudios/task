@@ -119,7 +119,9 @@ fn creator() -> Creator {
 
 fn captures(later: Option<&str>) -> CaptureList {
     let mut capture = Capture::new("c1", "call the venue\nabout the 29th", Source::Ui, at(0), creator());
-    let list = CaptureList::new().apply(&CaptureAction::Add { capture: capture.clone() }).expect("added");
+    let list = CaptureList::new()
+        .apply(&CaptureAction::Add { capture: capture.clone() })
+        .expect("added");
     let Some(later) = later else { return list };
     capture.resurface_on = Some(day(later));
     CaptureList::from_captures([capture])
@@ -218,7 +220,10 @@ fn snoozing_again_makes_a_new_reminder_for_the_new_day() {
             today: day("2026-12-14"),
         })
         .expect("snoozed");
-    let next_day = snoozed.get(&capture::CaptureId("c1".into())).and_then(|capture| capture.resurface_on).expect("a new day");
+    let next_day = snoozed
+        .get(&capture::CaptureId("c1".into()))
+        .and_then(|capture| capture.resurface_on)
+        .expect("a new day");
     let second = World {
         captures: snoozed,
         ..World::empty()
@@ -247,7 +252,10 @@ fn an_event_is_due_from_ten_minutes_before_until_a_quarter_hour_after_it_starts(
         }
     );
     assert_eq!(world.due_at(1_000 + 900, "2026-12-14").len(), 1);
-    assert!(world.due_at(1_000 + 901, "2026-12-14").is_empty(), "too late: not last week's meeting");
+    assert!(
+        world.due_at(1_000 + 901, "2026-12-14").is_empty(),
+        "too late: not last week's meeting"
+    );
 }
 
 #[test]
@@ -273,10 +281,7 @@ fn a_timer_left_running_is_due_at_the_limit_and_again_at_each_multiple() {
             on: For::None,
         })
         .expect("started");
-    let world = World {
-        timers,
-        ..World::empty()
-    };
+    let world = World { timers, ..World::empty() };
     let hours = |count: i64| count * 3600;
     assert!(world.due_at(hours(8) - 1, "2026-12-14").is_empty());
     let first = world.due_at(hours(8), "2026-12-14");
@@ -284,7 +289,11 @@ fn a_timer_left_running_is_due_at_the_limit_and_again_at_each_multiple() {
     assert_eq!(first[0].id.0, "timer:e1:1");
     assert_eq!(first[0].title, "Mixing");
     assert_eq!(first[0].due, at(hours(8)));
-    assert_eq!(world.due_at(hours(15), "2026-12-14")[0].id.0, "timer:e1:1", "the same reminder until the next multiple");
+    assert_eq!(
+        world.due_at(hours(15), "2026-12-14")[0].id.0,
+        "timer:e1:1",
+        "the same reminder until the next multiple"
+    );
     assert_eq!(world.due_at(hours(16), "2026-12-14")[0].id.0, "timer:e1:2");
 }
 
@@ -299,10 +308,7 @@ fn a_stopped_timer_is_not_due() {
         })
         .and_then(|log| log.apply(&TimerAction::Stop { at: at(100) }))
         .expect("started and stopped");
-    let world = World {
-        timers,
-        ..World::empty()
-    };
+    let world = World { timers, ..World::empty() };
     assert!(world.due_at(100 * 3600, "2026-12-14").is_empty());
 }
 

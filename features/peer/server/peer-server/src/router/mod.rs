@@ -18,9 +18,6 @@ use axum::{
     response::Response,
     routing::{any, get},
 };
-use caldav_server::{Config as DavConfig, TaskStore};
-use event::Events;
-use time::Zones;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -30,10 +27,13 @@ use crate::auth::Authenticator;
 const LIMIT: usize = 4 * 1024 * 1024;
 
 /// What the routes are built from.
-pub struct Parts<E, Z> {
+pub struct Parts {
     /// The org, for `/health`.
     pub org: String,
-    pub store: Arc<TaskStore<E, Z>>,
+    /// Task's events as CalDAV (`caldav-server`'s router, which asks `auth`
+    /// who is calling): the assembly makes it, so this crate names no other
+    /// implementation.
+    pub dav: Router,
     /// The commands as MCP tools.
     pub mcp: Arc<Server>,
     pub auth: Arc<Authenticator>,
@@ -53,20 +53,7 @@ struct App {
 }
 
 /// The routes.
-pub fn router<E, Z>(parts: Parts<E, Z>) -> Router
-where
-    E: Events + Send + Sync + 'static,
-    Z: Zones + Send + Sync + 'static,
-{
-    let auth = parts.auth.clone();
-    let dav = caldav_server::router(
-        parts.store,
-        move |credentials| auth.check(credentials),
-        DavConfig {
-            realm: "Task".into(),
-            ..DavConfig::default()
-        },
-    );
+pub fn router(parts: Parts) -> Router {
     let web = parts
         .web
         .filter(|dir| dir.join("index.html").is_file())
@@ -76,7 +63,7 @@ where
         mcp: parts.mcp,
         auth: parts.auth,
         online: parts.online,
-        dav,
+        dav: parts.dav,
         web,
     });
     Router::new()
@@ -104,7 +91,8 @@ async fn health(State(app): State<Arc<App>>) -> Response {
         "version": env!("CARGO_PKG_VERSION"),
     });
     let mut out = Response::new(Body::from(body.to_string()));
-    out.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    out.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     out
 }
 
@@ -147,8 +135,10 @@ async fn mcp(State(app): State<Arc<App>>, request: Request) -> Response {
         .and_then(|value| app.auth.check_header(Some(value)));
     if signed_in.is_none() {
         let mut out = status(StatusCode::UNAUTHORIZED);
-        out.headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer realm=\"Task\", Basic realm=\"Task\""));
+        out.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer realm=\"Task\", Basic realm=\"Task\""),
+        );
         return out;
     }
     let Ok(body) = to_bytes(body, LIMIT).await else {

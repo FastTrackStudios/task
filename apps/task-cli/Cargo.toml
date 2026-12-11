@@ -22,8 +22,7 @@ architect-mcp.workspace = true
 commands.workspace = true
 people.workspace = true
 serde_json.workspace = true
-task-assembly.workspace = true
-task-import-assembly.workspace = true
+task-assembly = { workspace = true, features = ["import"] }
 thiserror = { workspace = true, features = ["std"] }
 time.workspace = true
 # Where spans and metrics go: one setup function, called first in `main`.

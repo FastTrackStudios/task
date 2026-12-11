@@ -40,7 +40,20 @@ fn an_account_is_added_with_a_server_and_a_user_and_the_secret_is_never_an_argum
         }
     );
     assert_eq!(
-        command(&["caldav", "add", "band", "--bearer", "--name", "Band (Google)", "--integration", "google", "--user", "a@x", "--server", "https://g"]),
+        command(&[
+            "caldav",
+            "add",
+            "band",
+            "--bearer",
+            "--name",
+            "Band (Google)",
+            "--integration",
+            "google",
+            "--user",
+            "a@x",
+            "--server",
+            "https://g"
+        ]),
         Command::CaldavAdd {
             id: "band".into(),
             server: "https://g".into(),
@@ -51,14 +64,34 @@ fn an_account_is_added_with_a_server_and_a_user_and_the_secret_is_never_an_argum
         }
     );
     assert!(read(&["caldav", "add", "x", "--server", "https://s"]).is_err(), "a user is needed");
-    assert!(read(&["caldav", "add", "--server", "https://s", "--user", "u"]).is_err(), "an id is needed");
-    assert!(read(&["caldav", "add", "x", "--server", "https://s", "--user", "u", "--password", "hunter2"]).is_err(), "no password argument");
+    assert!(
+        read(&["caldav", "add", "--server", "https://s", "--user", "u"]).is_err(),
+        "an id is needed"
+    );
+    assert!(
+        read(&[
+            "caldav",
+            "add",
+            "x",
+            "--server",
+            "https://s",
+            "--user",
+            "u",
+            "--password",
+            "hunter2"
+        ])
+        .is_err(),
+        "no password argument"
+    );
 }
 
 #[test]
 fn the_other_account_commands() {
     assert_eq!(command(&["caldav", "list"]), Command::CaldavList);
-    assert_eq!(command(&["caldav", "calendars", "church"]), Command::CaldavCalendars { id: "church".into() });
+    assert_eq!(
+        command(&["caldav", "calendars", "church"]),
+        Command::CaldavCalendars { id: "church".into() }
+    );
     assert_eq!(
         command(&["caldav", "enable", "church", "/cal/work/"]),
         Command::CaldavEnable {
@@ -76,17 +109,29 @@ fn the_other_account_commands() {
         }
     );
     assert_eq!(command(&["caldav", "sync"]), Command::CaldavSync { id: None });
-    assert_eq!(command(&["caldav", "sync", "church"]), Command::CaldavSync { id: Some("church".into()) });
-    assert_eq!(command(&["caldav", "remove", "church"]), Command::CaldavRemove { id: "church".into() });
+    assert_eq!(
+        command(&["caldav", "sync", "church"]),
+        Command::CaldavSync { id: Some("church".into()) }
+    );
+    assert_eq!(
+        command(&["caldav", "remove", "church"]),
+        Command::CaldavRemove { id: "church".into() }
+    );
     assert!(read(&["caldav"]).is_err());
     assert!(read(&["caldav", "enable", "church"]).is_err());
 }
 
 #[test]
 fn app_passwords() {
-    assert_eq!(command(&["app-password", "add", "iphone"]), Command::AppPasswordAdd { name: "iphone".into() });
+    assert_eq!(
+        command(&["app-password", "add", "iphone"]),
+        Command::AppPasswordAdd { name: "iphone".into() }
+    );
     assert_eq!(command(&["app-password", "list"]), Command::AppPasswordList);
-    assert_eq!(command(&["app-password", "remove", "iphone"]), Command::AppPasswordRemove { name: "iphone".into() });
+    assert_eq!(
+        command(&["app-password", "remove", "iphone"]),
+        Command::AppPasswordRemove { name: "iphone".into() }
+    );
     assert!(read(&["app-password", "add"]).is_err());
     assert!(read(&["app-password"]).is_err());
 }

@@ -107,7 +107,7 @@ fn import(live: &task_assembly::Live, folder: &str, dry_run: bool, zone: Option<
         eprintln!("which zone were the old days in? --zone Europe/London (or set TASK_ZONE)");
         return ExitCode::from(2);
     };
-    match task_import_assembly::import_old_task(Path::new(folder), &live.services, &zone, dry_run) {
+    match task_assembly::import::import_old_task(Path::new(folder), &live.services, &zone, dry_run) {
         Ok(report) if json => {
             println!("{}", serde_json::to_string_pretty(&report).expect("a report is JSON"));
             ExitCode::SUCCESS

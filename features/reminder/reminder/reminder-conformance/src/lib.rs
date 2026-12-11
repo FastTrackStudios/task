@@ -86,7 +86,9 @@ pub fn a_subscriber_hears_every_change<S: Reminders>(new: impl Fn() -> S) {
     store.execute(raise("a", 10)).expect("raised");
     let list = heard.next().now_or_never().flatten().expect("told");
     assert_eq!(list.len(), 1);
-    store.execute(ReminderAction::Dismiss { id: id("a"), at: t(20) }).expect("dismissed");
+    store
+        .execute(ReminderAction::Dismiss { id: id("a"), at: t(20) })
+        .expect("dismissed");
     let list = heard.next().now_or_never().flatten().expect("told");
     assert!(list.unseen().is_empty());
 }

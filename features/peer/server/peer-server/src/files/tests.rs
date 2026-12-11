@@ -19,7 +19,10 @@ fn secrets_with(password: &str) -> Secrets {
 #[test]
 fn a_missing_file_is_no_secrets_yet() {
     let dir = tempfile::tempdir().expect("a folder");
-    assert_eq!(read_secrets(&dir.path().join("credentials.toml")).expect("no file"), Secrets::default());
+    assert_eq!(
+        read_secrets(&dir.path().join("credentials.toml")).expect("no file"),
+        Secrets::default()
+    );
 }
 
 #[test]

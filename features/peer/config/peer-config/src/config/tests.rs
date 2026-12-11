@@ -100,13 +100,37 @@ fn the_environment_wins_over_the_file() {
 fn a_value_that_means_nothing_is_refused_by_name() {
     let refused = |file: &str, pairs: &[(&str, &str)]| Config::parse(file, &env(pairs)).expect_err("refused");
     assert!(matches!(refused("bind = \"nowhere\"", &[]), ConfigError::Bad { name: "bind", .. }));
-    assert!(matches!(refused("", &[("TASK_PEER_SYNC_SECONDS", "soon")]), ConfigError::Bad { name: "sync.every_seconds", .. }));
-    assert!(matches!(refused("[sync]\nevery_seconds = 0", &[]), ConfigError::Bad { name: "sync.every_seconds", .. }));
-    assert!(matches!(refused("[reminders]\ntimer_limit_hours = 0", &[]), ConfigError::Bad { name: "reminders.timer_limit_hours", .. }));
+    assert!(matches!(
+        refused("", &[("TASK_PEER_SYNC_SECONDS", "soon")]),
+        ConfigError::Bad {
+            name: "sync.every_seconds",
+            ..
+        }
+    ));
+    assert!(matches!(
+        refused("[sync]\nevery_seconds = 0", &[]),
+        ConfigError::Bad {
+            name: "sync.every_seconds",
+            ..
+        }
+    ));
+    assert!(matches!(
+        refused("[reminders]\ntimer_limit_hours = 0", &[]),
+        ConfigError::Bad {
+            name: "reminders.timer_limit_hours",
+            ..
+        }
+    ));
     assert!(matches!(refused("org = \"my org\"", &[]), ConfigError::Bad { name: "org", .. }));
     assert!(matches!(refused("org = \"a/b\"", &[]), ConfigError::Bad { name: "org", .. }));
-    assert!(matches!(refused("tpyo = 1", &[]), ConfigError::Toml(_)), "a misspelled setting is not ignored");
-    assert!(matches!(refused("[drive]\ntoken = \"x\"", &[]), ConfigError::Toml(_)), "the file holds no token");
+    assert!(
+        matches!(refused("tpyo = 1", &[]), ConfigError::Toml(_)),
+        "a misspelled setting is not ignored"
+    );
+    assert!(
+        matches!(refused("[drive]\ntoken = \"x\"", &[]), ConfigError::Toml(_)),
+        "the file holds no token"
+    );
 }
 
 #[test]
@@ -127,7 +151,10 @@ fn the_drive_token_is_the_environments_else_the_files_first_line_else_none() {
     ));
 
     let from_env = Config::parse(FILE, &env(&[("TASK_PEER_DRIVE_TOKEN", "tok-from-env\n")])).expect("settings");
-    assert_eq!(from_env.drive_token(|_| unreachable!("the environment is enough")), Ok(Some("tok-from-env".into())));
+    assert_eq!(
+        from_env.drive_token(|_| unreachable!("the environment is enough")),
+        Ok(Some("tok-from-env".into()))
+    );
 }
 
 #[test]

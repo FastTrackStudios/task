@@ -34,7 +34,14 @@ pub struct Authenticator {
 impl Authenticator {
     /// For the peer of `org`, whose owner is called `owner`, accepting tokens
     /// of `issuer`.
-    pub fn new(org: &str, owner: &str, issuer: &str, secrets: Arc<SharedSecrets>, keys: Arc<KeyCache>, clock: Arc<dyn Clock>) -> Authenticator {
+    pub fn new(
+        org: &str,
+        owner: &str,
+        issuer: &str,
+        secrets: Arc<SharedSecrets>,
+        keys: Arc<KeyCache>,
+        clock: Arc<dyn Clock>,
+    ) -> Authenticator {
         Authenticator {
             org: org.to_string(),
             owner: owner.to_string(),

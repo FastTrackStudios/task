@@ -198,7 +198,9 @@ impl Config {
         let org = text("ORG", raw.org, "personal");
         let owner = text("OWNER", raw.owner, "me");
         let zone = text("ZONE", raw.zone, "UTC");
-        let issuer = text("ISSUER", raw.issuer, "https://auth.fasttrackstudio.app").trim_end_matches('/').to_string();
+        let issuer = text("ISSUER", raw.issuer, "https://auth.fasttrackstudio.app")
+            .trim_end_matches('/')
+            .to_string();
         let bind = text("BIND", raw.bind, "127.0.0.1:8780");
         let bind: SocketAddr = bind.parse().map_err(|_| ConfigError::Bad {
             name: "bind",
@@ -241,7 +243,10 @@ impl Config {
         };
         for (name, value) in [
             ("sync.every_seconds", i64::try_from(sync.every_seconds).unwrap_or(0)),
-            ("reminders.check_every_seconds", i64::try_from(reminders.check_every_seconds).unwrap_or(0)),
+            (
+                "reminders.check_every_seconds",
+                i64::try_from(reminders.check_every_seconds).unwrap_or(0),
+            ),
             ("reminders.event_lead_minutes", reminders.event_lead_minutes + 1),
             ("reminders.event_grace_minutes", reminders.event_grace_minutes + 1),
             ("reminders.timer_limit_hours", reminders.timer_limit_hours),
@@ -287,7 +292,11 @@ impl Config {
             path: path.clone(),
             why: why.to_string(),
         })?;
-        Ok(text.lines().next().map(|line| line.trim().to_string()).filter(|line| !line.is_empty()))
+        Ok(text
+            .lines()
+            .next()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty()))
     }
 
     /// Where the issuer's published keys are kept between runs.

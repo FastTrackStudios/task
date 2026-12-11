@@ -47,7 +47,12 @@ impl World {
     }
 
     fn unseen(&self) -> Vec<String> {
-        self.reminders.list().unseen().iter().map(|reminder| reminder.title.clone()).collect()
+        self.reminders
+            .list()
+            .unseen()
+            .iter()
+            .map(|reminder| reminder.title.clone())
+            .collect()
     }
 }
 
@@ -56,7 +61,13 @@ fn day(text: &str) -> Date {
 }
 
 fn later_capture(world: &World, words: &str, until: &str) {
-    let capture = Capture::new("c1", words, Source::Ui, Instant(MORNING - 3 * 86_400), Creator::new("user:ana", "Ana"));
+    let capture = Capture::new(
+        "c1",
+        words,
+        Source::Ui,
+        Instant(MORNING - 3 * 86_400),
+        Creator::new("user:ana", "Ana"),
+    );
     world.captures.execute(CaptureAction::Add { capture }).expect("added");
     // Put off to a day: a review on the day before with a good answer is a day or more later;
     // a capture whose day is exact is written with Put.
@@ -134,7 +145,11 @@ fn a_capture_snoozed_again_is_raised_again_on_its_new_day() {
             today: day("2026-12-14"),
         })
         .expect("snoozed");
-    let next = world.captures.get(CaptureId("c1".into())).and_then(|capture| capture.resurface_on).expect("a new day");
+    let next = world
+        .captures
+        .get(CaptureId("c1".into()))
+        .and_then(|capture| capture.resurface_on)
+        .expect("a new day");
     assert!(next > day("2026-12-14"));
     world.clock.set(MORNING + 86_400 * next.days_after(day("2026-12-14")));
     assert_eq!(world.look().raised, 1, "a new day is a new reminder");
@@ -241,7 +256,13 @@ fn a_zone_the_database_does_not_know_raises_nothing_and_says_so() {
         timers: &world.timers,
         reminders: &world.reminders,
     };
-    let done = tick(&watched, world.clock.now(), &Zone::new("Mars/Olympus"), &FixedZones, &Rules::default());
+    let done = tick(
+        &watched,
+        world.clock.now(),
+        &Zone::new("Mars/Olympus"),
+        &FixedZones,
+        &Rules::default(),
+    );
     assert_eq!(done.raised, 0);
     assert_eq!(done.refused.len(), 1);
     assert!(done.refused[0].contains("Mars/Olympus"));

@@ -16,7 +16,10 @@ pub fn base64_url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let group = chunk.iter().enumerate().fold(0_u32, |group, (at, byte)| group | (u32::from(*byte) << (16 - 8 * at)));
+        let group = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |group, (at, byte)| group | (u32::from(*byte) << (16 - 8 * at)));
         for at in 0..=chunk.len() {
             out.push(ALPHABET[((group >> (18 - 6 * at)) & 63) as usize] as char);
         }
@@ -84,7 +87,11 @@ fn a_device_signs_in_with_its_app_password_whatever_user_name_was_typed() {
     let (auth, _, _) = authenticator(secrets);
     assert_eq!(auth.check(&basic("me", &password)), Some("me".into()));
     assert_eq!(auth.check(&basic("whatever", &password)), Some("me".into()));
-    assert_eq!(auth.check(&basic("me", &password.replace('-', ""))), Some("me".into()), "typed without dashes");
+    assert_eq!(
+        auth.check(&basic("me", &password.replace('-', ""))),
+        Some("me".into()),
+        "typed without dashes"
+    );
     assert_eq!(auth.check(&basic("me", "wrong")), None);
     assert_eq!(auth.check(&basic("me", "")), None);
 }
@@ -100,8 +107,15 @@ fn with_no_app_passwords_nobody_signs_in_by_password() {
 fn a_member_of_the_org_signs_in_with_the_issuers_token() {
     let (auth, _, _) = authenticator(Secrets::default());
     let bearer = |token: String| Credentials::Bearer { token };
-    assert_eq!(auth.check(&bearer(token(&["personal", "band"], "k1", NOW + 600))), Some("me".into()));
-    assert_eq!(auth.check(&bearer(token(&["band"], "k1", NOW + 600))), None, "not a member of this peer's org");
+    assert_eq!(
+        auth.check(&bearer(token(&["personal", "band"], "k1", NOW + 600))),
+        Some("me".into())
+    );
+    assert_eq!(
+        auth.check(&bearer(token(&["band"], "k1", NOW + 600))),
+        None,
+        "not a member of this peer's org"
+    );
     assert_eq!(auth.check(&bearer(token(&["personal"], "k1", NOW - 600))), None, "expired");
     assert_eq!(auth.check(&bearer("not-a-token".into())), None);
 }
@@ -110,7 +124,12 @@ fn a_member_of_the_org_signs_in_with_the_issuers_token() {
 fn a_token_with_a_key_nobody_published_is_refused_and_asks_for_the_keys_again() {
     let (auth, keys, _) = authenticator(Secrets::default());
     assert!(!keys.take_wanted());
-    assert_eq!(auth.check(&Credentials::Bearer { token: token(&["personal"], "k2", NOW + 600) }), None);
+    assert_eq!(
+        auth.check(&Credentials::Bearer {
+            token: token(&["personal"], "k2", NOW + 600)
+        }),
+        None
+    );
     assert!(keys.take_wanted(), "a fresh fetch was asked for");
     assert!(!keys.take_wanted(), "once");
 }
@@ -119,7 +138,12 @@ fn a_token_with_a_key_nobody_published_is_refused_and_asks_for_the_keys_again() 
 fn a_peer_with_no_keys_yet_turns_tokens_away() {
     let (auth, keys, _) = authenticator(Secrets::default());
     keys.replace(Keys::default());
-    assert_eq!(auth.check(&Credentials::Bearer { token: token(&["personal"], "k1", NOW + 600) }), None);
+    assert_eq!(
+        auth.check(&Credentials::Bearer {
+            token: token(&["personal"], "k1", NOW + 600)
+        }),
+        None
+    );
 }
 
 #[test]
@@ -140,9 +164,16 @@ fn caldav_wire_basic(user: &str, password: &str) -> String {
     let bytes = format!("{user}:{password}").into_bytes();
     let mut out = String::from("Basic ");
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0_u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
         for i in 0..4 {
-            out.push(if i <= chunk.len() { char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]) } else { '=' });
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize])
+            } else {
+                '='
+            });
         }
     }
     out

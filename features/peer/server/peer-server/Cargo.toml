@@ -12,7 +12,6 @@ kind = "impl"
 [dependencies]
 architect-mcp.workspace = true
 caldav.workspace = true
-caldav-server.workspace = true
 capture.workspace = true
 event.workspace = true
 issuer-token.workspace = true

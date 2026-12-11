@@ -77,7 +77,10 @@ impl fmt::Debug for Secrets {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Secrets")
             .field("accounts", &self.accounts.keys().collect::<Vec<_>>())
-            .field("app_passwords", &self.app_passwords.iter().map(|each| &each.name).collect::<Vec<_>>())
+            .field(
+                "app_passwords",
+                &self.app_passwords.iter().map(|each| &each.name).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -116,7 +119,11 @@ pub fn generate_password(random: [u8; 16]) -> String {
 
 /// What is typed is compared without dashes, spaces or case.
 fn normalized(password: &str) -> String {
-    password.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+    password
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// Whether two hashes are the same, taking as long either way.

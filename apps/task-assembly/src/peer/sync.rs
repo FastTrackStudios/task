@@ -7,7 +7,10 @@ use caldav::{AccountId, Accounts, AccountsRef};
 use caldav_client::{HttpRemote, sync_account};
 use caldav_wire::http::Transport;
 use event::EventsRef;
-use peer_server::{files::SharedSecrets, sync::{Summary, Syncer}};
+use peer_server::{
+    files::SharedSecrets,
+    sync::{Summary, Syncer},
+};
 use time::{Instant, Zones};
 
 /// Syncs the accounts of `accounts` into `events`, each over a transport made
@@ -49,8 +52,16 @@ where
             .current()
             .credentials(&account.secret_ref)
             .ok_or_else(|| format!("no credential is kept for {id} (task-peer caldav add {id} …)"))?;
-        let remote = HttpRemote::with_zones((self.transport)()?, &account.server, &credentials, &account.integration, self.zones.clone());
-        let report = sync_account(&remote, &self.events, &self.accounts, id, now).await.map_err(|why| why.to_string())?;
+        let remote = HttpRemote::with_zones(
+            (self.transport)()?,
+            &account.server,
+            &credentials,
+            &account.integration,
+            self.zones.clone(),
+        );
+        let report = sync_account(&remote, &self.events, &self.accounts, id, now)
+            .await
+            .map_err(|why| why.to_string())?;
         let mut summary = Summary {
             calendars: report.calendars.len(),
             stopped: report.stopped.map(|why| why.to_string()),

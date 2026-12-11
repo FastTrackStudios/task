@@ -7,12 +7,8 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use caldav_server::TaskStore;
-use event::EventsRef;
-use event_fake::MemoryEvents;
 use peer_config::Secrets;
 use serde_json::json;
-use time::{FixedZones, Instant};
 use tower::ServiceExt;
 
 use super::*;
@@ -27,7 +23,12 @@ struct Ping(Vec<Op>);
 
 impl Ping {
     fn new() -> Ping {
-        Ping(vec![Op::new("task.ping", Effect::Reads, "Answer", json!({ "type": "object", "properties": {} }))])
+        Ping(vec![Op::new(
+            "task.ping",
+            Effect::Reads,
+            "Answer",
+            json!({ "type": "object", "properties": {} }),
+        )])
     }
 }
 
@@ -41,23 +42,38 @@ impl Surface for Ping {
     }
 }
 
-fn clock() -> Instant {
-    Instant(1_800_000_000)
-}
-
 struct Peer {
     app: Router,
     password: String,
 }
 
+/// Stands where `caldav-server`'s router does (that is the assembly's, and its
+/// tests run the real one): asks the same question of the same authenticator.
+fn stub_dav(auth: Arc<Authenticator>) -> Router {
+    Router::new().fallback(move |request: Request<Body>| {
+        let auth = auth.clone();
+        async move {
+            let header = request.headers().get("authorization").and_then(|value| value.to_str().ok());
+            let mut out = Response::new(Body::from("<D:multistatus/>"));
+            if auth.check_header(header).is_some() {
+                *out.status_mut() = StatusCode::MULTI_STATUS;
+            } else {
+                *out.status_mut() = StatusCode::UNAUTHORIZED;
+                out.headers_mut()
+                    .insert("www-authenticate", HeaderValue::from_static("Basic realm=\"Task\""));
+            }
+            out
+        }
+    })
+}
+
 fn peer_with(auth: Authenticator, web: Option<&Path>, password: String) -> Peer {
-    let events: EventsRef = Arc::new(MemoryEvents::new());
-    let store = TaskStore::new(events, FixedZones, clock);
+    let auth = Arc::new(auth);
     let app = router(Parts {
         org: "personal".into(),
-        store: Arc::new(store),
+        dav: stub_dav(auth.clone()),
         mcp: Arc::new(Server::new("task", "0", Arc::new(Ping::new()))),
-        auth: Arc::new(auth),
+        auth,
         web: web.map(Path::to_path_buf),
         online: Arc::new(|| true),
     });
@@ -84,7 +100,10 @@ impl Reply {
 
 fn call(app: &Router, request: Request<Body>) -> Reply {
     // A runtime of its own: the MCP route and the files go to the blocking pool.
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
     runtime.block_on(async {
         let response = app.clone().oneshot(request).await.expect("a router answers");
         let (parts, body) = response.into_parts();
@@ -102,9 +121,16 @@ fn basic(user: &str, password: &str) -> String {
     let bytes = format!("{user}:{password}").into_bytes();
     let mut out = String::from("Basic ");
     for chunk in bytes.chunks(3) {
-        let n = chunk.iter().enumerate().fold(0_u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
         for i in 0..4 {
-            out.push(if i <= chunk.len() { char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize]) } else { '=' });
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize])
+            } else {
+                '='
+            });
         }
     }
     out
@@ -119,7 +145,11 @@ fn propfind(path: &str, authorization: Option<&str>) -> Request<Body> {
 }
 
 fn propfind_for(path: &str, authorization: Option<&str>, property: &str) -> Request<Body> {
-    let mut request = Request::builder().method("PROPFIND").uri(path).header("Depth", "0").header("Content-Type", "text/xml");
+    let mut request = Request::builder()
+        .method("PROPFIND")
+        .uri(path)
+        .header("Depth", "0")
+        .header("Content-Type", "text/xml");
     if let Some(authorization) = authorization {
         request = request.header("Authorization", authorization);
     }
@@ -143,14 +173,13 @@ fn health_says_it_is_up_and_needs_no_sign_in() {
 }
 
 #[test]
-fn the_well_known_address_and_a_phone_given_only_the_host_are_sent_to_the_calendars_before_sign_in() {
+fn the_well_known_address_and_a_phone_given_only_the_host_reach_the_calendar_server_before_sign_in() {
     let peer = peer();
-    let well_known = call(&peer.app, get("/.well-known/caldav"));
-    assert_eq!(well_known.status, StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(well_known.header("location"), "/dav/");
-    let host_only = call(&peer.app, propfind("/", None));
-    assert_eq!(host_only.status, StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(host_only.header("location"), "/dav/");
+    for request in [get("/.well-known/caldav"), propfind("/", None)] {
+        // Answered by the calendar server (here a stand-in that asks for a
+        // sign-in), not by the web build's 404.
+        assert_eq!(call(&peer.app, request).status, StatusCode::UNAUTHORIZED);
+    }
 }
 
 #[test]
@@ -158,32 +187,27 @@ fn a_propfind_with_no_sign_in_or_a_wrong_password_is_turned_away_with_a_challeng
     let peer = peer();
     let none = call(&peer.app, propfind("/dav/", None));
     assert_eq!(none.status, StatusCode::UNAUTHORIZED);
-    assert!(none.header("www-authenticate").starts_with("Basic realm=\"Task\""), "{:?}", none.headers);
+    assert!(
+        none.header("www-authenticate").starts_with("Basic realm=\"Task\""),
+        "{:?}",
+        none.headers
+    );
     let wrong = call(&peer.app, propfind("/dav/", Some(&basic("me", "not-the-password"))));
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-}
-
-#[test]
-fn a_phone_with_its_app_password_discovers_the_calendar() {
-    let peer = peer();
-    let authorization = basic("anything", &peer.password);
-    let principal = call(&peer.app, propfind("/dav/", Some(&authorization)));
-    assert_eq!(principal.status.as_u16(), 207, "{}", principal.body);
-    assert!(principal.body.contains("<D:href>/dav/principals/me/</D:href>"), "{}", principal.body);
-    let home = call(
-        &peer.app,
-        propfind_for("/dav/principals/me/", Some(&authorization), "<B:calendar-home-set/>"),
-    );
-    assert_eq!(home.status.as_u16(), 207, "{}", home.body);
-    assert!(home.body.contains("/dav/calendars/me/"), "{}", home.body);
 }
 
 #[test]
 fn an_issuer_token_of_a_member_is_let_in_and_one_of_another_org_is_not() {
     let peer = peer();
     let bearer = |orgs: &[&str]| format!("Bearer {}", token(orgs, "k1", 1_800_000_000 + 600));
-    assert_eq!(call(&peer.app, propfind("/dav/", Some(&bearer(&["personal"])))).status.as_u16(), 207);
-    assert_eq!(call(&peer.app, propfind("/dav/", Some(&bearer(&["band"])))).status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(&peer.app, propfind("/dav/", Some(&bearer(&["personal"])))).status.as_u16(),
+        207
+    );
+    assert_eq!(
+        call(&peer.app, propfind("/dav/", Some(&bearer(&["band"])))).status,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[test]
@@ -208,11 +232,17 @@ fn a_device_that_is_signed_out_is_turned_away_at_once_without_a_restart() {
     let mut without = Secrets::default();
     without.add_app_password("ipad", "another").expect("added");
     write_secrets(&path, &without).expect("written");
-    assert_eq!(call(&peer.app, propfind("/dav/", Some(&authorization))).status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(&peer.app, propfind("/dav/", Some(&authorization))).status,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 fn mcp_post(authorization: Option<&str>, session: Option<&str>, body: &Value) -> Request<Body> {
-    let mut request = Request::builder().method("POST").uri("/mcp").header("Content-Type", "application/json");
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("Content-Type", "application/json");
     if let Some(authorization) = authorization {
         request = request.header("Authorization", authorization);
     }
@@ -241,7 +271,11 @@ fn mcp_over_http_needs_a_sign_in_then_lists_and_calls_the_tools() {
 
     let listed = call(
         &peer.app,
-        mcp_post(Some(&authorization), Some(&session), &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })),
+        mcp_post(
+            Some(&authorization),
+            Some(&session),
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        ),
     );
     assert!(listed.body.contains("task_ping"), "{}", listed.body);
     let called = call(
@@ -267,7 +301,11 @@ fn mcp_refuses_a_web_page_calling_it_and_a_get() {
         .body(Body::from("{}"))
         .expect("a request");
     assert_eq!(call(&peer.app, from_a_page).status, StatusCode::FORBIDDEN);
-    let listing = Request::builder().uri("/mcp").header("Authorization", &authorization).body(Body::empty()).expect("a request");
+    let listing = Request::builder()
+        .uri("/mcp")
+        .header("Authorization", &authorization)
+        .body(Body::empty())
+        .expect("a request");
     assert_eq!(call(&peer.app, listing).status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
@@ -288,7 +326,11 @@ fn the_web_build_is_served_when_there_is_one_and_every_unknown_path_opens_the_ap
     assert_eq!((root.status, root.body.as_str()), (StatusCode::OK, "<html>Task</html>"));
     let script = call(&peer.app, get("/app.js"));
     assert_eq!(script.body, "console.log('task')");
-    assert!(script.header("content-type").contains("javascript"), "{}", script.header("content-type"));
+    assert!(
+        script.header("content-type").contains("javascript"),
+        "{}",
+        script.header("content-type")
+    );
     let route = call(&peer.app, get("/todo/abc-123"));
     assert_eq!(route.body, "<html>Task</html>", "a link to one to-do always opens");
     assert_eq!(route.status, StatusCode::OK);
@@ -298,8 +340,16 @@ fn the_web_build_is_served_when_there_is_one_and_every_unknown_path_opens_the_ap
 fn the_web_build_does_not_shadow_the_routes_that_are_not_web() {
     let (_dir, peer) = with_web();
     assert_eq!(call(&peer.app, get("/health")).status, StatusCode::OK);
-    assert_eq!(call(&peer.app, get("/dav/")).status, StatusCode::UNAUTHORIZED, "the calendar asks who is calling");
-    assert_eq!(call(&peer.app, propfind("/", None)).status, StatusCode::MOVED_PERMANENTLY, "a phone given the host is still sent on");
+    assert_eq!(
+        call(&peer.app, get("/dav/")).status,
+        StatusCode::UNAUTHORIZED,
+        "the calendar asks who is calling"
+    );
+    assert_eq!(
+        call(&peer.app, propfind("/", None)).status,
+        StatusCode::UNAUTHORIZED,
+        "a phone given the host is still sent on to the calendar server"
+    );
 }
 
 #[test]
@@ -311,33 +361,6 @@ fn with_no_web_build_or_a_folder_with_no_index_everything_else_is_not_found() {
     let (auth, _, _) = authenticator(secrets);
     let nothing = peer_with(auth, Some(empty.path()), password);
     assert_eq!(call(&nothing.app, get("/")).status, StatusCode::NOT_FOUND);
-}
-
-#[test]
-fn what_a_phone_writes_goes_through_the_events_service_like_every_other_edit() {
-    let peer = peer();
-    let authorization = basic("me", &peer.password);
-    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:phone-1\r\nDTSTAMP:20261211T120000Z\r\nDTSTART:20261214T190000Z\r\nDTEND:20261214T200000Z\r\nSUMMARY:Dentist\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-    let put = Request::builder()
-        .method("PUT")
-        .uri("/dav/calendars/me/task/phone-1.ics")
-        .header("Authorization", &authorization)
-        .header("Content-Type", "text/calendar")
-        .header("If-None-Match", "*")
-        .body(Body::from(ics))
-        .expect("a request");
-    let created = call(&peer.app, put);
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    let fetched = call(
-        &peer.app,
-        Request::builder()
-            .uri("/dav/calendars/me/task/phone-1.ics")
-            .header("Authorization", &authorization)
-            .body(Body::empty())
-            .expect("a request"),
-    );
-    assert_eq!(fetched.status, StatusCode::OK);
-    assert!(fetched.body.contains("SUMMARY:Dentist"), "{}", fetched.body);
 }
 
 #[test]

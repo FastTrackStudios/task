@@ -44,13 +44,33 @@ fn answer(kid: &str, max_age: Option<u64>) -> Result<Fetched, String> {
 fn a_fetch_replaces_the_keys_and_says_when_to_fetch_again() {
     let cache = KeyCache::new();
     assert!(cache.keys().is_empty());
-    let issuer = Memory::answering(vec![answer("k1", Some(300)), answer("k2", None), answer("k3", Some(5)), answer("k4", Some(86_400))]);
+    let issuer = Memory::answering(vec![
+        answer("k1", Some(300)),
+        answer("k2", None),
+        answer("k3", Some(5)),
+        answer("k4", Some(86_400)),
+    ]);
     assert_eq!(block_on(refresh(&cache, &issuer, None)), Ok(Duration::from_secs(300)));
     assert!(cache.keys().has("k1"));
-    assert_eq!(block_on(refresh(&cache, &issuer, None)), Ok(Duration::from_secs(3600)), "no max-age: an hour at most");
-    assert!(cache.keys().has("k2") && !cache.keys().has("k1"), "the issuer drops old keys on purpose");
-    assert_eq!(block_on(refresh(&cache, &issuer, None)), Ok(Duration::from_secs(60)), "never more than once a minute");
-    assert_eq!(block_on(refresh(&cache, &issuer, None)), Ok(Duration::from_secs(3600)), "an hour at most");
+    assert_eq!(
+        block_on(refresh(&cache, &issuer, None)),
+        Ok(Duration::from_secs(3600)),
+        "no max-age: an hour at most"
+    );
+    assert!(
+        cache.keys().has("k2") && !cache.keys().has("k1"),
+        "the issuer drops old keys on purpose"
+    );
+    assert_eq!(
+        block_on(refresh(&cache, &issuer, None)),
+        Ok(Duration::from_secs(60)),
+        "never more than once a minute"
+    );
+    assert_eq!(
+        block_on(refresh(&cache, &issuer, None)),
+        Ok(Duration::from_secs(3600)),
+        "an hour at most"
+    );
 }
 
 #[test]
@@ -81,8 +101,16 @@ fn the_keys_are_kept_on_disk_so_a_peer_restarted_offline_still_checks_tokens() {
 
     let restarted = KeyCache::from_file(&file);
     assert!(restarted.keys().has("k1"));
-    assert_eq!(Keys::from_jwks(&std::fs::read_to_string(&file).expect("kept")).expect("a JWKS").len(), 1);
-    assert!(KeyCache::from_file(&dir.path().join("nothing.json")).keys().is_empty(), "no copy yet");
+    assert_eq!(
+        Keys::from_jwks(&std::fs::read_to_string(&file).expect("kept"))
+            .expect("a JWKS")
+            .len(),
+        1
+    );
+    assert!(
+        KeyCache::from_file(&dir.path().join("nothing.json")).keys().is_empty(),
+        "no copy yet"
+    );
 }
 
 #[test]

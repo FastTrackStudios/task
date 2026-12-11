@@ -19,6 +19,8 @@ use crate::files::{self, FileError};
 pub enum AdminError {
     #[error("{0} is not something to do here")]
     NotAdmin(&'static str),
+    #[error("this needs the account records, which are Task's documents, and there is no connection to them")]
+    NoDocuments,
     #[error("no secret was given on standard input")]
     NoSecret,
     #[error("standard input couldn't be read: {0}")]
@@ -26,11 +28,7 @@ pub enum AdminError {
     #[error("no account {0}")]
     NoSuchAccount(String),
     #[error("account {account} has no calendar {calendar}{known}")]
-    NoSuchCalendar {
-        account: String,
-        calendar: String,
-        known: String,
-    },
+    NoSuchCalendar { account: String, calendar: String, known: String },
     #[error(transparent)]
     Account(#[from] AccountError),
     #[error(transparent)]
@@ -60,11 +58,12 @@ fn secret_ref(id: &str) -> String {
 /// credential is kept before the record that names it).
 pub fn run<A: Accounts>(
     command: &Command,
-    accounts: &A,
+    accounts: Option<&A>,
     setting: &Setting<'_>,
     secret: impl FnOnce() -> io::Result<String>,
     random: impl FnOnce() -> [u8; 16],
 ) -> Result<String, AdminError> {
+    let records = || accounts.ok_or(AdminError::NoDocuments);
     match command {
         Command::CaldavAdd {
             id,
@@ -73,11 +72,11 @@ pub fn run<A: Accounts>(
             name,
             integration,
             bearer,
-        } => add(accounts, setting, id, server, user, name.as_deref(), integration, *bearer, secret),
-        Command::CaldavList => list(accounts, setting),
-        Command::CaldavCalendars { id } => calendars(accounts, id),
-        Command::CaldavEnable { id, calendar, on } => enable(accounts, id, calendar, *on),
-        Command::CaldavRemove { id } => remove(accounts, setting, id),
+        } => add(records()?, setting, id, server, user, name.as_deref(), integration, *bearer, secret),
+        Command::CaldavList => list(records()?, setting),
+        Command::CaldavCalendars { id } => calendars(records()?, id),
+        Command::CaldavEnable { id, calendar, on } => enable(records()?, id, calendar, *on),
+        Command::CaldavRemove { id } => remove(records()?, setting, id),
         Command::AppPasswordAdd { name } => add_password(setting, name, random()),
         Command::AppPasswordList => list_passwords(setting),
         Command::AppPasswordRemove { name } => remove_password(setting, name),
@@ -156,7 +155,11 @@ fn list<A: Accounts>(accounts: &A, setting: &Setting<'_>) -> Result<String, Admi
     let mut out = String::new();
     for account in accounts.list() {
         let chosen = account.calendars.values().filter(|calendar| calendar.enabled).count();
-        let credential = if secrets.has_account(&account.secret_ref) { "credential kept" } else { "NO CREDENTIAL" };
+        let credential = if secrets.has_account(&account.secret_ref) {
+            "credential kept"
+        } else {
+            "NO CREDENTIAL"
+        };
         out.push_str(&format!(
             "{}  {}  {}  {}  {} of {} calendars chosen  {}\n",
             account.id,
@@ -175,7 +178,9 @@ fn list<A: Accounts>(accounts: &A, setting: &Setting<'_>) -> Result<String, Admi
 }
 
 fn account_of<A: Accounts>(accounts: &A, id: &str) -> Result<Account, AdminError> {
-    accounts.get(AccountId(id.to_string())).ok_or_else(|| AdminError::NoSuchAccount(id.to_string()))
+    accounts
+        .get(AccountId(id.to_string()))
+        .ok_or_else(|| AdminError::NoSuchAccount(id.to_string()))
 }
 
 fn calendars<A: Accounts>(accounts: &A, id: &str) -> Result<String, AdminError> {
@@ -214,7 +219,10 @@ fn enable<A: Accounts>(accounts: &A, id: &str, calendar: &str, on: bool) -> Resu
     state.enabled = on;
     let name = state.name.clone();
     accounts.put(account)?;
-    Ok(format!("{} {name} ({calendar}) of {id}\n", if on { "syncing" } else { "no longer syncing" }))
+    Ok(format!(
+        "{} {name} ({calendar}) of {id}\n",
+        if on { "syncing" } else { "no longer syncing" }
+    ))
 }
 
 fn remove<A: Accounts>(accounts: &A, setting: &Setting<'_>, id: &str) -> Result<String, AdminError> {
@@ -276,28 +284,6 @@ pub fn needs_accounts(command: &Command) -> bool {
         command,
         Command::AppPasswordAdd { .. } | Command::AppPasswordList | Command::AppPasswordRemove { .. } | Command::Serve | Command::Help
     )
-}
-
-/// No account records at all: for the commands that don't use them, so they
-/// don't wait for Drive.
-pub struct NoAccounts;
-
-impl Accounts for NoAccounts {
-    fn list(&self) -> Vec<Account> {
-        Vec::new()
-    }
-
-    fn get(&self, _: AccountId) -> Option<Account> {
-        None
-    }
-
-    fn put(&self, _: Account) -> Result<(), AccountError> {
-        Err(AccountError::Invalid)
-    }
-
-    fn remove(&self, id: AccountId) -> Result<(), AccountError> {
-        Err(AccountError::NoSuchAccount { id })
-    }
 }
 
 #[cfg(test)]

@@ -27,7 +27,11 @@ fn claims() -> Value {
 }
 
 fn sign(header: Value, claims: &Value, with: &Ed25519KeyPair) -> String {
-    let signed = format!("{}.{}", encode_url(header.to_string().as_bytes()), encode_url(claims.to_string().as_bytes()));
+    let signed = format!(
+        "{}.{}",
+        encode_url(header.to_string().as_bytes()),
+        encode_url(claims.to_string().as_bytes())
+    );
     format!("{signed}.{}", encode_url(with.sign(signed.as_bytes()).as_ref()))
 }
 
@@ -83,7 +87,10 @@ fn a_key_nobody_published_asks_the_caller_to_fetch_again() {
 #[test]
 fn the_algorithm_comes_from_the_key_not_from_the_header() {
     let forged = sign(json!({ "alg": "HS256", "kid": "k1" }), &claims(), &pair(1));
-    assert_eq!(verify(&forged, &keys(), ISSUER, NOW), Err(Refusal::WrongAlgorithm { alg: "HS256".into() }));
+    assert_eq!(
+        verify(&forged, &keys(), ISSUER, NOW),
+        Err(Refusal::WrongAlgorithm { alg: "HS256".into() })
+    );
     let unsigned = format!(
         "{}.{}.",
         encode_url(json!({ "alg": "none", "kid": "k1" }).to_string().as_bytes()),
@@ -94,7 +101,11 @@ fn the_algorithm_comes_from_the_key_not_from_the_header() {
 
 #[test]
 fn a_device_statement_is_not_an_access_token() {
-    let statement = sign(json!({ "alg": "EdDSA", "kid": "k1", "typ": "device-statement+jwt" }), &claims(), &pair(1));
+    let statement = sign(
+        json!({ "alg": "EdDSA", "kid": "k1", "typ": "device-statement+jwt" }),
+        &claims(),
+        &pair(1),
+    );
     assert_eq!(verify(&statement, &keys(), ISSUER, NOW), Err(Refusal::DeviceStatement));
 }
 
@@ -107,7 +118,10 @@ fn the_claims_must_be_the_issuers_for_this_audience_and_current() {
     };
     assert_eq!(check(&|c| c["iss"] = json!("https://evil.test")), Err(Refusal::WrongIssuer));
     assert_eq!(check(&|c| c["aud"] = json!("fts-device")), Err(Refusal::WrongAudience));
-    assert!(check(&|c| c["aud"] = json!(["other", AUDIENCE])).is_ok(), "one of several audiences");
+    assert!(
+        check(&|c| c["aud"] = json!(["other", AUDIENCE])).is_ok(),
+        "one of several audiences"
+    );
     assert_eq!(check(&|c| c["token_use"] = json!("refresh")), Err(Refusal::NotAnAccessToken));
     assert_eq!(check(&|c| c["sub"] = json!("")), Err(Refusal::NoSubject));
     assert_eq!(check(&|c| c["exp"] = json!(NOW - 61)), Err(Refusal::Expired));
@@ -115,10 +129,17 @@ fn the_claims_must_be_the_issuers_for_this_audience_and_current() {
     assert_eq!(check(&|c| c["iat"] = json!(NOW + 61)), Err(Refusal::NotYet));
     assert_eq!(check(&|c| c["nbf"] = json!(NOW + 600)), Err(Refusal::NotYet));
     assert_eq!(check(&|c| c["orgs"] = json!([])), Err(Refusal::NoOrgs));
-    assert_eq!(check(&|c| {
-        c.as_object_mut().expect("an object").remove("orgs");
-    }), Err(Refusal::NoOrgs), "a third-party token carries none");
-    assert!(check(&|c| c["iss"] = json!(format!("{ISSUER}/"))).is_ok(), "a trailing slash is the same issuer");
+    assert_eq!(
+        check(&|c| {
+            c.as_object_mut().expect("an object").remove("orgs");
+        }),
+        Err(Refusal::NoOrgs),
+        "a third-party token carries none"
+    );
+    assert!(
+        check(&|c| c["iss"] = json!(format!("{ISSUER}/"))).is_ok(),
+        "a trailing slash is the same issuer"
+    );
 }
 
 #[test]

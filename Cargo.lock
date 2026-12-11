@@ -3033,7 +3033,6 @@ dependencies = [
  "axum",
  "caldav",
  "caldav-fake",
- "caldav-server",
  "capture",
  "capture-fake",
  "event",
@@ -4222,6 +4221,14 @@ name = "task-assembly"
 version = "26.12.0"
 dependencies = [
  "architect",
+ "architect-mcp",
+ "axum",
+ "caldav",
+ "caldav-client",
+ "caldav-document",
+ "caldav-fake",
+ "caldav-server",
+ "caldav-wire",
  "capture",
  "capture-document",
  "commands",
@@ -4229,18 +4236,29 @@ dependencies = [
  "drive-documents",
  "event",
  "event-document",
+ "event-fake",
+ "futures-executor",
  "futures-util",
+ "old-task",
+ "old-task-folder",
+ "peer-config",
+ "peer-server",
  "people",
  "process-sink",
  "project",
  "project-document",
  "reminder",
  "reminder-document",
+ "thiserror 2.0.21",
  "time",
  "timer",
  "timer-document",
  "todo",
  "todo-document",
+ "tokio",
+ "tower",
+ "tracing",
+ "zone-database",
 ]
 
 [[package]]
@@ -4252,27 +4270,9 @@ dependencies = [
  "people",
  "serde_json",
  "task-assembly",
- "task-import-assembly",
  "telemetry",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "task-import-assembly"
-version = "26.12.0"
-dependencies = [
- "capture",
- "event",
- "old-task",
- "old-task-folder",
- "project",
- "task-assembly",
- "thiserror 2.0.21",
- "time",
- "timer",
- "todo",
- "zone-database",
 ]
 
 [[package]]
@@ -4281,42 +4281,11 @@ version = "26.12.0"
 dependencies = [
  "axum",
  "peer-config",
- "task-peer-assembly",
+ "task-assembly",
  "telemetry",
  "tempfile",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "task-peer-assembly"
-version = "26.12.0"
-dependencies = [
- "architect",
- "architect-mcp",
- "axum",
- "caldav",
- "caldav-client",
- "caldav-document",
- "caldav-fake",
- "caldav-server",
- "caldav-wire",
- "capture",
- "commands",
- "document-items",
- "drive-documents",
- "event",
- "event-fake",
- "futures-executor",
- "peer-config",
- "peer-server",
- "people",
- "reminder",
- "task-assembly",
- "thiserror 2.0.21",
- "time",
- "tracing",
- "zone-database",
 ]
 
 [[package]]

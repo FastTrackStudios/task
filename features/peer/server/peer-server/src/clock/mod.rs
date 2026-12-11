@@ -95,7 +95,9 @@ where
         }
     }
     let before = watched.reminders.list().len();
-    match watched.reminders.execute(ReminderAction::Prune { before: now.plus(Duration(-KEPT.0)) }) {
+    match watched.reminders.execute(ReminderAction::Prune {
+        before: now.plus(Duration(-KEPT.0)),
+    }) {
         Ok(()) => done.pruned = before.saturating_sub(watched.reminders.list().len()),
         Err(why) => done.refused.push(why.to_string()),
     }

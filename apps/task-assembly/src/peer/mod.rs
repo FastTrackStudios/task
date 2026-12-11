@@ -13,18 +13,19 @@ use sync::CaldavSyncer;
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use crate::{Live, Options, Services, live_with_zones, reminders};
 use architect::Traced;
 use architect_mcp::Server;
 use axum::Router;
 use caldav::AccountsRef;
 use caldav_document::AccountDocument;
-use caldav_server::{Shown, TaskStore};
+use caldav_server::{Config as DavConfig, Shown, TaskStore};
 use commands::{Env, mcp::Commands};
 use document_items::DocumentSource;
 use drive_documents::keep_copies_in;
 use peer_config::{Command, Config};
 use peer_server::{
-    admin::{AdminError, NoAccounts, Setting, needs_accounts, run as run_admin, system_random},
+    admin::{AdminError, Setting, needs_accounts, run as run_admin, system_random},
     auth::Authenticator,
     clock::{Clock, SystemClock, Watched, every, tick},
     files::{FileError, SharedSecrets},
@@ -34,10 +35,8 @@ use peer_server::{
 };
 use people::Creator;
 use reminder::{RemindersRef, Rules};
-use task_assembly::{Live, Options, Services, live_with_zones, reminders};
 use time::{Duration as Span, Instant, Zone, Zones};
 use zone_database::ZoneDatabase;
-
 
 /// What the peer's own part of the program is told, to say what is wrong.
 #[derive(Debug, thiserror::Error)]
@@ -114,10 +113,13 @@ pub fn admin(
     let setting = Setting {
         secrets_file: &config.credentials_file,
     };
-    match connection {
-        Some(connection) => run_admin(command, &connection.accounts, &setting, secret, system_random),
-        None => run_admin(command, &NoAccounts, &setting, secret, system_random),
-    }
+    run_admin(
+        command,
+        connection.map(|connection| &connection.accounts),
+        &setting,
+        secret,
+        system_random,
+    )
 }
 
 /// `task-peer caldav sync [id]`: a round now, and what it came to.
@@ -153,6 +155,46 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
     ))
 }
 
+/// The routes over `services`: CalDAV and MCP both act through the same
+/// services every other front end does.
+fn routes(config: &Config, services: &Services, auth: Arc<Authenticator>, online: Arc<dyn Fn() -> bool + Send + Sync>) -> Router {
+    let zone = Zone::new(config.zone.clone());
+    let store = TaskStore::new(services.events.clone(), ZoneDatabase, now)
+        .shown(Shown::default())
+        .floating(zone.clone());
+    let dav = caldav_server::router(
+        Arc::new(store),
+        {
+            let auth = auth.clone();
+            move |credentials| auth.check(credentials)
+        },
+        DavConfig {
+            realm: "Task".into(),
+            ..DavConfig::default()
+        },
+    );
+    let creator = Creator::new(&format!("user:{}", config.owner), &config.owner);
+    let commands = Commands::new(
+        services.into(),
+        Arc::new(move || {
+            let now = now();
+            Env {
+                now,
+                zone: ZoneDatabase.offset_at(&zone, now).map_or_else(Zone::utc, Zone::fixed),
+                creator: creator.clone(),
+            }
+        }),
+    );
+    router(Parts {
+        org: config.org.clone(),
+        dav,
+        mcp: Arc::new(Server::new("task-peer", env!("CARGO_PKG_VERSION"), Arc::new(commands))),
+        auth,
+        web: config.web.dir.clone(),
+        online,
+    })
+}
+
 fn now() -> Instant {
     SystemClock.now()
 }
@@ -168,32 +210,17 @@ pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let secrets = Arc::new(SharedSecrets::open(&config.credentials_file)?);
     let keys = Arc::new(KeyCache::from_file(&config.issuer_keys_file()));
-    let auth = Arc::new(Authenticator::new(&config.org, &config.owner, &config.issuer, secrets.clone(), keys.clone(), clock.clone()));
+    let auth = Arc::new(Authenticator::new(
+        &config.org,
+        &config.owner,
+        &config.issuer,
+        secrets.clone(),
+        keys.clone(),
+        clock.clone(),
+    ));
 
-    let store = TaskStore::new(connection.services.events.clone(), ZoneDatabase, now)
-        .shown(Shown::default())
-        .floating(zone.clone());
-    let commands = Commands::new((&connection.services).into(), {
-        let (zone, creator) = (zone.clone(), Creator::new(&format!("user:{}", config.owner), &config.owner));
-        Arc::new(move || {
-            let now = now();
-            Env {
-                now,
-                zone: ZoneDatabase.offset_at(&zone, now).map_or_else(Zone::utc, Zone::fixed),
-                creator: creator.clone(),
-            }
-        })
-    });
-    let mcp = Arc::new(Server::new("task-peer", env!("CARGO_PKG_VERSION"), Arc::new(commands)));
     let live = connection.live.clone();
-    let router = router(Parts {
-        org: config.org.clone(),
-        store: Arc::new(store),
-        mcp,
-        auth,
-        web: config.web.dir.clone(),
-        online: Arc::new(move || live.online()),
-    });
+    let router = routes(config, &connection.services, auth, Arc::new(move || live.online()));
 
     let fetch = HttpFetch::new(&config.issuer).map_err(StartError::Fetch)?;
     let syncer = Arc::new(caldav_syncer(config, connection)?);
@@ -213,7 +240,12 @@ pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError
         };
         let done = tick(&watched, now(), &zone, &ZoneDatabase, &rules);
         if done.raised + done.pruned > 0 || !done.refused.is_empty() {
-            tracing::info!(reminders.raised = done.raised, reminders.pruned = done.pruned, reminders.refused = done.refused.len(), "the reminder clock wrote");
+            tracing::info!(
+                reminders.raised = done.raised,
+                reminders.pruned = done.pruned,
+                reminders.refused = done.refused.len(),
+                "the reminder clock wrote"
+            );
         }
     };
     Ok(Peer {

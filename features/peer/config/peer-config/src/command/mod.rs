@@ -49,13 +49,27 @@ pub enum Command {
         bearer: bool,
     },
     CaldavList,
-    CaldavCalendars { id: String },
-    CaldavEnable { id: String, calendar: String, on: bool },
-    CaldavSync { id: Option<String> },
-    CaldavRemove { id: String },
-    AppPasswordAdd { name: String },
+    CaldavCalendars {
+        id: String,
+    },
+    CaldavEnable {
+        id: String,
+        calendar: String,
+        on: bool,
+    },
+    CaldavSync {
+        id: Option<String>,
+    },
+    CaldavRemove {
+        id: String,
+    },
+    AppPasswordAdd {
+        name: String,
+    },
     AppPasswordList,
-    AppPasswordRemove { name: String },
+    AppPasswordRemove {
+        name: String,
+    },
     Help,
 }
 

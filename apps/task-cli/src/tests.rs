@@ -90,7 +90,6 @@ fn a_reply_is_rendered_in_words() {
     assert!(text.contains("buy milk"));
 }
 
-
 #[test]
 fn the_import_command_reads_its_folder_flags_and_zone() {
     let env = env();

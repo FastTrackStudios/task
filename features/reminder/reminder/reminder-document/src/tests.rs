@@ -72,7 +72,9 @@ fn a_dismissal_on_the_phone_and_a_raise_of_another_on_the_peer_both_stay_after_l
     network.send();
     meet(&mut network);
 
-    phone.execute(ReminderAction::Dismiss { id: id("a"), at: at(50) }).expect("dismissed");
+    phone
+        .execute(ReminderAction::Dismiss { id: id("a"), at: at(50) })
+        .expect("dismissed");
     peer.execute(raise("b", 60)).expect("raised");
     network.send();
     network.deliver(Weather::STORMY);
@@ -107,7 +109,9 @@ fn a_raise_that_had_not_heard_of_the_dismissal_does_not_bring_the_reminder_back(
     network.send();
     // The phone has heard of it; the other peer has not.
     network.deliver(Weather::default());
-    phone.execute(ReminderAction::Dismiss { id: id("a"), at: at(50) }).expect("dismissed");
+    phone
+        .execute(ReminderAction::Dismiss { id: id("a"), at: at(50) })
+        .expect("dismissed");
     other_peer.execute(raise("a", 20)).expect("raised");
     network.send();
     network.deliver(Weather::STORMY);

@@ -5,7 +5,7 @@
 //! over stdio (`task mcp`) and MCP over HTTP (the always-on peer). This crate
 //! only reads arguments ([`parse`]) and writes replies ([`render`]), and
 //! `task import old-task` (what it asks for is [`parse::Invocation::ImportOldTask`];
-//! the work is `task-import-assembly`'s).
+//! the work is `task-assembly`'s).
 
 pub mod parse;
 pub mod render;

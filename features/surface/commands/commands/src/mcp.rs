@@ -12,7 +12,6 @@ use architect_surface::{Class, Effect, Fault, Op, Surface, Value};
 use schemars::schema_for;
 use serde_json::{Map, json};
 
-
 use crate::{Command, Env, Failure, Services, execute};
 
 /// What the clock and the person are, for each call: so the server reads the

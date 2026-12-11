@@ -26,7 +26,13 @@ impl Shell {
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
         let command = parse(&args).expect("a command").command;
         let file = self.file();
-        run(&command, &self.accounts, &Setting { secrets_file: &file }, || Ok(stdin.to_string()), || [9; 16])
+        run(
+            &command,
+            Some(&self.accounts),
+            &Setting { secrets_file: &file },
+            || Ok(stdin.to_string()),
+            || [9; 16],
+        )
     }
 
     fn secrets(&self) -> Secrets {
@@ -34,7 +40,16 @@ impl Shell {
     }
 }
 
-const ADD: [&str; 8] = ["caldav", "add", "church", "--server", "https://cloud.example.org/", "--user", "ana", "--name"];
+const ADD: [&str; 8] = [
+    "caldav",
+    "add",
+    "church",
+    "--server",
+    "https://cloud.example.org/",
+    "--user",
+    "ana",
+    "--name",
+];
 
 fn add_church(shell: &Shell, password: &str) -> Result<String, AdminError> {
     let mut args = ADD.to_vec();
@@ -79,11 +94,27 @@ fn a_token_is_kept_as_one_with_bearer() {
     let shell = Shell::new();
     shell
         .run(
-            &["caldav", "add", "band", "--server", "https://apidata.googleusercontent.com/caldav/v2/", "--user", "a@x", "--bearer", "--integration", "google"],
+            &[
+                "caldav",
+                "add",
+                "band",
+                "--server",
+                "https://apidata.googleusercontent.com/caldav/v2/",
+                "--user",
+                "a@x",
+                "--bearer",
+                "--integration",
+                "google",
+            ],
             "ya29.token",
         )
         .expect("added");
-    assert_eq!(shell.secrets().credentials("caldav/band"), Some(caldav::Credentials::Bearer { token: "ya29.token".into() }));
+    assert_eq!(
+        shell.secrets().credentials("caldav/band"),
+        Some(caldav::Credentials::Bearer {
+            token: "ya29.token".into()
+        })
+    );
     assert_eq!(shell.accounts.get(AccountId("band".into())).expect("kept").integration, "google");
 }
 
@@ -100,11 +131,24 @@ fn nothing_on_standard_input_is_refused_and_nothing_is_kept() {
 fn an_account_the_contract_refuses_keeps_no_credential() {
     let shell = Shell::new();
     let refused = shell.run(
-        &["caldav", "add", "x", "--server", "https://s/", "--user", "u", "--integration", "Google:work"],
+        &[
+            "caldav",
+            "add",
+            "x",
+            "--server",
+            "https://s/",
+            "--user",
+            "u",
+            "--integration",
+            "Google:work",
+        ],
         "pw",
     );
     assert!(matches!(refused, Err(AdminError::Account(AccountError::Invalid))));
-    assert!(!shell.file().exists(), "the credential was not written for a record that was refused");
+    assert!(
+        !shell.file().exists(),
+        "the credential was not written for a record that was refused"
+    );
 }
 
 #[test]
@@ -121,7 +165,11 @@ fn adding_again_changes_the_credential_and_keeps_the_calendars_chosen() {
     let said = add_church(&shell, "new").expect("updated");
     assert!(said.starts_with("updated account church"), "{said}");
     let account = shell.accounts.get(AccountId("church".into())).expect("the record");
-    assert_eq!(account.calendars["/cal/work/"].sync_token.as_deref(), Some("t1"), "how far it had synced is kept");
+    assert_eq!(
+        account.calendars["/cal/work/"].sync_token.as_deref(),
+        Some("t1"),
+        "how far it had synced is kept"
+    );
     assert_eq!(
         shell.secrets().credentials("caldav/church"),
         Some(caldav::Credentials::Basic {
@@ -134,7 +182,10 @@ fn adding_again_changes_the_credential_and_keeps_the_calendars_chosen() {
 #[test]
 fn the_list_says_which_calendars_are_chosen_and_whether_a_credential_is_kept_and_prints_no_secret() {
     let shell = Shell::new();
-    assert_eq!(shell.run(&["caldav", "list"], "").expect("listed"), "no outside calendar accounts\n");
+    assert_eq!(
+        shell.run(&["caldav", "list"], "").expect("listed"),
+        "no outside calendar accounts\n"
+    );
     add_church(&shell, "hunter2").expect("added");
     let mut account = shell.accounts.get(AccountId("church".into())).expect("the record");
     for (href, on) in [("/cal/work/", true), ("/cal/home/", false)] {
@@ -155,34 +206,63 @@ fn the_list_says_which_calendars_are_chosen_and_whether_a_credential_is_kept_and
 fn a_calendar_is_chosen_by_its_path_once_it_has_been_found() {
     let shell = Shell::new();
     add_church(&shell, "pw").expect("added");
-    assert!(shell.run(&["caldav", "calendars", "church"], "").expect("listed").contains("caldav sync church"));
-    let err = shell.run(&["caldav", "enable", "church", "/cal/work/"], "").expect_err("not found yet");
+    assert!(
+        shell
+            .run(&["caldav", "calendars", "church"], "")
+            .expect("listed")
+            .contains("caldav sync church")
+    );
+    let err = shell
+        .run(&["caldav", "enable", "church", "/cal/work/"], "")
+        .expect_err("not found yet");
     assert!(err.to_string().contains("none found yet"), "{err}");
 
     let mut account = shell.accounts.get(AccountId("church".into())).expect("the record");
-    account.calendars.insert("/cal/work/".into(), CalendarState::new("/cal/work/", "Work"));
+    account
+        .calendars
+        .insert("/cal/work/".into(), CalendarState::new("/cal/work/", "Work"));
     shell.accounts.put(account).expect("kept");
-    assert!(shell.run(&["caldav", "calendars", "church"], "").expect("listed").starts_with("[ ] /cal/work/  Work"));
+    assert!(
+        shell
+            .run(&["caldav", "calendars", "church"], "")
+            .expect("listed")
+            .starts_with("[ ] /cal/work/  Work")
+    );
     shell.run(&["caldav", "enable", "church", "/cal/work/"], "").expect("enabled");
     assert!(shell.accounts.get(AccountId("church".into())).expect("kept").calendars["/cal/work/"].enabled);
-    assert!(shell.run(&["caldav", "calendars", "church"], "").expect("listed").starts_with("[x]"));
+    assert!(
+        shell
+            .run(&["caldav", "calendars", "church"], "")
+            .expect("listed")
+            .starts_with("[x]")
+    );
     shell.run(&["caldav", "disable", "church", "/cal/work/"], "").expect("disabled");
     assert!(!shell.accounts.get(AccountId("church".into())).expect("kept").calendars["/cal/work/"].enabled);
-    let err = shell.run(&["caldav", "enable", "church", "/cal/nope/"], "").expect_err("no such calendar");
+    let err = shell
+        .run(&["caldav", "enable", "church", "/cal/nope/"], "")
+        .expect_err("no such calendar");
     assert!(err.to_string().contains("/cal/work/"), "it says what there is: {err}");
-    assert!(matches!(shell.run(&["caldav", "enable", "nobody", "/x/"], ""), Err(AdminError::NoSuchAccount(_))));
+    assert!(matches!(
+        shell.run(&["caldav", "enable", "nobody", "/x/"], ""),
+        Err(AdminError::NoSuchAccount(_))
+    ));
 }
 
 #[test]
 fn removing_an_account_forgets_its_credential_and_keeps_the_others() {
     let shell = Shell::new();
     add_church(&shell, "pw").expect("added");
-    shell.run(&["caldav", "add", "band", "--server", "https://b/", "--user", "b"], "pw2").expect("added");
+    shell
+        .run(&["caldav", "add", "band", "--server", "https://b/", "--user", "b"], "pw2")
+        .expect("added");
     shell.run(&["caldav", "remove", "church"], "").expect("removed");
     assert!(shell.accounts.get(AccountId("church".into())).is_none());
     assert!(!shell.secrets().has_account("caldav/church"));
     assert!(shell.secrets().has_account("caldav/band"));
-    assert!(matches!(shell.run(&["caldav", "remove", "church"], ""), Err(AdminError::NoSuchAccount(_))));
+    assert!(matches!(
+        shell.run(&["caldav", "remove", "church"], ""),
+        Err(AdminError::NoSuchAccount(_))
+    ));
 }
 
 #[test]
@@ -192,7 +272,10 @@ fn an_app_password_is_printed_once_and_kept_only_as_a_hash() {
     let password = generate_password([9; 16]);
     assert!(said.contains(&password), "it is shown: {said}");
     let file = std::fs::read_to_string(shell.file()).expect("kept");
-    assert!(!file.contains(&password) && !file.contains(&password.replace('-', "")), "the file holds a hash:\n{file}");
+    assert!(
+        !file.contains(&password) && !file.contains(&password.replace('-', "")),
+        "the file holds a hash:\n{file}"
+    );
     assert!(shell.secrets().app_password_is("iphone", &password));
 
     assert_eq!(shell.run(&["app-password", "list"], "").expect("listed"), "iphone\n");
@@ -233,4 +316,18 @@ fn only_the_account_commands_wait_for_the_documents() {
     };
     assert!(of(&["caldav", "list"]) && of(&["caldav", "sync"]) && of(&["caldav", "remove", "x"]));
     assert!(!of(&["app-password", "list"]) && !of(&["app-password", "add", "x"]) && !of(&["serve"]));
+}
+
+#[test]
+fn the_app_password_commands_need_no_account_records_and_the_others_say_so() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("credentials.toml");
+    let setting = Setting { secrets_file: &file };
+    let of = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let command = parse(&args).expect("a command").command;
+        run(&command, None::<&MemoryAccounts>, &setting, || Ok(String::new()), || [1; 16])
+    };
+    assert!(of(&["app-password", "add", "iphone"]).is_ok());
+    assert!(matches!(of(&["caldav", "list"]), Err(AdminError::NoDocuments)));
 }

@@ -21,13 +21,22 @@ fn london_is_an_hour_ahead_in_summer_only() {
 fn the_change_of_clocks_is_where_the_database_puts_it() {
     let new_york = zone("America/New_York");
     // 2026-03-08T07:00:00Z is 02:00 EST: the clocks went forward.
-    assert_eq!(ZoneDatabase.offset_at(&new_york, instant("2026-03-08T06:59:59Z")), Some(Offset(-5 * 3600)));
-    assert_eq!(ZoneDatabase.offset_at(&new_york, instant("2026-03-08T07:00:00Z")), Some(Offset(-4 * 3600)));
+    assert_eq!(
+        ZoneDatabase.offset_at(&new_york, instant("2026-03-08T06:59:59Z")),
+        Some(Offset(-5 * 3600))
+    );
+    assert_eq!(
+        ZoneDatabase.offset_at(&new_york, instant("2026-03-08T07:00:00Z")),
+        Some(Offset(-4 * 3600))
+    );
 }
 
 #[test]
 fn fixed_zones_need_no_database_and_a_made_up_name_is_unknown() {
-    assert_eq!(ZoneDatabase.offset_at(&Zone::utc(), instant("2026-07-15T12:00:00Z")), Some(Offset(0)));
+    assert_eq!(
+        ZoneDatabase.offset_at(&Zone::utc(), instant("2026-07-15T12:00:00Z")),
+        Some(Offset(0))
+    );
     assert_eq!(
         ZoneDatabase.offset_at(&Zone::fixed(Offset::hours_minutes(5, 30)), instant("2026-07-15T12:00:00Z")),
         Some(Offset(19_800))

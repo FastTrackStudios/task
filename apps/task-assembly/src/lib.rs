@@ -24,6 +24,11 @@
 //! The one piece of glue is [`Projects`'s source](ProjectDocumentSource):
 //! project documents are `project:<id>` names of the same source.
 
+#[cfg(feature = "import")]
+pub mod import;
+#[cfg(feature = "peer")]
+pub mod peer;
+
 use std::{sync::Arc, time::Duration};
 
 use architect::Traced;

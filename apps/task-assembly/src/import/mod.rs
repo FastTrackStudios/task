@@ -7,7 +7,7 @@
 //! already there and skipped with the reason; the fields with no place in the
 //! new contracts; the guesses it made.
 //!
-//! It takes the services of [`task_assembly`], so the CLI calls it against
+//! It takes the services of [`crate`], so the CLI calls it against
 //! the live ones (Drive's documents) and a test against memory.
 
 use std::path::Path;
@@ -16,8 +16,6 @@ use old_task::{Options, Sinks};
 use old_task_folder::FolderError;
 use time::Zone;
 use zone_database::ZoneDatabase;
-
-pub use old_task::{Kind, Report};
 
 /// Why nothing was imported.
 #[derive(Debug, thiserror::Error)]
@@ -39,7 +37,7 @@ pub enum ImportError {
 ///
 /// [`ImportError`] for a zone nobody knows or a folder that isn't an old Task
 /// org folder.
-pub fn import_old_task(folder: &Path, services: &task_assembly::Services, zone: &str, dry_run: bool) -> Result<Report, ImportError> {
+pub fn import_old_task(folder: &Path, services: &crate::Services, zone: &str, dry_run: bool) -> Result<old_task::Report, ImportError> {
     let zone = Zone::new(zone);
     if !ZoneDatabase.knows(&zone) {
         return Err(ImportError::UnknownZone(zone.name().to_string()));

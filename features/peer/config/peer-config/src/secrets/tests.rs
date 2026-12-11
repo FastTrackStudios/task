@@ -10,7 +10,11 @@ fn a_generated_password_is_26_letters_in_groups_from_16_bytes() {
     assert_ne!(password, generate_password([0xac; 16]));
     assert_eq!(password, generate_password([0xab; 16]), "the same bytes, the same password");
     assert_eq!(generate_password([0; 16]).replace('-', ""), "a".repeat(26));
-    assert_eq!(generate_password([0xff; 16]).replace('-', "").chars().last(), Some('4'), "the last, short group is padded with zero bits");
+    assert_eq!(
+        generate_password([0xff; 16]).replace('-', "").chars().last(),
+        Some('4'),
+        "the last, short group is padded with zero bits"
+    );
 }
 
 #[test]
@@ -24,7 +28,10 @@ fn an_app_password_is_kept_as_a_hash_and_checked_by_name() {
     assert!(text.contains("sha256:"));
 
     assert!(secrets.app_password_is("iphone", &password));
-    assert!(secrets.app_password_is("iphone", &password.to_uppercase().replace('-', " ")), "typed loosely");
+    assert!(
+        secrets.app_password_is("iphone", &password.to_uppercase().replace('-', " ")),
+        "typed loosely"
+    );
     assert!(!secrets.app_password_is("iphone", "wrong"));
     assert!(!secrets.app_password_is("ipad", &password), "another device's name");
     assert_eq!(secrets.app_password_owner(&password), Some("iphone"));
@@ -35,14 +42,20 @@ fn an_app_password_is_kept_as_a_hash_and_checked_by_name() {
 fn names_are_unique_words_and_a_device_can_be_signed_out() {
     let mut secrets = Secrets::default();
     secrets.add_app_password("iphone", "a").expect("added");
-    assert_eq!(secrets.add_app_password("iphone", "b"), Err(SecretsError::NameTaken("iphone".into())));
+    assert_eq!(
+        secrets.add_app_password("iphone", "b"),
+        Err(SecretsError::NameTaken("iphone".into()))
+    );
     for bad in ["", "my phone", "a:b"] {
         assert_eq!(secrets.add_app_password(bad, "c"), Err(SecretsError::BadName), "{bad:?}");
     }
     assert_eq!(secrets.app_password_names(), ["iphone"]);
     secrets.remove_app_password("iphone").expect("removed");
     assert!(!secrets.app_password_is("iphone", "a"));
-    assert_eq!(secrets.remove_app_password("iphone"), Err(SecretsError::NoSuchAppPassword("iphone".into())));
+    assert_eq!(
+        secrets.remove_app_password("iphone"),
+        Err(SecretsError::NoSuchAppPassword("iphone".into()))
+    );
 }
 
 #[test]
@@ -67,7 +80,10 @@ fn account_credentials_come_back_by_their_secret_ref_and_survive_the_file() {
             password: "hunter2".into()
         })
     );
-    assert_eq!(again.credentials("google/band"), Some(Credentials::Bearer { token: "ya29.tok".into() }));
+    assert_eq!(
+        again.credentials("google/band"),
+        Some(Credentials::Bearer { token: "ya29.tok".into() })
+    );
     assert_eq!(again.credentials("nobody"), None);
     assert!(again.has_account("caldav/church"));
     let mut again = again;
@@ -97,5 +113,8 @@ fn nothing_secret_is_printed() {
 fn an_empty_file_is_no_secrets_and_a_mistyped_one_is_refused() {
     assert_eq!(Secrets::parse("").expect("empty"), Secrets::default());
     assert!(matches!(Secrets::parse("surprise = 1"), Err(SecretsError::Toml(_))));
-    assert!(matches!(Secrets::parse("[accounts.x]\nkind = \"oauth\""), Err(SecretsError::Toml(_))));
+    assert!(matches!(
+        Secrets::parse("[accounts.x]\nkind = \"oauth\""),
+        Err(SecretsError::Toml(_))
+    ));
 }

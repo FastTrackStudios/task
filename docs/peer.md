@@ -123,9 +123,9 @@ calendar every `sync.every_seconds`.
 
 | Route | Is | Needs |
 |---|---|---|
-| `GET /health` | `{"status":"ok", ...}` and whether Drive's node is connected | nothing |
+| `GET /health` | `{"status":"ok", "drive":"online", ...}` (`offline` when the node isn't connected) | nothing |
 | `/dav/...` | Task's events as a CalDAV calendar | app password (Basic) or issuer token (Bearer) |
-| `/.well-known/caldav`, `PROPFIND /` | discovery, redirecting to `/dav` | the same |
+| `/.well-known/caldav`, `PROPFIND /` | discovery (the same answers as `/dav`) | the same |
 | `POST /mcp` | the same tools as `task mcp`, over HTTP | the same |
 | everything else | the web build, if `web.dir` is set (`index.html` for a path with no file) | nothing: its data comes through Drive's own sign-in |
 

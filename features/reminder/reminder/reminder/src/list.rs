@@ -94,11 +94,15 @@ impl ReminderList {
                 next.reminders.entry(reminder.id.clone()).or_insert_with(|| reminder.clone());
             }
             ReminderAction::Dismiss { id, at } => {
-                let reminder = next.reminders.get_mut(id).ok_or_else(|| ReminderError::NoSuchReminder { id: id.clone() })?;
+                let reminder = next
+                    .reminders
+                    .get_mut(id)
+                    .ok_or_else(|| ReminderError::NoSuchReminder { id: id.clone() })?;
                 reminder.seen.get_or_insert(*at);
             }
             ReminderAction::Prune { before } => {
-                next.reminders.retain(|_, reminder| reminder.seen.is_none_or(|seen| seen >= *before));
+                next.reminders
+                    .retain(|_, reminder| reminder.seen.is_none_or(|seen| seen >= *before));
             }
         }
         Ok(next)

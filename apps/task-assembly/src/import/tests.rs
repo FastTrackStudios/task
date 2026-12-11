@@ -7,6 +7,8 @@ use event::Events;
 use project::Projects;
 use todo::Todos;
 
+use old_task::Kind;
+
 use super::*;
 
 fn fixture() -> PathBuf {
@@ -15,16 +17,22 @@ fn fixture() -> PathBuf {
 
 #[test]
 fn the_fixture_folder_is_imported_and_every_record_is_accounted_for() {
-    let services = task_assembly::in_memory();
+    let services = crate::in_memory();
     let report = import_old_task(&fixture(), &services, "Europe/London", false).expect("imported");
 
     assert!(!report.dry_run);
     assert_eq!(report.zone, "Europe/London");
-    assert!(report.is_accounted(), "read = imported + already there + skipped, for every kind:\n{report}");
+    assert!(
+        report.is_accounted(),
+        "read = imported + already there + skipped, for every kind:\n{report}"
+    );
     for kind in [Kind::Todo, Kind::Capture, Kind::Event, Kind::Project] {
         assert!(report.of(kind).read > 0, "the fixture has {}", kind.name());
     }
-    assert!(report.total_skipped() > 0, "the fixture has records that can't come across, and the report says why");
+    assert!(
+        report.total_skipped() > 0,
+        "the fixture has records that can't come across, and the report says why"
+    );
     assert_eq!(services.todos.list().len(), report.of(Kind::Todo).imported);
     assert_eq!(services.captures.list().len(), report.of(Kind::Capture).imported);
     assert_eq!(services.events.calendar().iter().count(), report.of(Kind::Event).imported);
@@ -37,7 +45,7 @@ fn the_fixture_folder_is_imported_and_every_record_is_accounted_for() {
 
 #[test]
 fn importing_again_changes_nothing_and_says_already_there() {
-    let services = task_assembly::in_memory();
+    let services = crate::in_memory();
     let first = import_old_task(&fixture(), &services, "Europe/London", false).expect("imported");
     let todos = services.todos.list();
     let second = import_old_task(&fixture(), &services, "Europe/London", false).expect("imported again");
@@ -50,7 +58,7 @@ fn importing_again_changes_nothing_and_says_already_there() {
 
 #[test]
 fn a_dry_run_gives_the_numbers_of_a_real_run_and_writes_nothing() {
-    let services = task_assembly::in_memory();
+    let services = crate::in_memory();
     let rehearsal = import_old_task(&fixture(), &services, "Europe/London", true).expect("rehearsed");
     assert!(rehearsal.dry_run);
     assert!(services.todos.list().is_empty());
@@ -66,7 +74,7 @@ fn a_dry_run_gives_the_numbers_of_a_real_run_and_writes_nothing() {
 
 #[test]
 fn a_zone_nobody_knows_and_a_folder_that_is_not_an_org_are_refused_before_anything_is_written() {
-    let services = task_assembly::in_memory();
+    let services = crate::in_memory();
     assert!(matches!(
         import_old_task(&fixture(), &services, "Mars/Olympus", false),
         Err(ImportError::UnknownZone(zone)) if zone == "Mars/Olympus"

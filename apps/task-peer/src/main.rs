@@ -6,7 +6,7 @@
 use std::{collections::BTreeMap, io::Read, path::PathBuf, process::ExitCode, time::Duration};
 
 use peer_config::{Command, Config, USAGE, parse};
-use task_peer_assembly::{Connection, admin, connect, needs_documents, peer, sync_now};
+use task_assembly::peer::{Connection, admin, connect, needs_documents, peer, sync_now};
 
 /// Where the settings are when nothing says.
 const DEFAULT_CONFIG: &str = "/etc/task-peer/config.toml";
@@ -73,7 +73,9 @@ fn read_config(named: Option<PathBuf>) -> Result<Config, String> {
 }
 
 async fn run(command: Command, config: Config) -> Result<(), String> {
-    let token = config.drive_token(|path| std::fs::read_to_string(path)).map_err(|why| why.to_string())?;
+    let token = config
+        .drive_token(|path| std::fs::read_to_string(path))
+        .map_err(|why| why.to_string())?;
     match command {
         Command::Serve => serve(&config, token).await,
         Command::Help => Ok(()),
@@ -106,7 +108,10 @@ async fn run(command: Command, config: Config) -> Result<(), String> {
 fn connected(config: &Config, token: Option<String>) -> Result<Connection, String> {
     let connection = connect(config, token).map_err(|why| why.to_string())?;
     if !connection.live.wait_synced(DRIVE_WAIT) {
-        eprintln!("Drive's node didn't answer in {} seconds: working from this computer's own copies", DRIVE_WAIT.as_secs());
+        eprintln!(
+            "Drive's node didn't answer in {} seconds: working from this computer's own copies",
+            DRIVE_WAIT.as_secs()
+        );
     }
     Ok(connection)
 }
@@ -121,7 +126,9 @@ fn finish(connection: &Connection) {
 async fn serve(config: &Config, token: Option<String>) -> Result<(), String> {
     let connection = connect(config, token).map_err(|why| why.to_string())?;
     let started = peer(config, &connection).map_err(|why| why.to_string())?;
-    let listener = tokio::net::TcpListener::bind(config.bind).await.map_err(|why| format!("{}: {why}", config.bind))?;
+    let listener = tokio::net::TcpListener::bind(config.bind)
+        .await
+        .map_err(|why| format!("{}: {why}", config.bind))?;
     tracing::info!(peer.bind = %config.bind, peer.org = %config.org, "the peer is listening");
     let loops: Vec<_> = started.background.into_iter().map(tokio::spawn).collect();
     let served = axum::serve(listener, started.router).with_graceful_shutdown(stop()).await;

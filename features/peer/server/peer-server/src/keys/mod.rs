@@ -100,7 +100,9 @@ pub async fn refresh(cache: &KeyCache, fetch: &impl Fetch, file: Option<&Path>) 
         let _ = std::fs::write(file, &fetched.body);
     }
     cache.replace(keys);
-    Ok(Duration::from_secs(fetched.max_age.map_or(MOST, |seconds| seconds.clamp(LEAST, MOST))))
+    Ok(Duration::from_secs(
+        fetched.max_age.map_or(MOST, |seconds| seconds.clamp(LEAST, MOST)),
+    ))
 }
 
 /// Keep the cache fresh for as long as the program runs: fetch at once, then

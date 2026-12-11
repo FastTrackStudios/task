@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 peer-config.workspace = true
-task-peer-assembly.workspace = true
+task-assembly = { workspace = true, features = ["peer"] }
 # The listener and the loops; the routes are the assembly's.
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "time", "macros"] }
