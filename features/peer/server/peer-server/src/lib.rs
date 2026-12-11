@@ -16,6 +16,9 @@
 //! - [`clock`]: the reminder clock. Each tick it writes what came due into the
 //!   documents (a "later" capture's day, an event about to start, a timer left
 //!   running), and nothing outside Task is told.
+//! - [`admin`]: what `task-peer caldav …` and `task-peer app-password …` do: keep
+//!   an account's record in the synced document and its credential in the
+//!   secrets file, make a device's app password and show it once.
 //! - [`files`]: the secrets file (mode 0600, never printed) and the peer's
 //!   other small files.
 //!
@@ -23,6 +26,7 @@
 //! (a [`clock::Clock`], a [`keys::Fetch`], a path), so every test runs in
 //! memory.
 
+pub mod admin;
 pub mod auth;
 pub mod clock;
 pub mod files;

@@ -13,11 +13,16 @@
 //!   (iOS Calendar sends HTTP Basic, never a bearer token). An app password
 //!   is shown once when it is made and kept only as a hash.
 //!
-//! Both are pure: text and a map of variables in, values out. Reading a file,
+//! - [`Command`]: what the `task-peer` program is asked to do (`serve`, `caldav
+//!   add`, `app-password add`, …), read from its arguments.
+//!
+//! All are pure: text and a map of variables in, values out. Reading a file,
 //! checking its mode and writing it are the peer's.
 
+mod command;
 mod config;
 mod secrets;
 
+pub use command::{Command, Invocation, USAGE, Usage, parse};
 pub use config::{Config, ConfigError, Drive, Reminders, Sync, Web};
 pub use secrets::{AppPassword, Secret, Secrets, SecretsError, generate_password};

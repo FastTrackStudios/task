@@ -29,6 +29,7 @@ tower-http = { version = "0.6", default-features = false, features = ["fs"] }
 tokio = { workspace = true, features = ["rt", "time", "sync"] }
 # The issuer's published keys are fetched over rustls. Nothing here is a
 # network test: the fetch is a trait, and tests answer it from memory.
+ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde_json.workspace = true
 
@@ -39,7 +40,6 @@ caldav-fake.workspace = true
 event-fake.workspace = true
 reminder-fake.workspace = true
 timer-fake.workspace = true
-ring = "0.17"
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "fs"] }
 futures-executor = "0.3"
