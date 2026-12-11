@@ -1,0 +1,6 @@
+# The fleet's compiler, for rustup (anyone outside the devenv shell, which
+# has no rustup). Must match devenv-fleet's pin (pins.json, Rust 1.99.1):
+# another version never hits the kache store. Channel only: listing
+# components would make rustup fetch them for every CI job.
+[toolchain]
+channel = "1.99.1"

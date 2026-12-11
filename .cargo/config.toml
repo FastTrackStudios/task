@@ -1,0 +1,48 @@
+# Copied from Studio's rewrite (.cargo/config.toml)
+# table for table and flag for flag: kache keys every crate on its rustflags,
+# in order, so the same tables are what let this workspace restore the
+# crates Studio already built. Change them only fleet-wide, and never set
+# RUSTFLAGS (it replaces these tables) or CARGO_TARGET_DIR.
+#
+# `target.<triple>.rustflags` REPLACES `build.rustflags`, so each target
+# table repeats the frame-pointer flag. Frame pointers keep samply/perf
+# unwinding through the audio path.
+[build]
+rustflags = ["-C", "force-frame-pointers=yes"]
+
+# mold (from the devenv shell) for the serial link at the end of each build,
+# and x86-64-v3 (AVX2, FMA: 2013 and later) so the DSP vectorises.
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+  "-C", "force-frame-pointers=yes",
+  "-C", "link-arg=-fuse-ld=mold",
+  "-C", "target-cpu=x86-64-v3",
+]
+
+[target.x86_64-apple-darwin]
+rustflags = [
+  "-C", "force-frame-pointers=yes",
+  "-C", "target-cpu=x86-64-v3",
+]
+
+# The browser (signal-web's worklet, studio-web): wasm's 128-bit SIMD, which
+# every browser has had since 2023 (Safari 16.4). A NAM capture runs five
+# times faster with it (apps/signal-web/js/test/bench.mjs: 734 µs a quantum
+# without, 142 µs with). Frame pointers as everywhere. getrandom 0.3 picks
+# its browser backend from the cfg (drive-client's documents, Frame's ids),
+# as Drive's own .cargo/config.toml sets it. Only the wasm table: native
+# builds keep their flags, and so their cache keys.
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-C", "force-frame-pointers=yes",
+  "-C", "target-feature=+simd128",
+  "--cfg", 'getrandom_backend="wasm_js"',
+]
+
+# Git dependencies (architect) fetch through the git CLI, with its credentials.
+[net]
+git-fetch-with-cli = true
+
+[alias]
+# `cargo xtask layout`, `cargo xtask new <kind> <name>`.
+xtask = "run -q -p xtask --"

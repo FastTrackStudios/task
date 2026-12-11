@@ -1,0 +1,6 @@
+/target
+/.devenv
+/.direnv
+.devenv.flake.nix
+devenv.local.nix
+.env

@@ -1,0 +1,22 @@
+wasm-split-cli 0.8.0-alpha.3 (vendored in dioxus-cli): a call_indirect's
+type-index relocation (R_WASM_TYPE_INDEX_LEB) carries an index into the
+type section, which build_code_call_graph read as a symbol index. Every
+indirect call of type N became a call to symbol N; when a split's entry
+export is among the first symbols, all code reaches every split and
+`dx bundle --wasm-split` moves nothing out of the main module.
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1248,6 +1248,13 @@
+                 assert!(reloc_range.start >= range.start);
+                 assert!(reloc_range.end <= range.end);
+ 
++                // A call_indirect's type index is an index into the type section,
++                // not the symbol table: read as a symbol, every indirect call of
++                // type N became a call to symbol N, which can be a split's entry.
++                if matches!(entry.ty, wasmparser::RelocationType::TypeIndexLeb) {
++                    continue;
++                }
++
+                 if let Some(target) = self.get_symbol_dep_node(entry.index as usize)? {
+                     let us = Node::Function(func_id);
+                     self.call_graph.entry(us).or_default().insert(target);

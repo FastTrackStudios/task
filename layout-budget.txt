@@ -1,0 +1,6 @@
+# How many other crates recompile when each crate is edited.
+# Written by `cargo xtask layout --record`. A number here may only go up on purpose.
+   0 task
+   1 telemetry
+   0 time
+   0 xtask

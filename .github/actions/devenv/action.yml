@@ -1,0 +1,27 @@
+# The devenv CLI at exactly 2.4.0 (devenv.yaml's require_version), on PATH for
+# the steps after it. Copied from today's Studio (.github/actions/devenv). A
+# host that already has this version keeps it (the self-hosted pool);
+# anything else builds cachix's v2.4.0 tag with nix.
+
+name: devenv CLI
+description: devenv 2.4.0 on PATH, from cachix's v2.4.0 tag unless the host has it.
+
+runs:
+  using: composite
+  steps:
+    - name: devenv 2.4.0 on PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        for d in /nix/var/nix/profiles/default/bin /run/current-system/sw/bin; do
+          [ -d "$d" ] && PATH="$PATH:$d"
+        done
+        if command -v devenv >/dev/null && [[ "$(devenv --version)" == "devenv 2.4.0 "* ]]; then
+          devenv --version
+          exit 0
+        fi
+        # Over git, not `github:`: a `github:` ref goes through the GitHub API
+        # with no token, which rate-limits a shared runner.
+        out="$(nix build --accept-flake-config --no-link --print-out-paths 'git+https://github.com/cachix/devenv?ref=refs/tags/v2.4.0&shallow=1#devenv')"
+        echo "$out/bin" >> "$GITHUB_PATH"
+        "$out/bin/devenv" --version

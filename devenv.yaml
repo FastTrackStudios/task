@@ -1,0 +1,32 @@
+# Copied from Studio's rewrite; the pins are devenv-fleet's, move them only with it.
+# The dev environment (devenv 2.4): `devenv shell`, or direnv through .envrc.
+# nixpkgs and rust-overlay are devenv-fleet's pins.json revisions, so this
+# shell's rustc is the same store path as every fleet repo's and CI's.
+# Move them only with devenv-fleet.
+require_version: ">=2.4.0"
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/8ce4ef6cb6f871616146b9fe26d2a5ae594e94fe
+  rust-overlay:
+    url: github:oxalica/rust-overlay/5b9f1198b59bcb31c5c3250b332e7d77590e6306
+    inputs:
+      nixpkgs:
+        follows: nixpkgs
+    overlays:
+      - default
+  # dx, binaryen and wasm-bindgen for the web app (devenv-fleet/dioxus),
+  # at pins.json's nixpkgs-dx revision.
+  nixpkgs-dx:
+    url: github:NixOS/nixpkgs/d99b013d5d1931ad77fe3912ed218170dec5d9a4
+  devenv-fleet:
+    url: github:FastTrackStudios/devenv-fleet/8d18c794bb627377415af2aae3f067d136f6ddfd
+    flake: false
+imports:
+  # Rust 1.99.1, mold, just, cargo-rail, kache as RUSTC_WRAPPER when on PATH.
+  # Not devenv-fleet/telemetry: it runs Teley, and this workspace exports
+  # to the host's collector on :4318 (which forwards to OpenObserve).
+  - devenv-fleet/rust
+  # The web app (the web app): dx, binaryen (wasm-opt), wasm-bindgen-cli
+  # at Cargo.lock's version, and clang for C in wasm crates (tree-sitter's
+  # grammars under the chart editor), set for the wasm target only.
+  - devenv-fleet/dioxus
