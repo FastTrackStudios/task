@@ -305,7 +305,8 @@ pub fn TodayView(services: TodayServices, on_open_inbox: EventHandler<()>, on_op
 #[component]
 fn NowBlock(running: Running) -> Element {
     let environment = use_environment();
-    let _ = use_second_tick();
+    let tick = use_second_tick();
+    let _ = tick();
     let elapsed = environment.now().0 - running.started.0;
     rsx! {
         div { class: "flex items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2",

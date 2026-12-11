@@ -1,0 +1,21 @@
+[package]
+name = "app-items-fake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Other apps' scheduled items held in memory, for tests and for a calendar with no other apps"
+
+[package.metadata.style]
+kind = "fake"
+
+[dependencies]
+app-items.workspace = true
+time.workspace = true
+architect.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-stream = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+app-items-conformance.workspace = true
+event.workspace = true

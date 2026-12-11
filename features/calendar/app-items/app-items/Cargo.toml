@@ -1,0 +1,22 @@
+[package]
+name = "app-items"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "What other apps have scheduled, for the calendar to show: read-only items, each with the link that opens it in its own app"
+
+[package.metadata.style]
+kind = "contract"
+
+[features]
+# `FakeAppItems`, for other crates' tests.
+fake = ["architect/fake"]
+
+[dependencies]
+time.workspace = true
+event.workspace = true
+architect.workspace = true
+
+[dev-dependencies]
+architect = { workspace = true, features = ["fake"] }

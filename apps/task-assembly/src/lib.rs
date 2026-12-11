@@ -1,7 +1,8 @@
 //! Task's services, built.
 //!
 //! [`Services`] holds the five services (captures, to-dos, events, projects,
-//! timers) a front end needs. Each is a Loro document implementation over a
+//! timers) a front end needs, and what other apps have scheduled (Season's
+//! meals, read-only from `<org>/season:home`). Each is a Loro document implementation over a
 //! [`DocumentSource`], wrapped in [`Traced`] here and nowhere else, so every
 //! call has a span.
 //!
@@ -15,8 +16,11 @@
 //! The one piece of glue is [`Projects`'s source](ProjectDocumentSource):
 //! project documents are `project:<id>` names of the same source.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
+use app_items::AppItemsRef;
 use architect::Traced;
 use capture::CapturesRef;
 use capture_document::CaptureDocument;
@@ -27,12 +31,14 @@ use event_document::EventDocument;
 use process_sink::Stores;
 use project::{ProjectId, ProjectsRef};
 use project_document::{Handle, PREFIX, ProjectDocuments, ProjectSource, document_name, project_of};
+use season_items::Season;
 use timer::TimersRef;
 use timer_document::TimerDocument;
 use todo::TodosRef;
 use todo_document::TodoDocument;
 
-/// The five services. Cheap to clone: every clone is the same services.
+/// The five services, and what other apps have scheduled. Cheap to clone:
+/// every clone is the same services.
 #[derive(Clone)]
 pub struct Services {
     pub captures: CapturesRef,
@@ -40,6 +46,8 @@ pub struct Services {
     pub events: EventsRef,
     pub projects: ProjectsRef,
     pub timers: TimersRef,
+    /// Other apps' items for the calendar (Season's meals), read-only.
+    pub app_items: AppItemsRef,
 }
 
 impl Services {
@@ -65,12 +73,20 @@ pub fn build(source: Arc<dyn DocumentSource>) -> Services {
         events: Arc::new(Traced(EventDocument::new(source.open(event_document::NAME)))),
         projects: Arc::new(Traced(ProjectDocuments::new(ProjectDocumentSource(source.clone())))),
         timers: Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME)))),
+        app_items: Arc::new(Traced(Season::new(source.open(season_items::NAME)))),
     }
 }
 
 /// The services over documents kept in memory.
 pub fn in_memory() -> Services {
     build(Arc::new(MemoryDocuments::new()))
+}
+
+/// Keep this device's copies of the documents in `dir`: call it before the
+/// first [`live`] (the client's folder is one for the whole process).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_copies_in(dir: &std::path::Path) {
+    drive_documents::keep_copies_in(dir);
 }
 
 /// Where the live services connect.
@@ -98,7 +114,7 @@ pub struct Live {
 /// come, offline too.
 pub fn live(options: Options) -> Live {
     let drive = DriveDocuments::connect(&options.org, options.node, options.token);
-    drive.run_events();
+    drive.follow_events();
     let services = build(Arc::new(drive.clone()));
     Live { services, drive }
 }
@@ -109,9 +125,17 @@ impl Live {
         self.drive.online()
     }
 
+    /// Use this access token from the next handshake on: call it each time
+    /// the sign-in's token is refreshed. What was edited meanwhile is kept
+    /// and sent.
+    pub fn set_token(&self, token: Option<String>) {
+        self.drive.set_token(token);
+    }
+
     /// Wait for this device's copies to be read and the node to have
     /// answered for each: before reading, in a program that runs once.
     /// `false` if `timeout` passed first (offline).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_synced(&self, timeout: Duration) -> bool {
         self.drive.wait_synced(timeout)
     }
@@ -119,6 +143,7 @@ impl Live {
     /// Wait for the node to have every change made here: before exiting.
     /// `false` if `timeout` passed first (offline: it is sent on the next
     /// connection, and kept on this device until then).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn flush(&self, timeout: Duration) -> bool {
         self.drive.flush(timeout)
     }

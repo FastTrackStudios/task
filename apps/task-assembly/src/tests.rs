@@ -1,6 +1,7 @@
 //! The services built, and two devices of them on one fake Drive node: what
 //! one does shows up on the other, for every kind of document.
 
+use app_items::AppItems;
 use capture::{Capture, CaptureAction, Captures, Source};
 use drive_documents::{
     DriveDocuments,
@@ -207,4 +208,34 @@ fn the_in_memory_services_work_with_no_drive() {
         })
         .expect("added");
     assert!(services.todos.get(TodoId("t1".into())).is_some());
+}
+
+#[test]
+fn a_dinner_planned_in_season_on_one_device_is_on_the_others_calendar() {
+    let (node, phone, laptop) = two_devices("season");
+    settle_both(&node, &phone, &laptop);
+    let monday = day("2026-12-14");
+    assert!(laptop.services.app_items.between(monday, monday).is_empty(), "nothing planned yet");
+
+    // Season writes its household where Task reads it: `<org>/season:home`.
+    let household = phone.drive.open(season_items::NAME);
+    let meal = household.doc.get_map("meals").ensure_mergeable_map("m1").expect("a meal");
+    meal.insert("name", "Teriyaki bowl").expect("a name");
+    household.doc.get_map("plan").insert("2026-12-14:dinner", "m1").expect("a plan");
+    household.commit();
+    settle_both(&node, &phone, &laptop);
+
+    let items = laptop.services.app_items.between(monday, monday);
+    let dinner = items
+        .iter()
+        .find(|item| item.id == "season:meal:2026-12-14:dinner")
+        .expect("the dinner arrived");
+    assert_eq!(dinner.title, "Teriyaki bowl");
+    assert_eq!(dinner.link, "season://plan/2026-12-14/dinner");
+}
+
+#[test]
+fn the_in_memory_calendar_has_no_other_apps_items() {
+    let services = in_memory();
+    assert!(services.app_items.between(day("2026-01-01"), day("2026-12-31")).is_empty());
 }

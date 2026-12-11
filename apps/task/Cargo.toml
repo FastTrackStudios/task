@@ -1,0 +1,93 @@
+[package]
+name = "task"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Task, the app: inbox, calendar and time on a desk, a phone and in a browser, with live sync through Drive and Season's meals in the calendar"
+
+[package.metadata.style]
+kind = "app"
+
+# One app, three windows: a webview on a desktop (`desktop`), a webview on a
+# phone (`mobile`, what `dx bundle --platform ios` builds), and a page
+# (`web`, what `dx bundle --platform web` builds). `dx` turns on the one that
+# matches `--platform`; `cargo run` is the desktop.
+[features]
+default = ["desktop"]
+desktop = ["dioxus/desktop"]
+mobile = ["dioxus/mobile"]
+web = ["dioxus/web"]
+
+[lib]
+name = "task_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "task-app"
+path = "src/main.rs"
+
+[dependencies]
+# The screens, and the frame they sit in.
+kit.workspace = true
+shell.workspace = true
+today-view.workspace = true
+inbox-view.workspace = true
+todo-view.workspace = true
+calendar-view.workspace = true
+timer-view.workspace = true
+# What the screens are handed, and what the app reads of it.
+task-assembly.workspace = true
+app-items.workspace = true
+capture.workspace = true
+event.workspace = true
+timer.workspace = true
+todo.workspace = true
+people.workspace = true
+time.workspace = true
+sign-in.workspace = true
+dioxus = { workspace = true, features = ["router", "launch"] }
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+futures-util.workspace = true
+futures-timer = "3"
+uuid = { version = "1", features = ["v4"] }
+# The clock, in a browser too.
+web-time = "1"
+
+# Spans and metrics, set up first in `main`: not in a page, which logs to the
+# browser's console.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+telemetry = { workspace = true, features = ["setup"] }
+# This device's folder, the issuer over HTTP, the loopback port sign-in comes
+# back on, and the device's own time zone.
+dirs = "7"
+drive-client.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# A page: the browser's own fetch, storage, clock and navigation.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+reqwest = { version = "0.13", default-features = false }
+wasm-bindgen = "0.2.127"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3.104"
+web-sys = { version = "0.3.104", features = ["Window", "Location", "Storage", "History", "Document", "Crypto", "console"] }
+uuid = { version = "1", features = ["v4", "js"] }
+futures-timer = { version = "3", features = ["wasm-bindgen"] }
+
+# The iPhone: the system's sign-in sheet (ASWebAuthenticationSession), and
+# the system's way of opening a link (Season's meals).
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+futures-channel = "0.3"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-authentication-services = "0.3"
+objc2-ui-kit = "0.3"
+
+[dev-dependencies]
+app-items-fake.workspace = true
+dioxus-ssr.workspace = true
+process.workspace = true

@@ -36,3 +36,15 @@ live-documents drive="/run/media/Development/fasttrackstudio/drive" root="/run/m
     trap '{{drive}}/scripts/dev.sh down' EXIT
     (cd {{drive}} && scripts/dev.sh up)
     cargo test -p drive-documents --test dev_stack -- --ignored --nocapture
+
+# The app's stylesheet: Tailwind over every screen's classes, from the kit's one input. Checked in (apps/task/assets/tailwind.css) so `dx build` needs no Tailwind; run this after adding a class
+css:
+    tailwindcss -i features/ui/kit/kit/assets/tailwind.css -o apps/task/assets/tailwind.css --minify
+
+# Task for iPhone: `just bundle-ios sim` (simulator), `device` (for TestFlight's signing). On a Mac with Xcode
+bundle-ios mode="sim":
+    scripts/bundle/ios.sh {{mode}}
+
+# Task in a browser: `dx build` (or `bundle`) of the `web` feature. dx needs the wasm-bindgen-cli the lockfile names (0.2.130 today)
+web:
+    cd apps/task && dx build --platform web --package task --bin task-app --no-default-features --features web
