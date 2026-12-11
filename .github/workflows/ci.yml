@@ -77,11 +77,11 @@ jobs:
           echo "IN=devenv shell --" >> "$GITHUB_ENV"
 
       # GitHub's runners: rustup reads rust-toolchain.toml (1.99.1), and mold
-      # comes from apt, for .cargo/config.toml's `-fuse-ld=mold`.
+      # comes from apt, for .cargo/config.toml's `-fuse-ld=mold`. The desktop app (Dioxus on WebKitGTK) links GTK and WebKit, from apt too.
       - name: Toolchain and mold
         if: ${{ runner.environment == 'github-hosted' }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq mold
+          sudo apt-get update -qq && sudo apt-get install -y -qq mold libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
           channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
           rustc --version
