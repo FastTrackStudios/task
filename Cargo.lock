@@ -18,6 +18,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "architect"
+version = "0.1.1"
+source = "git+https://github.com/FastTrackStudios/architect?rev=8067eba49a3e4dc19a385dcee6a5871ebe470126#8067eba49a3e4dc19a385dcee6a5871ebe470126"
+dependencies = [
+ "architect-macros",
+ "futures-core",
+]
+
+[[package]]
+name = "architect-macros"
+version = "0.1.1"
+source = "git+https://github.com/FastTrackStudios/architect?rev=8067eba49a3e4dc19a385dcee6a5871ebe470126#8067eba49a3e4dc19a385dcee6a5871ebe470126"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -59,6 +78,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "capture"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "people",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "capture-conformance"
+version = "26.12.0"
+dependencies = [
+ "capture",
+ "futures-util",
+ "people",
+ "time",
+]
+
+[[package]]
+name = "capture-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "capture",
+ "capture-conformance",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
+name = "capture-parser"
+version = "26.12.0"
+dependencies = [
+ "people",
+ "project",
+ "time",
+ "todo",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -76,10 +139,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "event"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "link",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "event-conformance"
+version = "26.12.0"
+dependencies = [
+ "event",
+ "futures-util",
+ "time",
+]
+
+[[package]]
+name = "event-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "event",
+ "event-conformance",
+ "time",
+ "tokio",
+ "tokio-stream",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -420,6 +523,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "link"
+version = "26.12.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -544,6 +657,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "people"
+version = "26.12.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -586,6 +709,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "process"
+version = "26.12.0"
+dependencies = [
+ "capture",
+ "event",
+ "people",
+ "project",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "timer",
+ "todo",
+]
+
+[[package]]
+name = "project"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "project-conformance"
+version = "26.12.0"
+dependencies = [
+ "futures-util",
+ "project",
+ "time",
+]
+
+[[package]]
+name = "project-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "project",
+ "project-conformance",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -656,6 +828,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -710,12 +902,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "schemars"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
@@ -732,6 +950,17 @@ name = "serde_derive"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_derive_internals"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -882,6 +1111,52 @@ dependencies = [
 [[package]]
 name = "time"
 version = "26.12.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "time-report"
+version = "26.12.0"
+dependencies = [
+ "time",
+ "timer",
+]
+
+[[package]]
+name = "timer"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "timer-conformance"
+version = "26.12.0"
+dependencies = [
+ "futures-util",
+ "time",
+ "timer",
+]
+
+[[package]]
+name = "timer-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "timer",
+ "timer-conformance",
+ "tokio",
+ "tokio-stream",
+]
 
 [[package]]
 name = "tinystr"
@@ -891,6 +1166,55 @@ checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
  "zerovec",
+]
+
+[[package]]
+name = "today"
+version = "26.12.0"
+dependencies = [
+ "capture",
+ "event",
+ "people",
+ "project",
+ "time",
+ "timer",
+ "todo",
+]
+
+[[package]]
+name = "todo"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "link",
+ "people",
+ "project",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "todo-conformance"
+version = "26.12.0"
+dependencies = [
+ "futures-util",
+ "people",
+ "time",
+ "todo",
+]
+
+[[package]]
+name = "todo-fake"
+version = "26.12.0"
+dependencies = [
+ "architect",
+ "todo",
+ "todo-conformance",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -904,6 +1228,31 @@ dependencies = [
  "pin-project-lite",
  "socket2",
  "windows-sys",
+]
+
+[[package]]
+name = "tokio-stream"
+version = "0.1.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]

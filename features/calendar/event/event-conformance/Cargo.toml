@@ -1,0 +1,19 @@
+[package]
+name = "event-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The calendar store's promises, as tests every Events implementation runs, fakes included"
+
+# A library only tests use: each implementation of `Events` takes it as a
+# dev-dependency and runs `suite!`. It uses UTC and fixed-offset zones only,
+# so an implementation needs no tz database to pass.
+[package.metadata.style]
+kind = "conformance"
+
+[dependencies]
+event.workspace = true
+time.workspace = true
+# Reading a subscription without waiting: `now_or_never`.
+futures-util = "0.3"

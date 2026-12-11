@@ -34,8 +34,29 @@ contract-allow = ["architect", "schemars", "serde", "thiserror"]
 
 [workspace.dependencies]
 # ── our crates: `cargo xtask new` adds each one here, in order ──
+capture = { path = "features/inbox/capture/capture" }
+capture-conformance = { path = "features/inbox/capture/capture-conformance" }
+capture-fake = { path = "features/inbox/capture/capture-fake" }
+capture-parser = { path = "features/inbox/capture/capture-parser" }
+event = { path = "features/calendar/event/event" }
+event-conformance = { path = "features/calendar/event/event-conformance" }
+event-fake = { path = "features/calendar/event/event-fake" }
+link = { path = "foundation/link" }
+people = { path = "foundation/people" }
+process = { path = "features/inbox/process/process" }
+project = { path = "features/project/project/project" }
+project-conformance = { path = "features/project/project/project-conformance" }
+project-fake = { path = "features/project/project/project-fake" }
 telemetry = { path = "features/platform/telemetry/telemetry" }
 time = { path = "foundation/time" }
+time-report = { path = "features/time/time-report/time-report" }
+timer = { path = "features/time/timer/timer" }
+timer-conformance = { path = "features/time/timer/timer-conformance" }
+timer-fake = { path = "features/time/timer/timer-fake" }
+today = { path = "features/today/today/today" }
+todo = { path = "features/inbox/todo/todo" }
+todo-conformance = { path = "features/inbox/todo/todo-conformance" }
+todo-fake = { path = "features/inbox/todo/todo-fake" }
 
 # ── outside crates ──
 architect = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
