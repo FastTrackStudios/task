@@ -1,33 +1,51 @@
 # How many other crates recompile when each crate is edited.
 # Written by `cargo xtask layout --record`. A number here may only go up on purpose.
+   4 caldav
+   0 caldav-client
+   2 caldav-conformance
+   1 caldav-fake
+   0 caldav-server
+   3 caldav-wire
    0 calendar-view
-   7 capture
-   1 capture-conformance
-   2 capture-fake
-   2 capture-parser
-   8 event
-   1 event-conformance
-   3 event-fake
+  13 capture
+   2 capture-conformance
+   2 capture-document
+   5 capture-fake
+   3 capture-parser
+   7 document-items
+   2 drive-documents
+  21 event
+   2 event-conformance
+   2 event-document
+   8 event-fake
+   4 ical
    0 inbox-view
    5 kit
-  14 link
-  14 people
-   1 process
-  13 project
-   1 project-conformance
-   3 project-fake
-   0 task
+  28 link
+   1 old-task
+   0 old-task-folder
+  21 people
+   4 process
+   2 process-sink
+  20 project
+   2 project-conformance
+   2 project-document
+   6 project-fake
+   1 task-assembly
+   0 task-cli
    1 telemetry
-  25 time
-   1 time-report
-   9 timer
-   1 timer-conformance
-   4 timer-fake
+  42 time
+   2 time-report
+  15 timer
+   2 timer-conformance
+   2 timer-document
+   7 timer-fake
    0 timer-view
-   2 today
+   3 today
    0 today-view
-  10 todo
-   1 todo-conformance
-   5 todo-fake
+  16 todo
+   2 todo-conformance
+   2 todo-document
+   8 todo-fake
    0 todo-view
    0 xtask
