@@ -48,31 +48,31 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-items"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "event",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "app-items-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "app-items",
  "futures-util",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "app-items-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "app-items",
  "app-items-conformance",
  "architect",
  "event",
- "time 26.12.2",
+ "time 26.12.3",
  "tokio",
  "tokio-stream",
 ]
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "caldav"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "event",
@@ -451,12 +451,12 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "caldav-client"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "caldav",
  "caldav-conformance",
@@ -468,44 +468,44 @@ dependencies = [
  "ical",
  "reqwest",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "caldav-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "caldav",
  "event",
  "futures-executor",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "caldav-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "caldav",
  "caldav-conformance",
  "document-items",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "caldav-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "caldav",
  "caldav-conformance",
  "caldav-wire",
  "event",
  "ical",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "caldav-server"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "axum",
@@ -515,23 +515,23 @@ dependencies = [
  "event-fake",
  "futures-executor",
  "ical",
- "time 26.12.2",
+ "time 26.12.3",
  "tower",
 ]
 
 [[package]]
 name = "caldav-wire"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "event",
  "ical",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "calendar-view"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "dioxus",
  "dioxus-ssr",
@@ -539,14 +539,14 @@ dependencies = [
  "event-fake",
  "kit",
  "lucide-dioxus",
- "time 26.12.2",
+ "time 26.12.3",
  "todo",
  "todo-fake",
 ]
 
 [[package]]
 name = "capture"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "people",
@@ -554,22 +554,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "capture-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "futures-util",
  "people",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "capture-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "capture",
@@ -577,12 +577,12 @@ dependencies = [
  "document-items",
  "futures-util",
  "people",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "capture-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "capture",
@@ -593,11 +593,11 @@ dependencies = [
 
 [[package]]
 name = "capture-parser"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "people",
  "project",
- "time 26.12.2",
+ "time 26.12.3",
  "todo",
 ]
 
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "commands"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect-mcp",
  "architect-surface",
@@ -766,7 +766,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "time-report",
  "timer",
  "timer-fake",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "document-items"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "futures-util",
@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "drive-documents"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "document-items",
  "drive-client",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "event"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "link",
@@ -2073,38 +2073,38 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "event-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "event",
  "futures-util",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "event-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "document-items",
  "event",
  "event-conformance",
  "futures-util",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "event-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "event",
  "event-conformance",
- "time 26.12.2",
+ "time 26.12.3",
  "tokio",
  "tokio-stream",
 ]
@@ -3020,12 +3020,12 @@ dependencies = [
 
 [[package]]
 name = "ical"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "event",
  "icalendar",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
@@ -3188,7 +3188,7 @@ checksum = "2a0813be332553f857953298749fa19549e8b61b80589757c29b4e2a804fa9c6"
 
 [[package]]
 name = "inbox-view"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
@@ -3203,7 +3203,7 @@ dependencies = [
  "process",
  "project",
  "project-fake",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "todo",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "issuer-token"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "ring",
  "serde",
@@ -3468,13 +3468,13 @@ dependencies = [
 
 [[package]]
 name = "kit"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "clsx",
  "dioxus",
  "futures-util",
  "lucide-dioxus",
- "time 26.12.2",
+ "time 26.12.3",
  "tw_merge",
 ]
 
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "link"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "schemars",
  "serde",
@@ -4462,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "old-task"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
@@ -4475,7 +4475,7 @@ dependencies = [
  "serde",
  "serde_yaml",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "todo",
@@ -4485,7 +4485,7 @@ dependencies = [
 
 [[package]]
 name = "old-task-folder"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
@@ -4497,7 +4497,7 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "todo",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "peer-config"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "caldav",
  "ring",
@@ -4691,7 +4691,7 @@ dependencies = [
 
 [[package]]
 name = "peer-server"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect-mcp",
  "architect-surface",
@@ -4713,7 +4713,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "tokio",
@@ -4724,7 +4724,7 @@ dependencies = [
 
 [[package]]
 name = "people"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "schemars",
  "serde",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "process"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "event",
@@ -4996,14 +4996,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "todo",
 ]
 
 [[package]]
 name = "process-sink"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "capture",
@@ -5014,7 +5014,7 @@ dependencies = [
  "process",
  "project",
  "project-fake",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "todo",
@@ -5023,28 +5023,28 @@ dependencies = [
 
 [[package]]
 name = "project"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "project-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "futures-util",
  "project",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "project-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "futures-util",
@@ -5058,7 +5058,7 @@ dependencies = [
 
 [[package]]
 name = "project-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "project",
@@ -5366,7 +5366,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reminder"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "capture",
@@ -5376,34 +5376,34 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
 ]
 
 [[package]]
 name = "reminder-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "futures-util",
  "reminder",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "reminder-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "document-items",
  "futures-util",
  "reminder",
  "reminder-conformance",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "reminder-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "reminder",
@@ -5694,7 +5694,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "season-items"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "app-items",
  "app-items-conformance",
@@ -5705,7 +5705,7 @@ dependencies = [
  "loro",
  "season-schedule",
  "time 0.3.55",
- "time 26.12.2",
+ "time 26.12.3",
  "tokio",
  "tokio-stream",
 ]
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "shell"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
@@ -6012,7 +6012,7 @@ dependencies = [
  "lucide-dioxus",
  "people",
  "project-fake",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "todo-fake",
@@ -6026,7 +6026,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sign-in"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -6373,7 +6373,7 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
 name = "task"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "app-items",
  "app-items-fake",
@@ -6405,7 +6405,7 @@ dependencies = [
  "sign-in",
  "task-assembly",
  "telemetry",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-view",
  "today-view",
@@ -6421,7 +6421,7 @@ dependencies = [
 
 [[package]]
 name = "task-assembly"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "app-items",
  "architect",
@@ -6455,7 +6455,7 @@ dependencies = [
  "reminder-document",
  "season-items",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-document",
  "todo",
@@ -6468,7 +6468,7 @@ dependencies = [
 
 [[package]]
 name = "task-cli"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect-mcp",
  "commands",
@@ -6477,12 +6477,12 @@ dependencies = [
  "task-assembly",
  "telemetry",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "task-peer"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "axum",
  "peer-config",
@@ -6495,7 +6495,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -6593,7 +6593,7 @@ dependencies = [
 
 [[package]]
 name = "time"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "schemars",
  "serde",
@@ -6619,48 +6619,48 @@ dependencies = [
 
 [[package]]
 name = "time-report"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
 ]
 
 [[package]]
 name = "timer"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "timer-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "futures-util",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
 ]
 
 [[package]]
 name = "timer-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "document-items",
  "futures-util",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-conformance",
 ]
 
 [[package]]
 name = "timer-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "timer",
@@ -6671,7 +6671,7 @@ dependencies = [
 
 [[package]]
 name = "timer-view"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "dioxus",
  "dioxus-ssr",
@@ -6679,7 +6679,7 @@ dependencies = [
  "lucide-dioxus",
  "project",
  "project-fake",
- "time 26.12.2",
+ "time 26.12.3",
  "time-report",
  "timer",
  "timer-fake",
@@ -6705,20 +6705,20 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "today"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "event",
  "people",
  "project",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "todo",
 ]
 
 [[package]]
 name = "today-view"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
@@ -6728,7 +6728,7 @@ dependencies = [
  "event-fake",
  "kit",
  "lucide-dioxus",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "today",
@@ -6738,7 +6738,7 @@ dependencies = [
 
 [[package]]
 name = "todo"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "link",
@@ -6748,35 +6748,35 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "time 26.12.2",
+ "time 26.12.3",
 ]
 
 [[package]]
 name = "todo-conformance"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "futures-util",
  "people",
- "time 26.12.2",
+ "time 26.12.3",
  "todo",
 ]
 
 [[package]]
 name = "todo-document"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "document-items",
  "futures-util",
  "people",
- "time 26.12.2",
+ "time 26.12.3",
  "todo",
  "todo-conformance",
 ]
 
 [[package]]
 name = "todo-fake"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "architect",
  "todo",
@@ -6787,7 +6787,7 @@ dependencies = [
 
 [[package]]
 name = "todo-view"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "capture-parser",
  "dioxus",
@@ -6797,7 +6797,7 @@ dependencies = [
  "people",
  "project",
  "project-fake",
- "time 26.12.2",
+ "time 26.12.3",
  "timer",
  "timer-fake",
  "today",
@@ -8094,7 +8094,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "layout",
 ]
@@ -8228,8 +8228,8 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zone-database"
-version = "26.12.2"
+version = "26.12.3"
 dependencies = [
  "jiff",
- "time 26.12.2",
+ "time 26.12.3",
 ]

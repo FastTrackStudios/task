@@ -43,6 +43,21 @@ to `/usr/local/bin`.
 `deploy/Containerfile` is the same thing as a container image. Nothing in the
 repo deploys anything.
 
+**Released binary.** A `v*` tag also builds `task-peer` (`release-peer.yml`,
+`just peer-bundle <tag>`) and puts `task-peer-<tag>-x86_64-unknown-linux-gnu.tar.gz`
+and its `.sha256` on the tag's Release: one folder holding the stripped binary,
+`config.example.toml` and `task-peer.service`. It is linked against the build
+host's glibc; a Nix host relinks it (infra's `packages/task-peer-release`).
+
+**Sharing a host with Drive.** Drive's node treats a connection from the
+computer itself (loopback, not proxied, no token) as that computer, with every
+permission, and checks every other connection's access token. The peer reads one
+token, once, at start, and an access token lives 15 minutes, so a peer on a host
+that runs its own Drive node runs where that node's loopback is its own: the same
+machine, or the same container, with `drive.node = "ws://127.0.0.1:<port>/sync"`
+and no token. A peer on another machine needs a token that outlives its start
+(not built yet).
+
 ## Settings
 
 A TOML file (`--config <file>`, else `$TASK_PEER_CONFIG`, else

@@ -49,6 +49,10 @@ bundle-ios mode="sim":
 web-bundle tag="dev":
     scripts/bundle/web.sh {{tag}}
 
+# The always-on peer as the infra site installs it: `dist/task-peer-TAG-x86_64-unknown-linux-gnu.tar.gz` (the stripped binary, the settings example, the unit) and its `.sha256` line. `just peer-bundle v26.12.3`
+peer-bundle tag="dev":
+    scripts/bundle/peer.sh {{tag}}
+
 # Task in a browser: `dx build` (or `bundle`) of the `web` feature. dx needs the wasm-bindgen-cli the lockfile names (0.2.130 today)
 web:
     cd apps/task && dx build --platform web --package task --bin task-app --no-default-features --features web
