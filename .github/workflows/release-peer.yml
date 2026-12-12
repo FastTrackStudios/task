@@ -1,0 +1,88 @@
+# Task's always-on peer, for the infra site (task.fasttrackstudio.app): on a
+# release tag, build `task-peer` and put it on that tag's GitHub Release.
+#
+#   tag v*.*.*   `just peer-bundle <tag>`: task-peer-<tag>-x86_64-unknown-linux-gnu.tar.gz
+#                (one folder: the stripped binary, the settings example, the unit)
+#                and its `.sha256` line, uploaded to the tag's Release, which is
+#                created here if the tag has none (release-web and the iOS
+#                workflow may have made it first). The line is not SHA256SUMS:
+#                release-web writes that file to the same Release.
+#   workflow_dispatch  builds the archive and keeps it as a run artifact; uploads nothing.
+#
+# Runs where ci.yml does: the self-hosted pool takes a release's job, in the
+# devenv shell.
+name: Release peer
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-peer-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # the tag's GitHub Release and its assets
+
+jobs:
+  peer:
+    name: Peer archive
+    runs-on: [self-hosted, thebattleship]
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'dev' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      # Season's schedule crate (a git dependency) is in a private repository:
+      # a read-only fts-forge token for it, as ci.yml.
+      - name: Read access to Season
+        id: season
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.FORGE_APP_ID }}
+          private-key: ${{ secrets.FORGE_APP_PRIVATE_KEY }}
+          owner: Codys-Wright
+          repositories: season
+          permission-contents: read
+      - name: Git uses it for Season
+        env:
+          TOKEN: ${{ steps.season.outputs.token }}
+        run: |
+          git config --global url."https://x-access-token:${TOKEN}@github.com/Codys-Wright/".insteadOf "https://github.com/Codys-Wright/"
+          echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/devenv
+      - name: The devenv shell, and the pinned toolchain
+        run: devenv shell -- fleet-doctor
+
+      - name: Build the archive
+        run: devenv shell -- just peer-bundle "$TAG"
+
+      - name: What is in it
+        run: |
+          tar tzf "dist/task-peer-$TAG-x86_64-unknown-linux-gnu.tar.gz" | sort
+          cat "dist/task-peer-$TAG-x86_64-unknown-linux-gnu.tar.gz.sha256"
+
+      - name: Keep it as a run artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-peer-${{ env.TAG }}
+          path: dist/
+
+      # The Release may exist already (the tag's notes, the iOS line): only
+      # created when it does not, and its assets replaced if this reruns.
+      - name: Upload to the tag's Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          devenv shell -- gh release view "$TAG" >/dev/null 2>&1 \
+            || devenv shell -- gh release create "$TAG" --verify-tag --title "$TAG" --notes "Task $TAG" \
+            || devenv shell -- gh release view "$TAG" >/dev/null  # another workflow made it first
+          devenv shell -- gh release upload "$TAG" "dist/task-peer-$TAG-x86_64-unknown-linux-gnu.tar.gz" "dist/task-peer-$TAG-x86_64-unknown-linux-gnu.tar.gz.sha256" --clobber
