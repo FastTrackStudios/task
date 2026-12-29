@@ -31,6 +31,19 @@ impl Commands {
     }
 }
 
+/// The tools that change nothing, as [`Command::reads`] says it of a command.
+const READS: [&str; 9] = [
+    "inbox",
+    "todos",
+    "today",
+    "events",
+    "hidden_events",
+    "find_event",
+    "timers",
+    "report",
+    "projects",
+];
+
 /// One op per command, from the enum's schema.
 fn ops() -> Vec<Op> {
     let schema = serde_json::to_value(schema_for!(Command)).expect("a schema is JSON");
@@ -57,8 +70,11 @@ fn ops() -> Vec<Op> {
                     object.insert("$defs".into(), defs.clone());
                 }
             }
-            let reads = matches!(name.as_str(), "inbox" | "todos" | "today" | "events" | "timers" | "report");
-            let effect = if reads { Effect::Reads } else { Effect::Changes };
+            let effect = if READS.contains(&name.as_str()) {
+                Effect::Reads
+            } else {
+                Effect::Changes
+            };
             Some(Op::new(format!("task.{name}"), effect, description, input))
         })
         .collect()

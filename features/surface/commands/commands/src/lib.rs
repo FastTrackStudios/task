@@ -11,7 +11,12 @@
 //! Commands read and write through [`Services`]: the five services of the
 //! assembly that built them, so they see the same documents the apps do, live.
 
+mod events;
 pub mod mcp;
+mod projects;
+mod timers;
+mod todos;
+pub mod words;
 
 use std::sync::{
     Arc,
@@ -19,15 +24,16 @@ use std::sync::{
 };
 
 use capture::{Capture, CaptureAction, CaptureError, CaptureId, Captures, CapturesRef, Response, Source, Status as CaptureStatus};
-use event::{Event, EventAction, EventError, Events, EventsRef, Window};
+pub use event::Scope;
+use event::{Event, EventError, Events, EventsRef, Window};
 use people::Creator;
 use process::{Card, Outcome, ProcessError, Sink, Write, WriteError, carry_out, plan};
-use project::{ProjectId, Projects, ProjectsRef};
+use project::{ProjectError, Projects, ProjectsRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::{Date, Duration, Instant, Interval, Offset, Zone, Zones};
 use timer::{EntryId, For, TimerAction, TimerError, Timers, TimersRef};
-use todo::{Status as TodoStatus, Todo, TodoAction, TodoError, TodoId, Todos, TodosRef};
+use todo::{Todo, TodoAction, TodoError, TodoId, Todos, TodosRef};
 
 /// The five services commands read and write: captures, to-dos, events,
 /// projects and timers. Cheap to clone: every clone is the same services.
@@ -66,23 +72,53 @@ pub enum Command {
     /// Decide what a capture is: a to-do (read from its words), already
     /// done, later, kept (a suggestion), or deleted.
     Process { id: String, decision: Decision },
-    /// The to-dos: the open ones, or every one with `all`.
-    Todos {
-        #[serde(default)]
-        all: bool,
-    },
+    /// The to-dos: the open ones, or every one with `all`; narrowed to a
+    /// project, a status, a tag, a context or what is due by a day. `total`
+    /// in the answer is how many match, however few are given.
+    Todos(TodoQuery),
     /// Add a to-do from words, read the way quick-add reads them: `Call Sam
     /// tomorrow !high #phone @office +Album`.
     AddTodo { words: String },
     /// Complete a to-do (a repeating one moves on to its next date).
     Complete { id: String },
+    /// Change a to-do: its title, notes, due and scheduled day, project,
+    /// tags, contexts, parent, repeat, estimate, priority, who it waits on
+    /// since when, or its status. Only what is given changes.
+    EditTodo(Box<TodoEdit>),
     /// Today: what to do, what is late, who is waited on, what is running,
     /// and today's events.
     Today,
-    /// Add an event. `start` and `end` are RFC 3339 (`2026-12-14T19:00:00Z`).
-    AddEvent { title: String, start: String, end: String },
-    /// The events from one day to another, inclusive.
+    /// Add an event. `start` and `end` are times (`2026-12-14T19:00:00Z`, or
+    /// `friday 19:00` where the person is), or two days for an all-day one.
+    AddEvent(NewEvent),
+    /// The events from one day to another, inclusive. A meeting of a series
+    /// has the id `series@2026-12-14`, which the other event tools take.
     Events { from: Date, to: Date },
+    /// Change an event: its title, place, notes, time or repeat. Of a series,
+    /// one meeting (`this`), that one and the rest (`this_and_following`) or
+    /// `all` of them. Only what is given changes.
+    EditEvent(EventEdit),
+    /// Leave one meeting of a repeating event out, by its id
+    /// (`series@2026-12-14`) or the series' id and the date.
+    SkipEvent {
+        id: String,
+        #[serde(default)]
+        date: Option<String>,
+    },
+    /// Put a meeting that was left out back (say its date), or bring back an
+    /// event that is hidden because an outside calendar removed it.
+    RestoreEvent {
+        id: String,
+        #[serde(default)]
+        date: Option<String>,
+    },
+    /// The events hidden because an outside calendar removed them, the last
+    /// to go first. `restore_event` brings one back.
+    HiddenEvents,
+    /// The events an outside system knows by a reference
+    /// (`pco:plan_time:123`), as given when they were added; hidden ones too.
+    /// None: it isn't here yet.
+    FindEvent { reference: String },
     /// Start the timer (stopping what ran before), on a to-do if one is named.
     StartTimer {
         description: String,
@@ -91,13 +127,226 @@ pub enum Command {
     },
     /// Stop the timer.
     StopTimer,
-    /// The timer's entries, the latest first.
-    Timers {
-        #[serde(default)]
-        limit: Option<usize>,
-    },
-    /// Time tracked from one day to another, inclusive: by day and by project.
+    /// The timer's entries, the latest first: 20 of them unless `limit` says
+    /// otherwise, narrowed to a range of days, a project or a to-do. `total`
+    /// and `total_seconds` count every one that matches.
+    Timers(TimerQuery),
+    /// Put a timer entry right: its words, its start, its end, or what it was
+    /// for. Only what is given changes.
+    EditEntry(EntryEdit),
+    /// Time tracked from one day to another, inclusive: by day, by project
+    /// and by the people the projects are for.
     Report { from: Date, to: Date },
+    /// The projects in hand (active or on hold), or every one with `all`:
+    /// where the work stands, when it began, when it should be done.
+    Projects {
+        #[serde(default)]
+        all: bool,
+    },
+    /// Rename a project, say where its work stands (`active`, `on_hold`,
+    /// `done`, `cancelled`, `stale`), or set its start or target day.
+    EditProject(ProjectEdit),
+}
+
+/// Which to-dos to list. Every part narrows the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct TodoQuery {
+    /// Finished ones too.
+    #[serde(default)]
+    pub all: bool,
+    /// Only those in this project: its name or id.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Only those that are `open`, `waiting`, `done` or `cancelled`.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// Only those with this tag.
+    #[serde(default)]
+    pub tag: Option<String>,
+    /// Only those in this context (`@phone`).
+    #[serde(default)]
+    pub context: Option<String>,
+    /// Only those due or scheduled on this day or before: `2026-12-14`,
+    /// `tomorrow`, `friday`.
+    #[serde(default)]
+    pub due_by: Option<String>,
+    /// At most this many, the oldest first.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Leave this many out first, to page through them.
+    #[serde(default)]
+    pub skip: Option<usize>,
+}
+
+/// What to change about a to-do. What is left out stays as it is; `none`
+/// takes away a date, a project, a parent, a repeat, an estimate or a wait.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct TodoEdit {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// The deadline: `2026-12-24`, `tomorrow`, `friday`, `next friday`, or
+    /// `none`.
+    #[serde(default)]
+    pub due: Option<String>,
+    /// The day it is planned for, read as `due` is.
+    #[serde(default)]
+    pub scheduled: Option<String>,
+    /// The project's name or id, or `none`.
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub add_tags: Vec<String>,
+    #[serde(default)]
+    pub remove_tags: Vec<String>,
+    /// Where or with what it is done: `@phone`.
+    #[serde(default)]
+    pub add_contexts: Vec<String>,
+    #[serde(default)]
+    pub remove_contexts: Vec<String>,
+    /// The id of the to-do it is a part of, or `none`.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// `every monday`, `every 2 weeks`, `daily`, an RRULE, or `none` to stop.
+    #[serde(default)]
+    pub repeat: Option<String>,
+    /// Who it waits on, or `none` when they answered.
+    #[serde(default)]
+    pub waiting_on: Option<String>,
+    /// The day they were asked: `2026-12-04`, `yesterday`, `last friday`.
+    /// Today unless said.
+    #[serde(default)]
+    pub asked_on: Option<String>,
+    /// How long it should take: `30m`, `1h30m`, or `none`.
+    #[serde(default)]
+    pub estimate: Option<String>,
+    /// `none`, `low`, `normal`, `high` or `critical`.
+    #[serde(default)]
+    pub priority: Option<String>,
+    /// `open`, `done` or `cancelled`.
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+/// An event to add.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct NewEvent {
+    pub title: String,
+    /// `2026-12-14T19:00:00Z`, `2026-12-14 19:00` or `friday 19:00` where the
+    /// person is, or a day alone.
+    pub start: String,
+    /// Read as `start` is; a clock alone (`21:00`) is on the day it starts.
+    pub end: String,
+    #[serde(default)]
+    pub place: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// `every sunday`, `every 2 weeks`, or an RRULE.
+    #[serde(default)]
+    pub repeat: Option<String>,
+    /// What an outside system calls it (`pco:plan_time:123`), so
+    /// `find_event` finds it again and it is never added twice.
+    #[serde(default)]
+    pub reference: Option<String>,
+}
+
+/// What to change about an event. What is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct EventEdit {
+    /// The event's id, or one meeting's (`series@2026-12-14`).
+    pub id: String,
+    /// Which meeting of the series, when the id doesn't say.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// Which meetings change: `this` when one is named, else `all`.
+    #[serde(default)]
+    pub scope: Option<Scope>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Empty takes it away.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// Empty takes them away.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// When it starts now: a time, a day alone (it keeps its hour) or a clock
+    /// alone (it keeps its day). It lasts as long as it did.
+    #[serde(default)]
+    pub start: Option<String>,
+    #[serde(default)]
+    pub end: Option<String>,
+    /// `every sunday`, `every 2 weeks`, an RRULE, or `none` to stop.
+    #[serde(default)]
+    pub repeat: Option<String>,
+}
+
+/// Which timer entries to list. Every part narrows the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct TimerQuery {
+    /// At most this many, the latest first.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// From this day: `2026-11-01`, `yesterday`, `last monday`.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// To this day, in it. Today unless said.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Only time on this project (its name or id) or on a to-do in it.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Only time on this to-do, by its id.
+    #[serde(default)]
+    pub todo: Option<String>,
+}
+
+/// What to put right about a timer entry. What is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct EntryEdit {
+    pub id: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// `17:30` on the day it started, `yesterday 17:30`, or
+    /// `2026-12-14T17:30:00Z`.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// Read as `start` is.
+    #[serde(default)]
+    pub end: Option<String>,
+    /// The to-do it was for, by its id, or `none`.
+    #[serde(default)]
+    pub todo: Option<String>,
+    /// The project it was for, by name or id, or `none`.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+/// What to change about a project. What is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct ProjectEdit {
+    /// Which project: its name or id.
+    pub project: String,
+    /// Its new name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `active`, `on_hold`, `done`, `cancelled` or `stale`.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The day work began, or `none`.
+    #[serde(default)]
+    pub start: Option<String>,
+    /// The day it should be done, or `none`.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 impl Command {
@@ -106,11 +355,14 @@ impl Command {
         matches!(
             self,
             Command::Inbox
-                | Command::Todos { .. }
+                | Command::Todos(_)
                 | Command::Today
                 | Command::Events { .. }
-                | Command::Timers { .. }
+                | Command::HiddenEvents
+                | Command::FindEvent { .. }
+                | Command::Timers(_)
                 | Command::Report { .. }
+                | Command::Projects { .. }
         )
     }
 }
@@ -179,6 +431,8 @@ pub enum Reply {
     },
     Todos {
         todos: Vec<TodoRow>,
+        /// How many match, however few of them are given.
+        total: usize,
     },
     Today {
         inbox: usize,
@@ -194,11 +448,20 @@ pub enum Reply {
     Timers {
         running: Option<EntryRow>,
         entries: Vec<EntryRow>,
+        /// How many match, however few of them are given.
+        total: usize,
+        /// How long those that match are together.
+        total_seconds: i64,
     },
     Report {
         total_seconds: i64,
         by_day: Vec<(String, i64)>,
         by_project: Vec<(Option<String>, i64)>,
+        /// For each person a project is for or with, all the time spent on it.
+        by_person: Vec<(String, i64)>,
+    },
+    Projects {
+        projects: Vec<ProjectRow>,
     },
 }
 
@@ -217,14 +480,60 @@ pub struct TodoRow {
     pub status: String,
     pub priority: String,
     pub due: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<String>,
+    /// The project's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// With the `@`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<String>,
+    /// The id of the to-do it is a part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Its repeat, as an RRULE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EventRow {
     pub id: String,
     pub title: String,
+    /// A time, or a day for an all-day event.
     pub start: String,
+    /// A time, or the last day of an all-day event that lasts several.
     pub end: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// The series it is a meeting of, and that meeting's date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// A series' repeat, as an RRULE, and the dates left out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+    /// What an outside system calls it: `pco:plan_time:123`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// When it was hidden, because an outside calendar removed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -235,6 +544,23 @@ pub struct EntryRow {
     /// `None` while it runs.
     pub end: Option<String>,
     pub seconds: i64,
+    /// What it was for: `todo:<id>`, `event:<id>` or `project:<id>`.
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// The name of the project it counts towards, in a list of entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectRow {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 /// Why a command did not happen.
@@ -254,6 +580,8 @@ pub enum Failure {
     #[error(transparent)]
     Timer(#[from] TimerError),
     #[error(transparent)]
+    Project(#[from] ProjectError),
+    #[error(transparent)]
     Process(#[from] ProcessError),
     #[error(transparent)]
     Write(#[from] process::Failed),
@@ -271,16 +599,27 @@ fn fresh(prefix: &str, env: &Env) -> String {
     format!("{prefix}-{}-{nanos:x}-{count:x}-{:x}", env.now.0, std::process::id())
 }
 
-/// The one place every command goes: do `command` with `services`.
+/// Do `command` with `services`, for a person at a terminal
+/// ([`execute_from`] is for any other surface).
 ///
 /// # Errors
 ///
 /// A [`Failure`] naming what refused it.
 pub fn execute(services: &Services, env: &Env, command: Command) -> Result<Reply, Failure> {
+    execute_from(services, env, Source::Cli, command)
+}
+
+/// The one place every command goes: do `command`, asked for through
+/// `source`, which a capture keeps.
+///
+/// # Errors
+///
+/// A [`Failure`] naming what refused it.
+pub fn execute_from(services: &Services, env: &Env, source: Source, command: Command) -> Result<Reply, Failure> {
     match command {
         Command::Capture { words } => {
             let id = fresh("c", env);
-            let capture = Capture::new(&id, &words, Source::Cli, env.now, env.creator.clone());
+            let capture = Capture::new(&id, &words, source, env.now, env.creator.clone());
             services.captures.execute(CaptureAction::Add { capture })?;
             Ok(Reply::Done { id: Some(id) })
         }
@@ -299,14 +638,11 @@ pub fn execute(services: &Services, env: &Env, command: Command) -> Result<Reply
             Ok(Reply::Inbox { captures: rows })
         }
         Command::Process { id, decision } => process(services, env, &id, decision),
-        Command::Todos { all } => {
-            let list = services.todos.list();
-            let todos = list.iter().filter(|todo| all || !todo.status.is_terminal()).map(todo_row).collect();
-            Ok(Reply::Todos { todos })
-        }
+        Command::Todos(query) => todos::query(services, env, &query).map(|reply| with_project_names(services, reply)),
+        Command::EditTodo(edit) => todos::edit(services, env, &edit),
         Command::AddTodo { words } => {
             let id = fresh("t", env);
-            let todo = draft(services, env, &id, &words);
+            let todo = draft(services, env, &id, &words, env.today());
             services.todos.execute(TodoAction::Add { todo })?;
             Ok(Reply::Done { id: Some(id) })
         }
@@ -321,15 +657,13 @@ pub fn execute(services: &Services, env: &Env, command: Command) -> Result<Reply
             })?;
             Ok(Reply::Done { id: Some(id.0) })
         }
-        Command::Today => Ok(today(services, env)),
-        Command::AddEvent { title, start, end } => {
-            let when = when(env, &start, &end)?;
-            let id = fresh("ev", env);
-            services.events.execute(EventAction::Add {
-                event: Event::new(&id, &title, when),
-            })?;
-            Ok(Reply::Done { id: Some(id) })
-        }
+        Command::Today => Ok(with_project_names(services, today(services, env))),
+        Command::AddEvent(new) => events::add(services, env, &new),
+        Command::EditEvent(edit) => events::edit(services, env, &edit),
+        Command::SkipEvent { id, date } => events::skip(services, env, &id, date.as_deref()),
+        Command::RestoreEvent { id, date } => events::restore(services, env, &id, date.as_deref()),
+        Command::HiddenEvents => Ok(events::hidden(services)),
+        Command::FindEvent { reference } => events::find(services, &reference),
         Command::Events { from, to } => {
             let window = days(env, from, to)?;
             let events = services.events.range(window).iter().map(|shown| event_row(&shown.event)).collect();
@@ -356,20 +690,10 @@ pub fn execute(services: &Services, env: &Env, command: Command) -> Result<Reply
             services.timers.execute(TimerAction::Stop { at: env.now })?;
             Ok(Reply::Done { id: None })
         }
-        Command::Timers { limit } => {
-            let log = services.timers.log().settled();
-            let mut entries: Vec<_> = log.iter().collect();
-            entries.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| b.id.cmp(&a.id)));
-            let rows = entries
-                .into_iter()
-                .take(limit.unwrap_or(20))
-                .map(|entry| entry_row(entry, env.now))
-                .collect();
-            Ok(Reply::Timers {
-                running: log.running().map(|entry| entry_row(&entry, env.now)),
-                entries: rows,
-            })
-        }
+        Command::Timers(query) => timers::query(services, env, &query),
+        Command::EditEntry(edit) => timers::edit(services, env, &edit),
+        Command::Projects { all } => Ok(projects::list(services, all)),
+        Command::EditProject(edit) => projects::edit(services, env, &edit),
         Command::Report { from, to } => report(services, env, from, to),
     }
 }
@@ -380,8 +704,9 @@ fn process(services: &Services, env: &Env, id: &str, decision: Decision) -> Resu
         id: id.to_string(),
     })?;
     let outcome = match decision {
+        // `tomorrow` is the day after it was captured, whenever it is processed.
         Decision::Task => Outcome::Task {
-            todo: draft(services, env, &fresh("t", env), &capture.words),
+            todo: draft(services, env, &fresh("t", env), &capture.words, words::day_of(env, capture.created)),
         },
         Decision::Done => Outcome::Done,
         Decision::Soon => Outcome::Later { response: Response::Hard },
@@ -395,16 +720,30 @@ fn process(services: &Services, env: &Env, id: &str, decision: Decision) -> Resu
     Ok(Reply::Done { id: None })
 }
 
-/// The to-do `words` describe, in the project they name when one is known.
-fn draft(services: &Services, env: &Env, id: &str, words: &str) -> Todo {
-    let known: Vec<(ProjectId, String)> = services
-        .projects
-        .portfolio()
-        .current()
-        .into_iter()
-        .map(|project| (project.core.id.clone(), project.core.name.clone()))
-        .collect();
-    capture_parser::parse(words, env.today()).todo(id, env.now, env.creator.clone(), &known)
+/// The to-do `words` say on `said_on`, in the project they name when one is
+/// known.
+fn draft(services: &Services, env: &Env, id: &str, words: &str, said_on: Date) -> Todo {
+    let known = projects::open_names(services);
+    capture_parser::parse(words, said_on).todo(id, env.now, env.creator.clone(), &known)
+}
+
+/// `reply` with each to-do's project called what a person calls it.
+fn with_project_names(services: &Services, mut reply: Reply) -> Reply {
+    let portfolio = services.projects.portfolio();
+    let name = |rows: &mut Vec<TodoRow>| {
+        for project in rows.iter_mut().filter_map(|row| row.project.as_mut()) {
+            *project = projects::name_of(&portfolio, project);
+        }
+    };
+    match &mut reply {
+        Reply::Todos { todos, .. } => name(todos),
+        Reply::Today { todos, waiting, .. } => {
+            name(todos);
+            name(waiting);
+        }
+        _ => {}
+    }
+    reply
 }
 
 fn today(services: &Services, env: &Env) -> Reply {
@@ -432,20 +771,9 @@ fn today(services: &Services, env: &Env) -> Reply {
 fn report(services: &Services, env: &Env, from: Date, to: Date) -> Result<Reply, Failure> {
     let window = days(env, from, to)?;
     let interval = Interval::new(window.from, window.to).ok_or_else(|| Failure::Input("the range runs backwards".into()))?;
-    let todos = services.todos.list();
-    let names: Vec<(String, String)> = services
-        .projects
-        .portfolio()
-        .current()
-        .into_iter()
-        .map(|project| (project.core.id.0.clone(), project.core.name.clone()))
-        .collect();
-    let mut directory = time_report::Directory::default();
-    for todo in todos.iter() {
-        if let Some(project) = &todo.project {
-            directory.todo_project.insert(todo.id.0.clone(), project.0.clone());
-        }
-    }
+    let directory = timers::directory(services);
+    // Finished projects keep their names here: the time was spent on them.
+    let portfolio = services.projects.portfolio();
     let log = services.timers.log().settled();
     let report = time_report::report(&log, interval, env.now, &env.zone, env, &directory);
     Ok(Reply::Report {
@@ -458,15 +786,12 @@ fn report(services: &Services, env: &Env, from: Date, to: Date) -> Result<Reply,
         by_project: report
             .projects_ranked()
             .into_iter()
-            .map(|(project, time)| {
-                let name = project.map(|id| {
-                    names
-                        .iter()
-                        .find(|(known, _)| known == id)
-                        .map_or_else(|| id.to_string(), |(_, name)| name.clone())
-                });
-                (name, time.as_seconds())
-            })
+            .map(|(project, time)| (project.map(|id| projects::name_of(&portfolio, id)), time.as_seconds()))
+            .collect(),
+        by_person: report
+            .people_ranked()
+            .into_iter()
+            .map(|(person, time)| (person.to_string(), time.as_seconds()))
             .collect(),
     })
 }
@@ -481,47 +806,56 @@ fn days(env: &Env, from: Date, to: Date) -> Result<Window, Failure> {
     Ok(Window::new(first.from, last.to, env.zone.clone()))
 }
 
-fn when(env: &Env, start: &str, end: &str) -> Result<time::When, Failure> {
-    let read = |text: &str| {
-        Instant::parse_rfc3339(text).map_err(|why| Failure::Input(format!("{text:?} is not a time like 2026-12-14T19:00:00Z: {why}")))
-    };
-    let (start, end) = (read(start)?, read(end)?);
-    if end < start {
-        return Err(Failure::Input("the event ends before it starts".into()));
-    }
-    let zoned = |at: Instant| env.zoned(&env.zone, at).unwrap_or_else(|| time::Zoned::utc(at));
-    Ok(time::When::Timed {
-        start: zoned(start),
-        end: zoned(end),
-    })
-}
-
+/// A to-do as a row, its project by its id.
 fn todo_row(todo: &Todo) -> TodoRow {
+    let waiting = todo.waiting.as_ref();
     TodoRow {
         id: todo.id.0.clone(),
         title: todo.title.clone(),
-        status: match todo.status {
-            TodoStatus::Open => "open",
-            TodoStatus::Waiting => "waiting",
-            TodoStatus::Done => "done",
-            TodoStatus::Cancelled => "cancelled",
-        }
-        .to_string(),
+        status: todo.status.as_str().to_string(),
         priority: format!("{:?}", todo.priority).to_lowercase(),
         due: todo.due.map(|due| due.to_string()),
+        scheduled: todo.scheduled.map(|day| day.to_string()),
+        project: todo.project.as_ref().map(|project| project.0.clone()),
+        tags: todo.tags.iter().cloned().collect(),
+        contexts: todo
+            .contexts
+            .iter()
+            .map(|context| format!("@{}", context.trim_start_matches('@')))
+            .collect(),
+        parent: todo.parent.as_ref().map(|parent| parent.0.clone()),
+        repeat: todo.repeat.as_ref().map(|repeat| repeat.rule_text().to_string()),
+        waiting_on: waiting.map(|waiting| waiting.person.name().to_string()),
+        asked_on: waiting.map(|waiting| waiting.asked_on.to_string()),
+        estimate: todo.estimate.map(|estimate| estimate.to_string()),
+        notes: todo.notes.clone(),
     }
 }
 
 fn event_row(event: &Event) -> EventRow {
     let (start, end) = match &event.when {
         time::When::Timed { start, end } => (start.instant.to_string(), Some(end.instant.to_string())),
-        other => (format!("{other:?}"), None),
+        time::When::AllDay { first, days } => {
+            let last = first.plus_days(i64::from(*days) - 1).filter(|last| last > first);
+            (first.to_string(), last.map(|last| last.to_string()))
+        }
     };
     EventRow {
         id: event.id.0.clone(),
         title: event.title.clone(),
         start,
         end,
+        place: event.place.clone(),
+        notes: event.notes.clone(),
+        series: event.of.as_ref().map(|of| of.series.0.clone()),
+        date: event.of.as_ref().map(|of| of.occurrence.to_string()),
+        repeat: event.recurrence.as_ref().map(|recurrence| recurrence.raw().to_string()),
+        skipped: event.except.iter().map(ToString::to_string).collect(),
+        reference: event
+            .outside
+            .as_ref()
+            .map(|outside| format!("{}:{}", outside.integration, outside.uid)),
+        hidden: event.tombstone.map(|at| at.to_string()),
     }
 }
 
@@ -533,6 +867,8 @@ fn entry_row(entry: &timer::Entry, now: Instant) -> EntryRow {
         start: entry.start.to_string(),
         end: entry.end.map(|end| end.to_string()),
         seconds: Duration::seconds(end.0 - entry.start.0).clamped().as_seconds(),
+        on: Some(String::from(entry.on.clone())).filter(|on| !on.is_empty()),
+        project: None,
     }
 }
 

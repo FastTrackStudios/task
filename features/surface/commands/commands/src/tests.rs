@@ -7,11 +7,18 @@ use time::{FixedZones, Offset, Rules, When, Zone, ZoneTable, Zoned};
 
 use capture_fake::MemoryCaptures;
 use event_fake::MemoryEvents;
+use project::{App, ProjectAction, ProjectId};
 use project_fake::MemoryProjects;
 use timer_fake::MemoryTimers;
 use todo_fake::MemoryTodos;
 
 use crate::{mcp::Commands, *};
+
+mod events;
+mod projects;
+mod timers;
+mod todos;
+mod words;
 
 /// The five services, each in memory.
 fn in_memory() -> Services {
@@ -53,6 +60,28 @@ fn id_of(reply: Reply) -> String {
     }
 }
 
+/// A project called `name`, for tests about what is filed under one.
+fn project(services: &Services, id: &str, name: &str) {
+    let create = ProjectAction::Create {
+        id: ProjectId(id.into()),
+        name: name.into(),
+        kind: String::new(),
+        created: 0,
+    };
+    services.projects.execute(App::Task, create).expect("a project");
+}
+
+fn open_todos() -> Command {
+    Command::Todos(TodoQuery::default())
+}
+
+fn every_todo() -> Command {
+    Command::Todos(TodoQuery {
+        all: true,
+        ..TodoQuery::default()
+    })
+}
+
 #[test]
 fn a_capture_is_listed_in_the_inbox_and_processed_into_a_todo() {
     let services = in_memory();
@@ -79,7 +108,7 @@ fn a_capture_is_listed_in_the_inbox_and_processed_into_a_todo() {
         panic!("an inbox")
     };
     assert!(captures.is_empty(), "a processed capture leaves the inbox");
-    let Reply::Todos { todos } = run(&services, Command::Todos { all: false }) else {
+    let Reply::Todos { todos, .. } = run(&services, open_todos()) else {
         panic!("to-dos")
     };
     assert_eq!(todos.len(), 1);
@@ -98,11 +127,11 @@ fn a_todo_is_added_listed_and_completed() {
         },
     ));
     run(&services, Command::Complete { id: id.clone() });
-    let Reply::Todos { todos } = run(&services, Command::Todos { all: false }) else {
+    let Reply::Todos { todos, .. } = run(&services, open_todos()) else {
         panic!("to-dos")
     };
     assert!(todos.is_empty(), "a done to-do is not open");
-    let Reply::Todos { todos } = run(&services, Command::Todos { all: true }) else {
+    let Reply::Todos { todos, .. } = run(&services, every_todo()) else {
         panic!("to-dos")
     };
     assert_eq!(todos[0].status, "done");
@@ -146,11 +175,12 @@ fn events_are_added_and_listed_in_a_range() {
     let services = in_memory();
     run(
         &services,
-        Command::AddEvent {
+        Command::AddEvent(NewEvent {
             title: "Band practice".into(),
             start: "2026-12-14T19:00:00Z".into(),
             end: "2026-12-14T21:00:00Z".into(),
-        },
+            ..NewEvent::default()
+        }),
     );
     let Reply::Events { events } = run(
         &services,
@@ -198,7 +228,7 @@ fn the_timer_starts_stops_lists_and_reports() {
     )
     .expect("started");
     let later = env_at(start.now.0 + 5400);
-    let Reply::Timers { running, .. } = execute(&services, &later, Command::Timers { limit: None }).expect("listed") else {
+    let Reply::Timers { running, .. } = execute(&services, &later, Command::Timers(TimerQuery::default())).expect("listed") else {
         panic!("timers")
     };
     assert_eq!(running.expect("running").seconds, 5400);
@@ -352,9 +382,18 @@ fn every_command_is_a_tool_with_its_own_arguments() {
         "task.today",
         "task.add_event",
         "task.events",
+        "task.edit_todo",
+        "task.edit_event",
+        "task.skip_event",
+        "task.restore_event",
+        "task.hidden_events",
+        "task.find_event",
         "task.start_timer",
         "task.stop_timer",
         "task.timers",
+        "task.edit_entry",
+        "task.projects",
+        "task.edit_project",
         "task.report",
     ] {
         assert!(names.contains(&want), "{want} is missing from {names:?}");
