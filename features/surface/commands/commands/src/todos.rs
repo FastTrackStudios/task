@@ -204,11 +204,11 @@ fn repeat(todo: &Todo, edit: &TodoEdit, text: &str, today: Date) -> Result<Vec<T
 /// Who it waits on and since when: a new person was asked today unless the
 /// edit says otherwise, and a day alone corrects when the same person was.
 fn waiting(todo: &Todo, edit: &TodoEdit, today: Date) -> Result<Option<TodoAction>, Failure> {
-    let asked = edit.asked_on.as_deref().map(|text| words::day(text, today)).transpose()?;
+    let asked = edit.asked_on.as_deref().map(|text| words::day_back(text, today)).transpose()?;
     let id = todo.id.clone();
     let have = todo.waiting.as_ref();
     let person = match &edit.waiting_on {
-        Some(name) if words::is_none(name) => return Ok(Some(TodoAction::StopWaiting { id })),
+        Some(name) if words::is_none(name) => return Ok(have.map(|_| TodoAction::StopWaiting { id })),
         Some(name) => Person::named(name).map_err(|why| Failure::Input(why.to_string()))?,
         None => match (asked, have) {
             (None, _) => return Ok(None),
@@ -237,8 +237,11 @@ fn standing(todo: &Todo, status: Status, today: Date) -> Result<Option<TodoActio
     })
 }
 
+/// A status can't be cleared: `none`, or no word, is not one.
 fn status(word: &str) -> Result<Status, Failure> {
-    Status::parse(word).ok_or_else(|| Failure::Input(format!("{word:?} is not a status: open, waiting, done or cancelled")))
+    let said = Some(word).filter(|word| !words::is_none(word));
+    said.and_then(Status::parse)
+        .ok_or_else(|| Failure::Input(format!("{word:?} is not a status: open, waiting, done or cancelled")))
 }
 
 fn priority(word: &str) -> Result<Priority, Failure> {

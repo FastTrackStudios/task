@@ -367,3 +367,19 @@ fn a_zone_nobody_has_is_said_and_a_computer_with_no_zone_reads_utc() {
     let nowhere = Place::read(&Said::default()).expect("a place");
     assert_eq!(nowhere.days, Zone::utc());
 }
+
+#[test]
+fn a_full_timestamp_names_its_day_and_a_report_looks_back() {
+    let read = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        parse(&args, &env()).expect("a command")
+    };
+    let run = |command| Invocation::Run { command, json: false };
+    let on = |date: &str| (day(date), day(date));
+    let (from, to) = on("2026-12-14");
+    assert_eq!(read(&["events", "2026-12-14T19:00:00+00:00"]), run(Command::Events { from, to }));
+    // Today is Friday the 11th.
+    assert_eq!(read(&["events", "monday"]), run(Command::Events { from, to }));
+    let (from, to) = on("2026-12-07");
+    assert_eq!(read(&["report", "monday"]), run(Command::Report { from, to }));
+}

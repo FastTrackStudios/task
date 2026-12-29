@@ -5,7 +5,7 @@
 //! An argument that can take something away says `none` (or nothing at all).
 
 use capture_parser::Phrase;
-use time::{Date, DateTime, Duration, FixedZones, Instant, Rule, TimeOfDay, Weekday, When, Zone, Zoned, Zones};
+use time::{Date, DateTime, Duration, Instant, Rule, TimeOfDay, Weekday, When, Zone, Zoned, Zones};
 use todo::Anchor;
 
 use crate::{Env, Failure};
@@ -43,6 +43,28 @@ pub fn day(text: &str, today: Date) -> Result<Date, Failure> {
     }
 }
 
+/// A day looked back on, as [`day`] reads it, except that a weekday alone is
+/// the last one: today, or in the week gone by.
+///
+/// # Errors
+///
+/// As [`day`].
+pub fn day_back(text: &str, today: Date) -> Result<Date, Failure> {
+    let Some(named) = Weekday::from_word(text.trim()) else {
+        return day(text, today);
+    };
+    let back = days_back_to(named, today);
+    today
+        .plus_days(-back)
+        .ok_or_else(|| Failure::Input("that is before the first date".into()))
+}
+
+/// How many days before `today` the last such weekday was; none when it is
+/// one.
+fn days_back_to(named: Weekday, today: Date) -> i64 {
+    (i64::from(today.weekday().number()) - i64::from(named.number())).rem_euclid(7)
+}
+
 /// `yesterday` and `last friday`: a week back at most, never today.
 fn day_gone_by(text: &str, today: Date) -> Option<Date> {
     let text = text.to_ascii_lowercase();
@@ -50,7 +72,7 @@ fn day_gone_by(text: &str, today: Date) -> Option<Date> {
         return today.plus_days(-1);
     }
     let named = Weekday::from_word(text.strip_prefix("last ")?.trim())?;
-    let back = (i64::from(today.weekday().number()) - i64::from(named.number())).rem_euclid(7);
+    let back = days_back_to(named, today);
     today.plus_days(if back == 0 { -7 } else { -back })
 }
 
@@ -114,35 +136,28 @@ fn clock(text: &str) -> Option<TimeOfDay> {
         .ok()
 }
 
-/// What a wall clock means in a zone: the one place the words of an argument
-/// ask.
-fn zones(_env: &Env) -> impl Zones {
-    FixedZones
-}
-
 fn hours_unknown(env: &Env) -> Failure {
     Failure::Input(format!("the hours of {} aren't known here: say a time with its zone", env.zone))
 }
 
 /// The instant a wall clock shows `wall` where the person is.
 fn at_wall(env: &Env, wall: DateTime) -> Result<Instant, Failure> {
-    let at = zones(env).at_local(&env.zone, wall).ok_or_else(|| hours_unknown(env))?;
+    let at = env.at_local(&env.zone, wall).ok_or_else(|| hours_unknown(env))?;
     Ok(at.instant)
 }
 
 /// The moment on `day` when the clock where the person is shows what it
 /// shows at `at`.
 pub(crate) fn same_clock(env: &Env, at: Instant, day: Date) -> Result<Instant, Failure> {
-    let shown = zones(env).zoned(&env.zone, at).ok_or_else(|| hours_unknown(env))?;
+    let shown = env.zoned(&env.zone, at).ok_or_else(|| hours_unknown(env))?;
     at_wall(env, DateTime::new(day, shown.local().time))
 }
 
 /// From `start` to `end` on the wall of `zone`, or where the person is when
 /// that zone's hours aren't known here.
 pub(crate) fn timed(env: &Env, start: Instant, end: Instant, zone: &Zone) -> Result<When, Failure> {
-    let zones = zones(env);
     let on_the_wall = |at: Instant| {
-        let zoned = zones.zoned(zone, at).or_else(|| zones.zoned(&env.zone, at));
+        let zoned = env.zoned(zone, at).or_else(|| env.zoned(&env.zone, at));
         zoned.unwrap_or_else(|| Zoned::utc(at))
     };
     When::timed(on_the_wall(start), on_the_wall(end)).ok_or_else(|| Failure::Input("the event ends before it starts".into()))

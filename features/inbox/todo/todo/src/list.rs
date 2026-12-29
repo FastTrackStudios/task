@@ -288,10 +288,10 @@ impl TodoList {
                 }
                 let context = alloc::format!("@{word}");
                 let todo = next.edit(id)?;
+                // Quick-add keeps it without its sign.
+                todo.contexts.retain(|have| have.trim().trim_start_matches('@') != word);
                 if *on {
                     todo.contexts.insert(context);
-                } else {
-                    todo.contexts.remove(&context);
                 }
             }
             TodoAction::SetProject { id, project } => next.edit(id)?.project = project.clone(),

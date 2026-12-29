@@ -131,3 +131,22 @@ fn a_report_names_a_finished_project_and_the_people_it_was_for() {
     assert_eq!(by_project, vec![(Some("Album".to_string()), 7200)]);
     assert_eq!(by_person, vec![("Sam".to_string(), 7200)]);
 }
+
+#[test]
+fn two_projects_in_hand_with_one_name_are_told_apart_by_id() {
+    let services = in_memory();
+    project(&services, "p1", "Garden");
+    project(&services, "p2", "Garden");
+    let done = |project: &str| {
+        Command::EditProject(ProjectEdit {
+            project: project.into(),
+            state: Some("done".into()),
+            ..ProjectEdit::default()
+        })
+    };
+    let refused = execute(&services, &env(), done("Garden"));
+    assert!(matches!(refused, Err(Failure::Input(_))), "{refused:?}");
+    // With one of them finished, the other is meant.
+    run(&services, done("p1"));
+    assert_eq!(id_of(run(&services, done("garden"))), "p2");
+}

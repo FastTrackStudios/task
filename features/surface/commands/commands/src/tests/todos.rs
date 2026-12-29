@@ -272,3 +272,52 @@ fn tomorrow_in_a_capture_is_the_day_after_it_was_captured_however_late_it_is_pro
     let todos = services.todos.list();
     assert_eq!(todos.iter().next().expect("a to-do").due, Some(day("2026-12-12")));
 }
+
+#[test]
+fn a_context_typed_into_quick_add_is_taken_off_and_is_there_once() {
+    let services = in_memory();
+    let id = added(&services, "Buy milk @town");
+    let again = TodoEdit {
+        id: id.clone(),
+        add_contexts: vec!["town".into()],
+        ..TodoEdit::default()
+    };
+    assert_eq!(edited(&services, again).contexts.len(), 1);
+    let gone = TodoEdit {
+        id,
+        remove_contexts: vec!["town".into()],
+        ..TodoEdit::default()
+    };
+    assert!(edited(&services, gone).contexts.is_empty());
+}
+
+#[test]
+fn an_empty_status_opens_nothing_again() {
+    let services = in_memory();
+    let id = added(&services, "Ring the venue");
+    run(&services, Command::Complete { id: id.clone() });
+    for word in ["", "none"] {
+        let edit = TodoEdit {
+            id: id.clone(),
+            title: Some("Ring them".into()),
+            status: Some(word.into()),
+            ..TodoEdit::default()
+        };
+        let refused = execute(&services, &env(), Command::EditTodo(Box::new(edit)));
+        assert!(matches!(refused, Err(Failure::Input(_))), "{refused:?}");
+    }
+    assert_eq!(services.todos.get(TodoId(id)).expect("there").status, Status::Done);
+}
+
+#[test]
+fn nobody_to_wait_on_is_nothing_to_stop() {
+    let services = in_memory();
+    let id = added(&services, "Ring the venue");
+    let edit = TodoEdit {
+        id,
+        title: Some("Ring them".into()),
+        waiting_on: Some("none".into()),
+        ..TodoEdit::default()
+    };
+    assert_eq!(edited(&services, edit).title, "Ring them");
+}

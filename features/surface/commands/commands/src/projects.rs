@@ -11,20 +11,29 @@ use crate::{Env, Failure, ProjectEdit, ProjectRow, Reply, Services, words};
 ///
 /// # Errors
 ///
-/// [`Failure::NotFound`] when there is none.
+/// [`Failure::NotFound`] when there is none; [`Failure::Input`] when two are
+/// as near at hand as each other.
 pub(crate) fn find(services: &Services, name: &str) -> Result<Project, Failure> {
     let name = name.trim();
     let portfolio = services.projects.portfolio();
     if let Some(project) = portfolio.get(&ProjectId(name.to_string())) {
         return Ok(project.clone());
     }
-    let found = portfolio
+    let mut found: Vec<&Project> = portfolio
         .list()
         .into_iter()
         .filter(|project| project.core.name.to_lowercase() == name.to_lowercase())
-        .min_by_key(|project| nearness(project.work.state))
-        .cloned();
-    found.ok_or_else(|| Failure::NotFound {
+        .collect();
+    found.sort_by_key(|project| nearness(project.work.state));
+    if let [first, second, ..] = found.as_slice()
+        && nearness(first.work.state) == nearness(second.work.state)
+    {
+        return Err(Failure::Input(format!(
+            "two projects are called {name}: say which by its id, {} or {}",
+            first.core.id, second.core.id
+        )));
+    }
+    found.first().map(|project| (*project).clone()).ok_or_else(|| Failure::NotFound {
         what: "project",
         id: name.to_string(),
     })

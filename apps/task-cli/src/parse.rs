@@ -2,7 +2,10 @@
 
 use time::Date;
 
-use commands::{Command, Decision, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, Scope, TimerQuery, TodoEdit, TodoQuery, words::day};
+use commands::{
+    Command, Decision, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, Scope, TimerQuery, TodoEdit, TodoQuery,
+    words::{day, day_back},
+};
 
 /// What the arguments ask for.
 #[derive(Debug, Clone, PartialEq)]
@@ -379,7 +382,17 @@ fn decision_of(word: &str) -> Result<Decision, Usage> {
 /// same day.
 fn range(rest: &[&str], env: &Env, span: i64) -> Result<(Date, Date), Usage> {
     let today = env.today();
-    let date = |word: &str| day(word, today).map_err(|why| Usage(why.to_string()));
+    let read = if span < 0 { day_back } else { day };
+    let date = |word: &str| {
+        // A longer ISO text (`date -Iseconds`) is the day it begins with. Only
+        // plain letters: anything else would be cut mid-letter.
+        if word.is_ascii()
+            && let Ok(day) = word.parse::<Date>()
+        {
+            return Ok(day);
+        }
+        read(word, today).map_err(|why| Usage(why.to_string()))
+    };
     let shifted = |days: i64| today.plus_days(days).ok_or_else(|| Usage("that is past the last date".into()));
     match rest {
         [] if span >= 0 => Ok((today, shifted(span)?)),

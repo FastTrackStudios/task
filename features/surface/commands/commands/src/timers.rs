@@ -28,7 +28,16 @@ pub(crate) fn query(services: &Services, env: &Env, query: &TimerQuery) -> Resul
         found.retain(|entry| directory.project_of(&entry.on).as_ref() == Some(&project.core.id.0));
     }
     found.reverse();
-    let together = found.iter().fold(Duration::ZERO, |sum, entry| sum.plus(entry.length(env.now)));
+    // Of an entry over the edge of the days asked for, the part inside them,
+    // as a report counts it.
+    let inside = |entry: &Entry| match &filter.within {
+        Some(within) => entry
+            .interval(env.now)
+            .clipped_to(within)
+            .map_or(Duration::ZERO, |part| part.length()),
+        None => entry.length(env.now),
+    };
+    let together = found.iter().fold(Duration::ZERO, |sum, entry| sum.plus(inside(entry)));
     let portfolio = services.projects.portfolio();
     let row = |entry: &Entry| EntryRow {
         project: directory.project_of(&entry.on).map(|id| projects::name_of(&portfolio, &id)),
@@ -47,7 +56,7 @@ pub(crate) fn query(services: &Services, env: &Env, query: &TimerQuery) -> Resul
 /// all of them.
 fn within(env: &Env, query: &TimerQuery) -> Result<Option<Interval>, Failure> {
     let today = env.today();
-    let day = |text: Option<&str>| text.map(|text| words::day(text, today)).transpose();
+    let day = |text: Option<&str>| text.map(|text| words::day_back(text, today)).transpose();
     let (from, to) = match (day(query.from.as_deref())?, day(query.to.as_deref())?) {
         (None, None) => return Ok(None),
         (Some(from), to) => (from, to.unwrap_or(today.max(from))),
@@ -81,14 +90,17 @@ pub(crate) fn edit(services: &Services, env: &Env, edit: &EntryEdit) -> Result<R
         what: "entry",
         id: id.0.clone(),
     })?;
-    // A clock alone is on the day the entry started.
+    // A clock alone is on the day the entry started; its end's, on the day it
+    // starts now.
     let day = words::day_of(env, entry.start);
-    let moment = |text: &str| words::moment(env, text, day);
+    let start = edit.start.as_deref().map(|text| words::moment(env, text, day)).transpose()?;
+    let day = start.map_or(day, |start| words::day_of(env, start));
+    let end = edit.end.as_deref().map(|text| words::moment(env, text, day)).transpose()?;
     let change = EntryChange {
         description: edit.description.clone(),
         on: spent_on(services, edit)?,
-        start: edit.start.as_deref().map(moment).transpose()?,
-        end: edit.end.as_deref().map(moment).transpose()?.map(Some),
+        start,
+        end: end.map(Some),
     };
     services.timers.execute(TimerAction::Edit { id: id.clone(), change })?;
     Ok(Reply::Done { id: Some(id.0) })

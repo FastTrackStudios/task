@@ -371,3 +371,139 @@ fn an_event_is_found_by_its_outside_reference_and_never_added_twice() {
     let wordless = Command::FindEvent { reference: "123".into() };
     assert!(matches!(execute(&services, &env(), wordless), Err(Failure::Input(_))));
 }
+
+#[test]
+fn an_event_is_in_the_persons_zone_by_name_and_an_edit_keeps_the_zone_it_had() {
+    let summer = Rules {
+        initial: Offset::hours_minutes(-5, 0),
+        changes: vec![(
+            Instant::parse_rfc3339("2027-03-14T07:00:00Z").expect("a time"),
+            Offset::hours_minutes(-4, 0),
+        )],
+    };
+    let tokyo = Rules {
+        initial: Offset::hours_minutes(9, 0),
+        changes: vec![],
+    };
+    let env = Env {
+        zone: Zone::new("America/New_York"),
+        zones: Arc::new(ZoneTable::new().with("America/New_York", summer).with("Asia/Tokyo", tokyo)),
+        ..env()
+    };
+    let services = in_memory();
+    let added = Command::AddEvent(NewEvent {
+        title: "Tour".into(),
+        start: "2027-07-02 19:00".into(),
+        end: "21:00".into(),
+        ..NewEvent::default()
+    });
+    let id = id_of(execute(&services, &env, added).expect("added"));
+    let start_of = || match services.events.get(EventId(id.clone())).expect("there").when {
+        When::Timed { start, .. } => start,
+        When::AllDay { .. } => panic!("it has an hour"),
+    };
+    assert_eq!(start_of().zone.name(), "America/New_York");
+    assert_eq!(start_of().instant.to_string(), "2027-07-02T23:00:00Z", "19:00 in summer");
+
+    // Changed by someone who is in Tokyo now.
+    let there = Env {
+        zone: Zone::new("Asia/Tokyo"),
+        ..env
+    };
+    let later = Command::EditEvent(EventEdit {
+        end: Some("2027-07-03T01:30:00Z".into()),
+        ..edit(&id)
+    });
+    execute(&services, &there, later).expect("changed");
+    assert_eq!(start_of().zone.name(), "America/New_York");
+}
+
+#[test]
+fn a_series_is_not_moved_to_another_day_without_saying_which_meeting() {
+    let services = in_memory();
+    let series = practice(&services);
+    let to = |start: &str| {
+        Command::EditEvent(EventEdit {
+            start: Some(start.into()),
+            ..edit(&series)
+        })
+    };
+    let refused = execute(&services, &env(), to("2026-12-28 20:00"));
+    assert!(
+        matches!(refused, Err(Failure::Event(EventError::NeedsOccurrence { .. }))),
+        "{refused:?}"
+    );
+    assert_eq!(shown(&services).len(), 3);
+    // An hour alone is for all of them.
+    run(&services, to("20:00"));
+    let starts: Vec<String> = shown(&services).into_iter().map(|event| event.start).collect();
+    assert_eq!(starts, ["2026-12-14T20:00:00Z", "2026-12-21T20:00:00Z", "2026-12-28T20:00:00Z"]);
+}
+
+#[test]
+fn a_whole_series_moves_to_another_weekday() {
+    let services = in_memory();
+    let series = practice(&services);
+    run(
+        &services,
+        Command::EditEvent(EventEdit {
+            scope: Some(Scope::All),
+            start: Some("2026-12-22".into()),
+            ..edit(&format!("{series}@2026-12-21"))
+        }),
+    );
+    let starts: Vec<String> = shown(&services).into_iter().map(|event| event.start).collect();
+    assert_eq!(starts, ["2026-12-15T19:00:00Z", "2026-12-22T19:00:00Z", "2026-12-29T19:00:00Z"]);
+}
+
+#[test]
+fn a_new_end_is_on_the_day_it_ended() {
+    let services = in_memory();
+    for (start, end, later, expected) in [
+        ("2026-12-18 18:00", "2026-12-20 14:00", "20:00", "2026-12-20T20:00:00Z"),
+        ("2026-12-11 22:00", "2026-12-12 02:00", "03:00", "2026-12-12T03:00:00Z"),
+        // Until midnight is still that evening.
+        ("2026-12-09 20:00", "2026-12-10 00:00", "23:30", "2026-12-09T23:30:00Z"),
+    ] {
+        let id = id_of(run(
+            &services,
+            Command::AddEvent(NewEvent {
+                title: "Retreat".into(),
+                start: start.into(),
+                end: end.into(),
+                ..NewEvent::default()
+            }),
+        ));
+        run(
+            &services,
+            Command::EditEvent(EventEdit {
+                end: Some(later.into()),
+                ..edit(&id)
+            }),
+        );
+        let ends = shown(&services)
+            .into_iter()
+            .find(|event| event.id == id)
+            .and_then(|event| event.end);
+        assert_eq!(ends.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn one_reference_is_one_id_on_every_device() {
+    let (laptop, phone) = (in_memory(), in_memory());
+    assert_eq!(practice(&laptop), practice(&phone));
+}
+
+#[test]
+fn an_id_and_a_date_that_disagree_are_refused() {
+    let services = in_memory();
+    let series = practice(&services);
+    let change = Command::EditEvent(EventEdit {
+        date: Some("2026-12-28".into()),
+        place: Some("Hall B".into()),
+        ..edit(&format!("{series}@2026-12-21"))
+    });
+    assert!(matches!(execute(&services, &env(), change), Err(Failure::Input(_))));
+    assert!(shown(&services).iter().all(|event| event.place.is_empty()));
+}

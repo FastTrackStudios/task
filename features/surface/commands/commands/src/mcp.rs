@@ -3,16 +3,22 @@
 //! One tool per [`Command`] variant, named `task.<action>`, its arguments the
 //! variant's own fields (the JSON Schema comes from the enum, so a new
 //! command is a new tool with nothing written here). A call builds the same
-//! `Command` the terminal does and sends it to [`execute`], so a tool and a
-//! terminal command cannot disagree.
+//! `Command` the terminal does and sends it to [`execute_from`], so a tool and
+//! a terminal command cannot disagree.
+//!
+//! What an assistant makes is told apart from what a person makes: a capture
+//! says it came through MCP, and a capture or a to-do says the assistant made
+//! it ([`Commands::made_by`]), not the person the server runs for.
 
 use std::sync::Arc;
 
 use architect_surface::{Class, Effect, Fault, Op, Surface, Value};
+use capture::Source;
+use people::Creator;
 use schemars::schema_for;
 use serde_json::{Map, json};
 
-use crate::{Command, Env, Failure, Services, execute};
+use crate::{Command, Env, Failure, Services, execute_from};
 
 /// What the clock and the person are, for each call: so the server reads the
 /// time at the call and not when it started.
@@ -22,12 +28,26 @@ pub type Environment = Arc<dyn Fn() -> Env + Send + Sync>;
 pub struct Commands {
     services: Services,
     env: Environment,
+    assistant: Creator,
     ops: Vec<Op>,
 }
 
 impl Commands {
+    /// The commands for an assistant with no name of its own.
     pub fn new(services: Services, env: Environment) -> Commands {
-        Commands { services, env, ops: ops() }
+        Commands {
+            services,
+            env,
+            assistant: Creator::new("bot:mcp", "Assistant"),
+            ops: ops(),
+        }
+    }
+
+    /// The commands for an assistant that has a name: who made what it makes.
+    #[must_use]
+    pub fn made_by(mut self, assistant: Creator) -> Commands {
+        self.assistant = assistant;
+        self
     }
 }
 
@@ -94,7 +114,11 @@ impl Surface for Commands {
         };
         arguments.insert("action".into(), Value::String(op.short().to_string()));
         let command: Command = serde_json::from_value(Value::Object(arguments)).map_err(|why| Fault::bad_arguments(&op.name, why))?;
-        match execute(&self.services, &(self.env)(), command) {
+        let env = Env {
+            creator: self.assistant.clone(),
+            ..(self.env)()
+        };
+        match execute_from(&self.services, &env, Source::Mcp, command) {
             Ok(reply) => Ok(serde_json::to_value(reply).expect("a reply is JSON")),
             Err(Failure::Input(why)) => Err(Fault::new(Class::BadCall, why)),
             Err(failure @ Failure::NotFound { .. }) => Err(Fault::new(Class::NotFound, failure.to_string())),

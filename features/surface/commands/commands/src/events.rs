@@ -3,7 +3,7 @@
 //! outside system knows.
 
 use event::{Calendar, Change, Event, EventAction, EventError, EventId, Events, Outside, Recurrence, Scope};
-use time::{Date, When, Zone};
+use time::{Date, Duration, When, Zone};
 
 use crate::{
     Env, EventEdit, Failure, NewEvent, Reply, Services, days, event_row, fresh,
@@ -13,7 +13,12 @@ use crate::{
 /// Add an event, known by the outside reference it was given. A second one
 /// with the same reference is refused: it is here already.
 pub(crate) fn add(services: &Services, env: &Env, new: &NewEvent) -> Result<Reply, Failure> {
-    let id = fresh("ev", env);
+    // The same reference is the same id on every device, so two that add it
+    // while apart have added one event.
+    let id = match &new.reference {
+        Some(text) => id_of(&reference(text)?),
+        None => fresh("ev", env),
+    };
     let mut event = Event::new(&id, &new.title, between(env, &new.start, &new.end)?);
     event.place = new.place.clone().unwrap_or_default();
     event.notes = new.notes.clone().unwrap_or_default();
@@ -57,6 +62,22 @@ fn reference(text: &str) -> Result<(String, String), Failure> {
         .map(|(system, id)| (system.trim().to_ascii_lowercase(), id.trim().to_string()))
         .filter(|(system, id)| !system.is_empty() && !id.is_empty())
         .ok_or_else(|| Failure::Input(format!("{text:?} is not a reference like pco:plan_time:123")))
+}
+
+/// The id of the event an outside system knows by this reference.
+fn id_of((system, uid): &(String, String)) -> String {
+    let plain = |text: &str| -> String {
+        text.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_string()
+                } else {
+                    format!("_{:x}_", u32::from(c))
+                }
+            })
+            .collect()
+    };
+    format!("ref-{}-{}", plain(system), plain(uid))
 }
 
 fn known_as<'a>(calendar: &'a Calendar, integration: &str, uid: &str) -> Vec<&'a Event> {
@@ -132,12 +153,18 @@ fn moved(env: &Env, now: &When, start: Option<&str>, end: Option<&str>) -> Resul
         When::AllDay { first, .. } => (Point::Day(*first), &env.zone),
         When::Timed { start, .. } => (Point::At(start.instant), &start.zone),
     };
+    let only_the_end = start.is_none();
     let start = match start {
         Some(text) => words::point(env, text, day_of(env, starts))?,
         None => starts,
     };
     if let Some(text) = end {
-        return spanning(env, start, words::point(env, text, day_of(env, start))?, zone);
+        let meant = match now {
+            // The day it ended; one that ends at midnight ended the day before.
+            When::Timed { end: was, .. } if only_the_end => words::day_of(env, was.instant.plus(Duration::seconds(-1))),
+            _ => day_of(env, start),
+        };
+        return spanning(env, start, words::point(env, text, meant)?, zone);
     }
     match (now, start) {
         (When::AllDay { days, .. }, Point::Day(first)) => Ok(When::AllDay { first, days: *days }),
@@ -149,6 +176,13 @@ fn moved(env: &Env, now: &When, start: Option<&str>, end: Option<&str>) -> Resul
             };
             words::timed(env, start, start.plus(now.length()), zone)
         }
+    }
+}
+
+fn day_it_starts(env: &Env, when: &When) -> Date {
+    match when {
+        When::AllDay { first, .. } => *first,
+        When::Timed { start, .. } => words::day_of(env, start.instant),
     }
 }
 
@@ -169,13 +203,18 @@ fn named(services: &Services, env: &Env, id: &str, date: Option<&str>) -> Result
     let calendar = services.events.calendar();
     let id = id.trim();
     let date = date.map(|text| words::day(text, env.today())).transpose()?;
+    // An id that names a meeting, and a date that names another, contradict.
+    let the_one = |occurrence: Date| match date {
+        Some(said) if said != occurrence => Err(Failure::Input(format!("{id} is the meeting on {occurrence}, not on {said}"))),
+        _ => Ok(Some(occurrence)),
+    };
     let series_of = |id: &EventId| calendar.get(id).filter(|event| event.is_recurring()).cloned();
     if let Some(event) = calendar.get(&EventId(id.to_string())) {
         let changed = event.of.as_ref().and_then(|of| Some((series_of(&of.series)?, of.occurrence)));
         return Ok(match changed {
             Some((series, occurrence)) => Named {
                 event: series,
-                meeting: Some(occurrence),
+                meeting: the_one(occurrence)?,
             },
             None => Named {
                 event: event.clone(),
@@ -183,15 +222,17 @@ fn named(services: &Services, env: &Env, id: &str, date: Option<&str>) -> Result
             },
         });
     }
-    let laid_out = id.rsplit_once('@').and_then(|(series, date)| {
-        Some(Named {
-            event: series_of(&EventId(series.to_string()))?,
-            meeting: Some(words::day(date, env.today()).ok()?),
-        })
+    let laid_out = id.rsplit_once('@').and_then(|(series, on)| {
+        let event = series_of(&EventId(series.to_string()))?;
+        Some((event, words::day(on, env.today()).ok()?))
     });
-    laid_out.ok_or_else(|| Failure::NotFound {
+    let (event, occurrence) = laid_out.ok_or_else(|| Failure::NotFound {
         what: "event",
         id: id.to_string(),
+    })?;
+    Ok(Named {
+        event,
+        meeting: the_one(occurrence)?,
     })
 }
 
@@ -227,7 +268,16 @@ pub(crate) fn edit(services: &Services, env: &Env, edit: &EventEdit) -> Result<R
     let scope = edit.scope.unwrap_or(if named.meeting.is_some() { Scope::This } else { Scope::All });
     let when = if edit.start.is_some() || edit.end.is_some() {
         let now = when_now(services, env, &named)?;
-        Some(moved(env, &now, edit.start.as_deref(), edit.end.as_deref())?)
+        let when = moved(env, &now, edit.start.as_deref(), edit.end.as_deref())?;
+        // Another day for a series, with no meeting named, would leave out
+        // every one before it.
+        if named.event.is_recurring() && named.meeting.is_none() && day_it_starts(env, &when) != day_it_starts(env, &now) {
+            return Err(EventError::NeedsOccurrence {
+                id: named.event.id.clone(),
+            }
+            .into());
+        }
+        Some(when)
     } else {
         None
     };

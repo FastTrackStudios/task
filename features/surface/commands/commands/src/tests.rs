@@ -14,6 +14,7 @@ use todo_fake::MemoryTodos;
 
 use crate::{mcp::Commands, *};
 
+mod assistant;
 mod events;
 mod projects;
 mod timers;

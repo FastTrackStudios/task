@@ -153,3 +153,51 @@ fn an_entry_that_would_end_before_it_starts_or_be_for_nobody_knows_what_is_refus
     });
     assert!(matches!(gone, Failure::NotFound { what: "entry", .. }), "{gone}");
 }
+
+#[test]
+fn an_entry_over_the_end_of_a_month_counts_only_what_is_in_it() {
+    let services = in_memory();
+    log(&services, "late", "2026-11-30T22:00:00Z", 4, For::None);
+    for (from, to) in [("2026-11-01", "2026-11-30"), ("2026-12-01", "2026-12-05")] {
+        let query = TimerQuery {
+            from: Some(from.into()),
+            to: Some(to.into()),
+            ..TimerQuery::default()
+        };
+        let Reply::Timers { total_seconds, .. } = run(&services, Command::Timers(query)) else {
+            panic!("timers")
+        };
+        assert_eq!(total_seconds, 2 * 3600, "{from}");
+    }
+}
+
+#[test]
+fn since_monday_is_the_monday_gone_by() {
+    let services = in_memory();
+    log(&services, "monday's", "2026-12-14T10:00:00Z", 1, For::None);
+    let wednesday = env_at(at("2026-12-16T12:00:00Z").0);
+    let query = TimerQuery {
+        from: Some("monday".into()),
+        ..TimerQuery::default()
+    };
+    let Ok(Reply::Timers { total, .. }) = execute(&services, &wednesday, Command::Timers(query)) else {
+        panic!("timers")
+    };
+    assert_eq!(total, 1);
+}
+
+#[test]
+fn an_entry_moved_to_another_day_ends_on_that_day() {
+    let services = in_memory();
+    log(&services, "e1", "2026-12-08T09:00:00Z", 1, For::None);
+    run(
+        &services,
+        Command::EditEntry(EntryEdit {
+            start: Some("2026-12-07 09:00".into()),
+            end: Some("17:30".into()),
+            ..edit("e1")
+        }),
+    );
+    let entry = services.timers.get(EntryId("e1".into())).expect("there");
+    assert_eq!(entry.end, Some(at("2026-12-07T17:30:00Z")));
+}
