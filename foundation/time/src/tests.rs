@@ -87,6 +87,8 @@ fn new_york() -> ZoneTable {
             changes: vec![
                 (instant("2026-03-08T07:00:00Z"), Offset(-4 * 3600)),
                 (instant("2026-11-01T06:00:00Z"), Offset(-5 * 3600)),
+                (instant("2027-03-14T07:00:00Z"), Offset(-4 * 3600)),
+                (instant("2027-11-07T06:00:00Z"), Offset(-5 * 3600)),
             ],
         },
     )
@@ -454,7 +456,7 @@ fn rules_real_calendars_send() {
 fn a_series_ends_on_the_day_its_own_wall_says() {
     let zones = new_york();
     let evening = |day: &str, clock: &str| {
-        let start = zones.at_local(&ny(), wall(&alloc::format!("{day}T{clock}"))).unwrap();
+        let start = zones.at_local(&ny(), wall(&alloc::format!("{day} {clock}"))).unwrap();
         When::timed(start.clone(), start.plus(Duration::hours(2))).unwrap()
     };
     // Google ends a series on May 31 at the last second of that day, in UTC.
@@ -505,6 +507,14 @@ fn dragging_a_series_moves_its_rule() {
     let (rule, days) = dragged("FREQ=WEEKLY;BYDAY=MO,WE,FR", "2026-11-02", "2026-11-02", "2026-11-05");
     assert_eq!(rule, "FREQ=WEEKLY;BYDAY=WE,TH,FR");
     assert_eq!(days, ["2026-11-04", "2026-11-05", "2026-11-06"]);
+    // Every other week, the days stay in the same week…
+    let (rule, days) = dragged("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", "2026-11-02", "2026-11-16", "2026-11-15");
+    assert_eq!(rule, "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH,SU;WKST=SU");
+    assert_eq!(days, ["2026-11-01", "2026-11-05", "2026-11-15"]);
+    // …or all go to the week one of them was dragged to.
+    let (rule, days) = dragged("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", "2026-11-02", "2026-11-16", "2026-11-11");
+    assert_eq!(rule, "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,TH");
+    assert_eq!(days, ["2026-10-28", "2026-10-29", "2026-11-11"]);
     // The first Sunday, to the second Saturday; the last Friday, to the last Thursday.
     let (rule, days) = dragged("FREQ=MONTHLY;BYDAY=1SU", "2026-11-01", "2026-12-06", "2026-12-12");
     assert_eq!(
@@ -561,8 +571,12 @@ fn a_dragged_series_keeps_as_many_meetings_and_says_where_each_went() {
             continue;
         };
         let to = from.plus_days(at as i64 % 19 - 9).unwrap();
-        // Months the rule leaves out are the calendar's, not the meeting's.
-        if !rule.by_month.is_empty() || (rule.by_day.len() > 1 && rule.by_day.iter().any(|day| day.weekday == to.weekday())) {
+        // Months the rule leaves out are the calendar's, not the meeting's;
+        // "the first and the last of these days" has no day to drag.
+        if !rule.by_month.is_empty()
+            || rule.by_set_pos.len() > 1
+            || (rule.by_day.len() > 1 && rule.by_day.iter().any(|day| day.weekday == to.weekday()))
+        {
             continue;
         }
         let moved = rule.moved(start, from, to);

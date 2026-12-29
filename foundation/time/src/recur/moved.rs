@@ -4,7 +4,7 @@
 use alloc::vec;
 
 use super::{ByDay, Freq, Rule, Until};
-use crate::{Date, month_length};
+use crate::{Date, Weekday, month_length};
 
 /// A series after one of its meetings was dragged from a date to another,
 /// for the whole series. Its rule and first date say where the meetings are
@@ -19,6 +19,8 @@ pub struct Moved {
     was_start: Date,
     from: Date,
     to: Date,
+    /// How many days the meetings on the other weekdays moved.
+    others: i64,
 }
 
 impl Rule {
@@ -40,11 +42,13 @@ impl Rule {
             was_start: start,
             from,
             to,
+            others: 0,
         };
         if from == to {
             return moved;
         }
         moved.rule = self.with_days(from, to);
+        (moved.others, moved.rule.week_start) = self.weeks_moved(from, to);
         moved.start = moved.first();
         if let Some(until) = self.until.and_then(Until::date) {
             moved.rule.until = moved.last(until).map(Until::Day);
@@ -52,10 +56,44 @@ impl Rule {
         moved
     }
 
+    /// Several days in every other week are one group. When the days still
+    /// fit in seven the others stay, and the week starts on the first of
+    /// them; else the whole group goes to the week the one was dragged to.
+    /// How many days the others move, and what a week starts on now.
+    fn weeks_moved(&self, from: Date, to: Date) -> (i64, Weekday) {
+        if self.freq != Freq::Weekly || self.interval == 1 || self.by_day.len() < 2 || !self.by_set_pos.is_empty() {
+            return (0, self.week_start);
+        }
+        let into_week = |weekday: Weekday| i64::from((weekday.number() + 7 - self.week_start.number()) % 7);
+        let was = into_week(from.weekday());
+        let by = to.days_after(from);
+        let places = |of: fn(i64, i64) -> i64| {
+            let others = self
+                .by_day
+                .iter()
+                .map(|entry| into_week(entry.weekday) - was)
+                .filter(|place| *place != 0);
+            others.fold(by, of)
+        };
+        let (first, last) = (places(i64::min), places(i64::max));
+        match from.plus_days(first) {
+            Some(first_day) if last - first < 7 => (0, first_day.weekday()),
+            _ => (7 * (was + by).div_euclid(7), self.week_start),
+        }
+    }
+
     /// The `BY` parts after `from` became `to`.
     fn with_days(&self, from: Date, to: Date) -> Rule {
         let mut rule = self.clone();
         match rule.freq {
+            // "The first of these days each week" is one day: it is this one now.
+            Freq::Weekly if rule.by_set_pos.len() == 1 => {
+                rule.by_set_pos.clear();
+                rule.by_day = vec![ByDay {
+                    ordinal: 0,
+                    weekday: to.weekday(),
+                }];
+            }
             Freq::Daily | Freq::Weekly => {
                 for entry in &mut rule.by_day {
                     if entry.weekday == from.weekday() {
@@ -172,9 +210,9 @@ impl Moved {
         let by = self.to.days_after(self.from);
         match self.was.freq {
             // The meetings on the dragged one's weekday move by as many days,
-            // the others by whole weeks.
+            // the others not at all or by whole weeks.
             Freq::Daily | Freq::Weekly if self.was.by_day.len() < 2 || old.weekday() == self.from.weekday() => old.plus_days(by),
-            Freq::Daily | Freq::Weekly => old.plus_days(by / 7 * 7),
+            Freq::Daily | Freq::Weekly => old.plus_days(self.others),
             // Months are not one length: the new meeting nearest to where
             // the drag alone would put it.
             Freq::Monthly | Freq::Yearly => nearest(rule, self.start, old.plus_days(by)?),
@@ -186,9 +224,11 @@ impl Moved {
         let by = self.to.days_after(self.from);
         let near = self.was_start.plus_days(by).unwrap_or(self.was_start);
         // The first few meetings can change places: the earliest leads.
+        let before = self.was_start.plus_days(-1).unwrap_or(self.was_start);
+        let was_first = self.was.next_after(self.was_start, before).unwrap_or(self.was_start);
         let firsts = |days: i64| {
-            let last = self.was_start.plus_days(days).unwrap_or(self.was_start);
-            self.was.dates(self.was_start, self.was_start, last).into_iter()
+            let last = was_first.plus_days(days).unwrap_or(was_first);
+            self.was.dates(self.was_start, was_first, last).into_iter()
         };
         let first = match self.was.freq {
             Freq::Daily | Freq::Weekly => firsts(6).filter_map(|old| self.carried(old, &self.rule)).min(),
