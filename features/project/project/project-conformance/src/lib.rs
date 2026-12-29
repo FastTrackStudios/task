@@ -36,6 +36,13 @@ pub fn it_keeps_what_the_rule_decides<S: Projects>(new: impl Fn() -> S) {
         ),
         (
             App::Task,
+            ProjectAction::SetState {
+                id: id("p1"),
+                state: State::Planned,
+            },
+        ),
+        (
+            App::Task,
             ProjectAction::SetDates {
                 id: id("p1"),
                 start: time::Date::new(2026, 12, 1),
