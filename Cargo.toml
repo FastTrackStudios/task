@@ -77,6 +77,7 @@ project = { path = "features/project/project/project" }
 project-conformance = { path = "features/project/project/project-conformance" }
 project-document = { path = "features/project/project/project-document" }
 project-fake = { path = "features/project/project/project-fake" }
+project-view = { path = "features/project/project/project-view" }
 season-items = { path = "features/calendar/season-items/season-items" }
 shell = { path = "features/ui/shell/shell" }
 sign-in = { path = "features/session/sign-in/sign-in" }

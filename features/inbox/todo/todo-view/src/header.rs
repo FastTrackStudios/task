@@ -14,7 +14,7 @@ use project::ProjectId;
 use crate::{
     Layout,
     board::{Facet, Filters, LOCATIONS, Sort, pick_label},
-    panel::{Caption, Field, Panel, Pick, UNDER_HEADER},
+    panel::{Caption, Field, Panel, Pick, UNDER_HEADER, use_typing},
 };
 
 /// Which panel of the header is open.
@@ -258,11 +258,12 @@ fn FilterChip(label: String, on_remove: EventHandler<()>) -> Element {
 #[component]
 pub(crate) fn FilterPanel(filters: Filters, facets: Vec<Facet>, on_change: EventHandler<Filters>, on_close: EventHandler<()>) -> Element {
     let (searched, cleared) = (filters.clone(), filters.cleared());
+    let typing = use_typing(|| filters.search.clone());
     let on = filters.on();
     rsx! {
         Panel { title: "Filter", place: UNDER_HEADER, typing: true, on_close,
             Field {
-                value: filters.search.clone(),
+                typing,
                 placeholder: "Search to-dos",
                 on_input: move |words: String| on_change.call(Filters { search: words, ..searched.clone() }),
                 on_enter: move |()| on_close.call(()),
@@ -272,7 +273,14 @@ pub(crate) fn FilterPanel(filters: Filters, facets: Vec<Facet>, on_change: Event
             }
             if on > 0 {
                 div { class: "flex justify-center pt-3",
-                    Pick { label: "Clear", on: false, on_pick: move |()| on_change.call(cleared.clone()) }
+                    Pick {
+                        label: "Clear",
+                        on: false,
+                        on_pick: move |()| {
+                            typing.write(String::new());
+                            on_change.call(cleared.clone());
+                        },
+                    }
                 }
             }
         }

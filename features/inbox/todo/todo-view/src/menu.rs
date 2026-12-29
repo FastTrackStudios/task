@@ -9,14 +9,14 @@ use kit::environment::use_environment;
 use lucide_dioxus::{Ban, CalendarDays, CircleCheck, Folder, FolderPlus, Hourglass, Play, RotateCcw, Square, Trash, UserRound, X};
 use people::Person;
 use project::ProjectId;
-use time::Date;
 use timer::{For, Timers as _};
 use todo::{Priority, Status, TodoId, TodoList, Todos as _};
 
 use crate::{
     TodoServices,
     board::{Act, COLUMNS, Column, column_of, next_monday, priority_word, title_case},
-    panel::{AT_POINTER, Caption, Field, Hairline, IN_THE_MIDDLE, Line, Panel, Pick},
+    detail::picked_day,
+    panel::{AT_POINTER, Caption, Field, Hairline, IN_THE_MIDDLE, Line, Panel, Pick, use_typing},
 };
 
 /// Which of its pages the menu is on.
@@ -59,6 +59,15 @@ fn people_in(list: &TodoList) -> Vec<Person> {
 /// Whether `name` is what was typed, or has it somewhere in it.
 fn found(name: &str, typed: &str) -> bool {
     name.to_lowercase().contains(&typed.trim().to_lowercase())
+}
+
+/// The project Enter files it under: the one called just what was typed, else
+/// the first that was found.
+fn entered(hits: &[(ProjectId, String)], typed: &str) -> Option<ProjectId> {
+    hits.iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(typed))
+        .or_else(|| hits.first())
+        .map(|(id, _)| id.clone())
 }
 
 /// The menu of one to-do.
@@ -169,9 +178,9 @@ pub(crate) fn RowMenu(
                                     aria_label: "Due on",
                                     value: "{due_value}",
                                     onchange: move |event| {
-                                        if let Ok(day) = event.value().parse::<Date>() {
-                                            due.set(Some(day));
-                                            act.call(Act::Due(Some(day)));
+                                        if let Some(day) = picked_day(&event.value()) {
+                                            due.set(day);
+                                            act.call(Act::Due(day));
                                         }
                                     },
                                 }
@@ -268,24 +277,23 @@ fn Projects(
     on_pick: EventHandler<Option<ProjectId>>,
     on_new: EventHandler<String>,
 ) -> Element {
-    let mut typed = use_signal(String::new);
-    let text = typed.read().trim().to_string();
+    let typing = use_typing(String::new);
+    let text = typing.text().trim().to_string();
     let hits: Vec<(ProjectId, String)> = names.iter().filter(|(_, name)| found(name, &text)).cloned().collect();
     let is_new = !text.is_empty() && !names.iter().any(|(_, name)| name.eq_ignore_ascii_case(&text));
-    let first = hits.first().map(|(id, _)| id.clone());
+    let meant = entered(&hits, &text);
     let filed = current.is_some();
     rsx! {
         Field {
-            value: typed(),
+            typing,
             placeholder: "Find or add a project",
-            on_input: move |text| typed.set(text),
             on_enter: {
                 let text = text.clone();
                 move |()| {
                     if text.is_empty() {
                         return;
                     }
-                    match first.clone() {
+                    match meant.clone() {
                         Some(id) => on_pick.call(Some(id)),
                         None => on_new.call(text.clone()),
                     }
@@ -317,17 +325,16 @@ fn Projects(
 /// Who to wait on: someone waited on before, or a name typed.
 #[component]
 fn Who(people: Vec<Person>, on_pick: EventHandler<Person>) -> Element {
-    let mut typed = use_signal(String::new);
-    let text = typed.read().trim().to_string();
+    let typing = use_typing(String::new);
+    let text = typing.text().trim().to_string();
     let hits: Vec<Person> = people.iter().filter(|person| found(person.name(), &text)).cloned().collect();
     let known = people.iter().find(|person| person.name().eq_ignore_ascii_case(&text)).cloned();
     let named = known.clone().or_else(|| Person::named(&text).ok());
     let is_new = known.is_none() && named.is_some();
     rsx! {
         Field {
-            value: typed(),
+            typing,
             placeholder: "Waiting on whom?",
-            on_input: move |text| typed.set(text),
             on_enter: {
                 let named = named.clone();
                 move |()| {
@@ -377,6 +384,14 @@ mod tests {
         let names: Vec<String> = people_in(&list).iter().map(|person| person.name().to_string()).collect();
         assert_eq!(names, ["ana", "Sam"]);
         assert!(found("Going Home", " home") && !found("Going Home", "gone"));
+    }
+
+    #[test]
+    fn enter_files_under_the_project_called_just_that() {
+        let hits = [("1", "Big House"), ("2", "House")].map(|(id, name)| (ProjectId(id.into()), name.to_string()));
+        assert_eq!(entered(&hits, "house"), Some(ProjectId("2".into())));
+        assert_eq!(entered(&hits, "hou"), Some(ProjectId("1".into())), "else the first found");
+        assert_eq!(entered(&[], "hou"), None);
     }
 
     #[test]

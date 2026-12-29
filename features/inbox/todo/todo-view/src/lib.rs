@@ -48,7 +48,7 @@ use timer::{EntryId, For, TimerAction, Timers as _, TimersRef};
 use todo::{TodoAction, TodoId, Todos as _, TodosRef};
 
 pub use add::preview_chips;
-use add::{QuickAdd, unknown_project};
+use add::{QuickAdd, todo_of, unknown_project};
 use board::{Act, Filters, Here, Move, key_for, landing, moves, toast_for, way_back};
 pub use detail::TodoDetail;
 use header::{ActiveFilters, DisplayPanel, FilterPanel, Header, HeaderPanel};
@@ -160,8 +160,9 @@ fn new_project(services: &TodoServices, environment: &Environment, toasts: &mut 
 /// that name yet, and say where it went. False when it was refused, so the
 /// words stay.
 fn add_words(services: &TodoServices, environment: &Environment, toasts: &mut Toasts, look: &Look, words: &str) -> bool {
-    let today = environment.today();
-    let draft = capture_parser::parse(words, today);
+    let now = environment.zoned_now();
+    let today = now.date();
+    let draft = capture_parser::parse_at(words, now.local());
     let mut known = look.names.clone();
     if let Some(name) = unknown_project(&draft, &known) {
         let Some(id) = new_project(services, environment, toasts, &name) else {
@@ -169,7 +170,7 @@ fn add_words(services: &TodoServices, environment: &Environment, toasts: &mut To
         };
         known.push((id, name));
     }
-    let todo = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
+    let todo = todo_of(&draft, &environment.new_id(), &now, services.me.clone(), &known, environment);
     let id = todo.id.clone();
     let said = format!("Added: {}", todo.title);
     let went = landing(&todo, &known, &look.filters, today, &here(&look.filters, look.phone, environment));

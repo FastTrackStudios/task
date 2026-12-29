@@ -19,8 +19,8 @@ use kit::{
     signals::set_if_changed,
 };
 use lucide_dioxus::{
-    AlignLeft, ArrowRight, AtSign, Calendar, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Folder, FolderKanban, Hourglass, MapPin,
-    Pause, Play, Timer, Trash, UserRound,
+    AlignLeft, ArrowRight, AtSign, Calendar, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Folder, FolderKanban, MapPin, Pause,
+    Play, Timer, Trash, UserRound,
 };
 use process::{Card, Follow, Outcome};
 use project::ProjectId;
@@ -54,7 +54,7 @@ const CHIPS_LONG: &str = "flex w-full items-center gap-[22px] overflow-x-auto pr
 /// kit's sheet makes every field that says `text-sm` anywhere 16px.
 const FIELD: &str = "w-full bg-transparent pr-5 text-[17px] text-foreground outline-none placeholder:text-foreground/35 md:rounded-lg md:border md:border-border md:bg-background md:px-3 md:py-2 md:text-[0.875rem] md:leading-5 md:focus-visible:border-primary";
 /// The browser's own field for a day or a time. On a phone it lies, clear,
-/// over the word that says its value, see [`Pick`].
+/// over the word that says its value, see [`Picker`].
 const PICK: &str = "absolute inset-0 size-full opacity-0 max-md:[&::-webkit-calendar-picker-indicator]:absolute max-md:[&::-webkit-calendar-picker-indicator]:inset-0 max-md:[&::-webkit-calendar-picker-indicator]:size-full md:static md:h-auto md:w-auto md:min-w-32 md:rounded-full md:border md:border-border/70 md:bg-transparent md:px-3 md:py-1 md:text-[0.875rem] md:leading-5 md:text-foreground md:opacity-100";
 const PICK_ON: &str = "absolute inset-0 size-full opacity-0 max-md:[&::-webkit-calendar-picker-indicator]:absolute max-md:[&::-webkit-calendar-picker-indicator]:inset-0 max-md:[&::-webkit-calendar-picker-indicator]:size-full md:static md:h-auto md:w-auto md:min-w-32 md:rounded-full md:border md:border-primary/60 md:bg-primary/15 md:px-3 md:py-1 md:text-[0.875rem] md:leading-5 md:text-foreground md:opacity-100";
 /// The button that finishes a form: the one bright thing on it.
@@ -284,10 +284,25 @@ pub fn ProcessCard(
             div { class: "flex w-full flex-col md:mx-auto md:max-w-xl md:gap-4",
                 // The capture.
                 article {
-                    class: "flex flex-col-reverse gap-1.5 px-5 pt-3 pb-5 md:flex-col md:gap-3 md:rounded-2xl md:border md:border-border md:bg-card md:p-6 md:shadow-sm",
+                    class: "flex flex-col gap-1.5 px-5 pt-3 pb-5 md:gap-3 md:rounded-2xl md:border md:border-border md:bg-card md:p-6 md:shadow-sm",
                     onkeydown: press,
+                    div { class: "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] text-foreground/45 md:gap-x-2 md:text-[11px] md:font-semibold md:uppercase md:tracking-[0.16em] md:text-muted-foreground",
+                        if suggested {
+                            span { class: "md:rounded-full md:bg-primary/15 md:px-2 md:py-0.5 md:normal-case md:tracking-normal md:text-primary", "Suggested" }
+                            span { class: "md:hidden", "·" }
+                        }
+                        span { class: "md:hidden", "{ago}" }
+                        span { class: "hidden md:inline", "{kind_word}" }
+                        span { class: "hidden text-border md:inline", "·" }
+                        span { class: "hidden md:inline", "{date}" }
+                        if let Some(source) = source {
+                            span { class: "md:text-border", "·" }
+                            span { "via {source}" }
+                        }
+                    }
+                    p { class: "order-first md:order-none {words_class}", "{words}" }
                     if suggested && asking == Step::Decide {
-                        div { class: "order-first flex items-center gap-[22px] text-[17px] md:order-last md:flex-wrap md:gap-2 md:border-t md:border-border/60 md:pt-3 md:text-sm",
+                        div { class: "flex items-center gap-[22px] text-[17px] md:flex-wrap md:gap-2 md:border-t md:border-border/60 md:pt-3 md:text-sm",
                             span { class: "hidden text-muted-foreground md:inline", "Something suggested this. Keep it?" }
                             button {
                                 r#type: "button",
@@ -303,21 +318,6 @@ pub fn ProcessCard(
                             }
                         }
                     }
-                    div { class: "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] text-foreground/45 md:order-first md:gap-x-2 md:text-[11px] md:font-semibold md:uppercase md:tracking-[0.16em] md:text-muted-foreground",
-                        if suggested {
-                            span { class: "md:rounded-full md:bg-primary/15 md:px-2 md:py-0.5 md:normal-case md:tracking-normal md:text-primary", "Suggested" }
-                            span { class: "md:hidden", "·" }
-                        }
-                        span { class: "md:hidden", "{ago}" }
-                        span { class: "hidden md:inline", "{kind_word}" }
-                        span { class: "hidden text-border md:inline", "·" }
-                        span { class: "hidden md:inline", "{date}" }
-                        if let Some(source) = source {
-                            span { class: "md:text-border", "·" }
-                            span { "via {source}" }
-                        }
-                    }
-                    p { class: words_class, "{words}" }
                 }
                 if let Some(words) = error() {
                     p {
@@ -603,9 +603,10 @@ fn Field(label: &'static str, icon: Element, children: Element) -> Element {
 /// A day or a time, among the words of a field. On a phone it is a word too,
 /// `said`, and the browser's own field lies clear over it: a tap on the word
 /// opens the phone's picker. (Left to itself, an iPhone draws nothing at all
-/// for a date field that is empty.) On a desk it is the browser's field.
+/// for a date field that is empty.) What was picked leads the words. On a
+/// desk it is the browser's field.
 #[component]
-fn Pick(
+fn Picker(
     /// `date` or `time`.
     kind: &'static str,
     label: &'static str,
@@ -620,7 +621,6 @@ fn Pick(
     plain: bool,
     on_change: EventHandler<String>,
 ) -> Element {
-    // What was picked leads, so it is never past the edge of a phone.
     let word = if on {
         "whitespace-nowrap text-base font-semibold text-foreground md:hidden"
     } else {
@@ -760,12 +760,13 @@ fn TaskShape(
             Question { text: heading, on_back }
             TitleField { title, focus: focus && !waiting }
             if waiting {
-                Field { label: "Who", icon: rsx! { UserRound { size: 22 } },
+                div { class: "{ROW} md:pl-0",
+                    span { class: "{SYMBOL} md:hidden", UserRound { size: 22 } }
                     input {
                         r#type: "text",
                         aria_label: "Who or what are you waiting on?",
                         required: true,
-                        class: "{FIELD} h-[54px] md:h-auto",
+                        class: "{FIELD} h-[54px] border-b border-foreground/7 md:h-auto",
                         placeholder: "Who or what are you waiting on?",
                         value: "{who}",
                         onmounted: move |mounted: Event<MountedData>| {
@@ -833,7 +834,7 @@ fn TaskShape(
                             }
                         }
                     }
-                    Pick {
+                    Picker {
                         kind: "date",
                         label: "Due date",
                         said: due.filter(|_| other_day).map_or_else(|| "Other day".to_string(), |due| day_words(due, today)),
@@ -846,7 +847,7 @@ fn TaskShape(
                     }
                     // The words named a time, so the to-do has a slot.
                     if has_time && due.is_some() {
-                        Pick {
+                        Picker {
                             kind: "time",
                             label: "Time",
                             said: at.map_or_else(|| "No time".to_string(), clock_words),
@@ -902,6 +903,7 @@ fn clock_words(at: time::TimeOfDay) -> String {
 fn Notes(text: String, opened: bool, on_input: EventHandler<String>) -> Element {
     let mut open = use_signal(|| opened);
     let rows = rows(&text, 36, 8);
+    let turned = if open() { "rotate-90" } else { "rotate-0" };
     rsx! {
         div { class: "{ROW} md:flex-col md:gap-0 md:pl-0",
             span { class: "{SYMBOL} h-[54px] md:hidden", AlignLeft { size: 22 } }
@@ -910,7 +912,7 @@ fn Notes(text: String, opened: bool, on_input: EventHandler<String>) -> Element 
                 class: "hidden items-center gap-1 self-start py-1 text-sm text-muted-foreground hover:text-foreground md:flex",
                 aria_expanded: open().to_string(),
                 onclick: move |_| open.toggle(),
-                ChevronRight { size: 14, class: if open() { "rotate-90" } else { "rotate-0" } }
+                ChevronRight { size: 14, class: "{turned}" }
                 "Notes"
             }
             textarea {
@@ -977,7 +979,7 @@ fn EventShape(
             TitleField { title, focus }
             Field { label: "When", icon: rsx! { Calendar { size: 22 } },
                 div { class: CHIPS,
-                    Pick {
+                    Picker {
                         kind: "date",
                         label: "Day",
                         said: day_words(date, environment.today()),
@@ -998,7 +1000,7 @@ fn EventShape(
                         "All day"
                     }
                     if !all_day {
-                        Pick {
+                        Picker {
                             kind: "time",
                             label: "Starts",
                             said: clock12(u16::try_from(start).unwrap_or_default()),

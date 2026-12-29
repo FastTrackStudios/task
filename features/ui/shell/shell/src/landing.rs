@@ -277,7 +277,7 @@ pub struct Chip {
 pub fn without(words: &str, from: usize, to: usize) -> String {
     let words = words.trim_start();
     match (words.get(..from), words.get(to..)) {
-        (Some(before), Some(after)) if before.is_empty() => after.trim_start().to_string(),
+        (Some(""), Some(after)) => after.trim_start().to_string(),
         (Some(before), Some(after)) => {
             let gap = if after.is_empty() || after.starts_with(char::is_whitespace) {
                 ""
@@ -447,11 +447,11 @@ pub fn take_back(kind: Kind, id: &str) -> Option<Back> {
         Kind::Todo => Some(Back::Todo(TodoAction::Delete {
             id: todo::TodoId(id.to_string()),
         })),
-        Kind::Event => Some(Back::Event(EventAction::Delete {
+        Kind::Event => Some(Back::Event(Box::new(EventAction::Delete {
             id: event::EventId(id.to_string()),
             scope: event::Scope::All,
             occurrence: None,
-        })),
+        }))),
     }
 }
 
@@ -459,7 +459,7 @@ pub fn take_back(kind: Kind, id: &str) -> Option<Back> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Back {
     Todo(TodoAction),
-    Event(EventAction),
+    Event(Box<EventAction>),
 }
 
 /// A day as a person says it: Today, Tomorrow, a weekday within the week,

@@ -73,17 +73,19 @@ await new Promise((gone) => ac.signal.addEventListener('abort', gone));
 "#;
 
 /// Says whether the screen is a phone's: `@phone` and `@computer` work go by
-/// it.
+/// it. Like the keys, it ends when another one starts, so visits do not pile
+/// up listeners.
 const PHONE: &str = r#"
+const ac = new AbortController();
+if (window.__todoWidth) window.__todoWidth.abort();
+window.__todoWidth = ac;
 const narrow = window.matchMedia('(max-width: 767px)');
-await new Promise((gone) => {
-  const say = () => {
-    if (!document.querySelector('[data-todos]')) { narrow.removeEventListener('change', say); gone(); return; }
-    dioxus.send(narrow.matches);
-  };
-  narrow.addEventListener('change', say);
-  say();
-});
+narrow.addEventListener('change', () => {
+  if (!document.querySelector('[data-todos]')) { ac.abort(); return; }
+  dioxus.send(narrow.matches);
+}, { signal: ac.signal });
+dioxus.send(narrow.matches);
+await new Promise((gone) => ac.signal.addEventListener('abort', gone));
 "#;
 
 /// A key that means something, whether shift was held, and the to-do it was

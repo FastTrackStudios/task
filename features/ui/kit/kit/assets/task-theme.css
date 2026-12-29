@@ -52,6 +52,22 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(0.269 0 0);
   --sidebar-ring: oklch(0.439 0 0);
+  --lilac: #a99cff;
+}
+
+/*
+ * A phone's dark words are whiter: it is read at arm's length, and its lists
+ * tell a row from its facts by how white they are. And what is late or high is
+ * words there, so its red is one that can be read on the ground.
+ */
+@media (max-width: 767px) {
+  :root,
+  [data-theme="dark"] {
+    --foreground: #f4f4f6;
+    --card-foreground: #f4f4f6;
+    --popover-foreground: #f4f4f6;
+    --destructive: #ff7a8a;
+  }
 }
 
 [data-theme="light"] {
@@ -88,6 +104,7 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --lilac: #6c5ce0;
 }
 
 @media (prefers-color-scheme: light) {
@@ -125,5 +142,6 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
+    --lilac: #6c5ce0;
   }
 }

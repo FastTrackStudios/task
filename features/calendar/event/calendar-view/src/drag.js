@@ -123,14 +123,17 @@ if (root) {
 
   // ── Where what is held would go ────────────────────────────────────
   const place = () => {
-    const { kind, x, y, column: home, minute: at, start, end } = held;
+    const { kind, x, column: home, minute: at, start, end } = held;
+    const seen = view();
     if (kind === 'todo') {
-      const seen = view();
-      if (!seen || !home || x < seen.left || x >= seen.right || y < seen.top || y > seen.bottom) return null;
+      if (!seen || !home || x < seen.left || x >= seen.right || held.y < seen.top || held.y > seen.bottom) return null;
       const column = columnAt(x);
-      const from = clamp(snap(minuteAt(column, y) - SNAP / 2), 0, Math.max(0, DAY - held.length));
+      const from = clamp(snap(minuteAt(column, held.y) - SNAP / 2), 0, Math.max(0, DAY - held.length));
       return { column, start: from, end: from + held.length };
     }
+    // Past the edge of the hours it is held at the edge, and never put down
+    // at an hour that is out of sight.
+    const y = seen ? clamp(held.y, Math.min(seen.top, held.y0), Math.max(seen.bottom, held.y0)) : held.y;
     const column = kind === 'move' ? columnAt(x) : home;
     const travel = minuteAt(column, y) - at;
     const still = Math.abs(travel) < SNAP / 2;
@@ -258,9 +261,9 @@ if (root) {
     lay(copy, x, y, w, h, eased && landed);
     const words = stretch(to.start, to.end);
     const time = say(copy.block, 'time', words);
-    // A finger covers what it holds, and a small block has no room: the time
-    // is above it then.
-    const outside = held.touch || !time || w < 96 || h < 40;
+    // A finger covers what it holds, and a small block has no room, or was
+    // drawn without its time: the time is above it then.
+    const outside = held.touch || h < 40 || !time?.offsetWidth;
     show(copy.pill, outside);
     if (outside) {
       if (copy.pill.textContent !== words) copy.pill.textContent = words;
@@ -485,10 +488,14 @@ if (root) {
   on(window, 'pointercancel', (event) => {
     if (held && event.pointerId === held.id) cancel();
   });
+  // Only the calendar's own hold on the pointer: a finger is held first by the
+  // block it landed on, and that one ends in the moment the calendar takes over.
   on(root, 'lostpointercapture', (event) => {
-    if (held && held.lifted && event.pointerId === held.id) cancel();
+    if (event.target === root && held && held.lifted && event.pointerId === held.id) cancel();
   });
   on(window, 'blur', cancel);
+  // A wheel turned under what is held moves the hours it is over.
+  on(root, 'scroll', () => { if (held && held.lifted) held.moved = true; }, { capture: true, passive: true });
   // While something is held the page must not scroll under it. Listened to
   // from the start: a listener added once a touch is under way is not asked.
   on(

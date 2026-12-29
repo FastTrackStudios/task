@@ -63,6 +63,8 @@ pub struct Services {
     pub events: EventsRef,
     pub projects: ProjectsRef,
     pub timers: TimersRef,
+    /// What came due and what a person dismissed, on any device.
+    pub reminders: RemindersRef,
     /// Other apps' items for the calendar (Season's meals), read-only.
     pub app_items: AppItemsRef,
 }
@@ -109,6 +111,7 @@ pub fn build_with_zones(source: Arc<dyn DocumentSource>, zones: impl Zones + Sen
         events: Arc::new(Traced(EventDocument::with_zones(source.open(event_document::NAME), zones))),
         projects: Arc::new(Traced(ProjectDocuments::new(ProjectDocumentSource(source.clone())))),
         timers: Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME)))),
+        reminders: reminders(source.as_ref()),
         app_items: Arc::new(Traced(Season::new(source.open(season_items::NAME)))),
     }
 }

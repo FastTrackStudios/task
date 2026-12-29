@@ -1,14 +1,21 @@
 //! The line a to-do is added on: its words are read as they are typed (title,
-//! tags, contexts, project, priority, due, estimate, repeat) and what was
-//! understood shows as chips before it is added. A `+project` there is none
-//! by shows as a new one, and is made with the to-do.
+//! tags, contexts, project, priority, due, time, estimate, repeat) and what
+//! was understood shows as chips before it is added. A `+project` there is
+//! none by shows as a new one, and is made with the to-do.
 
 use dioxus::prelude::*;
-use kit::environment::use_environment;
+use kit::{device::use_device, environment::use_environment};
 use lucide_dioxus::{FolderPlus, Hash, Plus};
+use people::Creator;
 use project::ProjectId;
+use time::{Duration, TimeOfDay, Zoned, Zones};
+use todo::Todo;
 
-use crate::board::{due_pill, estimate_word, priority_word, repeat_words};
+use crate::{
+    board::{due_pill, estimate_word, priority_word, repeat_words},
+    panel::{Typing, use_typing},
+    remember,
+};
 
 /// What the quick-add line understood, as chips (nothing for plain words).
 pub fn preview_chips(draft: &capture_parser::Draft) -> Vec<String> {
@@ -22,6 +29,9 @@ pub fn preview_chips(draft: &capture_parser::Draft) -> Vec<String> {
     if let Some(due) = draft.due {
         chips.push(format!("due {}", kit::format::date_short(due)));
     }
+    if let Some(at) = draft.at {
+        chips.push(time_word(at, draft.length));
+    }
     if let Some(estimate) = draft.estimate {
         chips.push(format!("~{}", estimate_word(estimate)));
     }
@@ -29,6 +39,28 @@ pub fn preview_chips(draft: &capture_parser::Draft) -> Vec<String> {
         chips.push(repeat_words(&repeat.rule));
     }
     chips
+}
+
+/// A typed time as its chip says it: `3 PM`, and `3 PM for 1h` when how long
+/// was typed too.
+fn time_word(at: TimeOfDay, length: Option<Duration>) -> String {
+    let start = kit::format::clock12(u16::from(at.hour()) * 60 + u16::from(at.minute()));
+    length.map_or_else(|| start.clone(), |length| format!("{start} for {}", estimate_word(length)))
+}
+
+/// The to-do a draft is, made `now`: on its day, and in the calendar at its
+/// time when one was typed, because the time has left the title.
+pub fn todo_of(
+    draft: &capture_parser::Draft,
+    id: &str,
+    now: &Zoned,
+    me: Creator,
+    known: &[(ProjectId, String)],
+    zones: &impl Zones,
+) -> Todo {
+    let mut todo = draft.todo(id, now.instant, me, known);
+    todo.placed = draft.placed(now.date(), &now.zone, zones);
+    todo
 }
 
 /// The project these words name that there is none of yet: adding the to-do
@@ -74,15 +106,17 @@ pub fn completed(text: &str, name: &str) -> String {
 const CHIP: &str = "inline-flex min-w-0 max-w-[16rem] items-center gap-1 rounded-full px-2 py-0.5 text-xs leading-4";
 
 /// The add line. `on_add` says whether the words were taken; they stay where
-/// they are when not.
+/// they are when not, and are still there after a look at a to-do.
 #[component]
 pub(crate) fn QuickAdd(names: Vec<(ProjectId, String)>, on_add: Callback<String, bool>) -> Element {
     let environment = use_environment();
-    let mut text = use_signal(String::new);
-    let today = environment.today();
-    let words = text();
+    let device = use_device();
+    let typing = use_typing(|| remember::words(&device));
+    let now = environment.zoned_now().local();
+    let today = now.date;
+    let words = typing.text();
     let has_words = !words.trim().is_empty();
-    let draft = capture_parser::parse(&words, today);
+    let draft = capture_parser::parse_at(&words, now);
     let unknown = unknown_project(&draft, &names);
     let due = draft.due.map(|due| due_pill(due, today, false));
     // The project and the date are drawn on their own.
@@ -94,33 +128,28 @@ pub(crate) fn QuickAdd(names: Vec<(ProjectId, String)>, on_add: Callback<String,
         .and_then(|id| names.iter().find(|(known, _)| *known == id).map(|(_, name)| name.clone()));
     let offered = completions(&words, &names);
     let understood = has_words && (!chips.is_empty() || due.is_some() || project.is_some() || unknown.is_some() || !offered.is_empty());
+    let typed = use_callback({
+        let device = device.clone();
+        move |words: String| {
+            remember::keep_words(&device, &words);
+            typing.typed(words);
+        }
+    });
+    let write = use_callback(move |words: String| {
+        remember::keep_words(&device, &words);
+        typing.write(words);
+    });
     let submit = use_callback(move |()| {
-        let words = text.peek().trim().to_string();
+        let words = typing.peek().trim().to_string();
         if !words.is_empty() && on_add.call(words) {
-            text.set(String::new());
+            write.call(String::new());
         }
     });
     rsx! {
         div { class: "flex flex-col gap-2",
             div { class: "flex items-center gap-2 rounded-xl border border-border bg-card pl-3 pr-1 transition-colors focus-within:border-primary/50",
                 span { class: "shrink-0 text-muted-foreground", Plus { size: 18 } }
-                input {
-                    class: "h-12 min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:h-10 md:text-[14px]",
-                    r#type: "text",
-                    autocomplete: "off",
-                    enterkeyhint: "done",
-                    aria_label: "Add a to-do",
-                    placeholder: "Add: call Ana friday !high",
-                    "data-todo-add": "true",
-                    value: "{text}",
-                    oninput: move |event| text.set(event.value()),
-                    onkeydown: move |event: KeyboardEvent| {
-                        if event.key() == Key::Named(NamedKey::Enter) && !event.is_composing() {
-                            event.prevent_default();
-                            submit.call(());
-                        }
-                    },
-                }
+                AddField { typing, on_typed: typed, on_enter: submit }
                 if has_words {
                     button {
                         r#type: "button",
@@ -160,10 +189,7 @@ pub(crate) fn QuickAdd(names: Vec<(ProjectId, String)>, on_add: Callback<String,
                             onmousedown: move |event: MouseEvent| event.prevent_default(),
                             onclick: {
                                 let name = name.clone();
-                                move |_| {
-                                    let next = completed(&text.peek(), &name);
-                                    text.set(next);
-                                }
+                                move |_| write.call(completed(&typing.peek(), &name))
                             },
                             span { class: "shrink-0 text-primary", Hash { size: 12 } }
                             span { class: "truncate", "{name}" }
@@ -175,8 +201,36 @@ pub(crate) fn QuickAdd(names: Vec<(ProjectId, String)>, on_add: Callback<String,
     }
 }
 
+/// The field of the add line, on its own so a letter typed in it does not
+/// draw it again (see [`Typing`]).
+#[component]
+fn AddField(typing: Typing, on_typed: Callback<String>, on_enter: Callback<()>) -> Element {
+    let words = typing.written();
+    rsx! {
+        input {
+            class: "h-12 min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:h-10 md:text-[14px]",
+            r#type: "text",
+            autocomplete: "off",
+            enterkeyhint: "done",
+            aria_label: "Add a to-do",
+            placeholder: "Add: call Ana friday !high",
+            "data-todo-add": "true",
+            value: "{words}",
+            oninput: move |event| on_typed.call(event.value()),
+            onkeydown: move |event: KeyboardEvent| {
+                if event.key() == Key::Named(NamedKey::Enter) && !event.is_composing() {
+                    event.prevent_default();
+                    on_enter.call(());
+                }
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use time::{FixedZones, Instant};
+
     use super::*;
 
     fn known() -> Vec<(ProjectId, String)> {
@@ -210,6 +264,19 @@ mod tests {
         let whole = completed("Paint +ho", "Going Home");
         assert_eq!(whole, "Paint [[Going Home]] ");
         assert_eq!(draft(&whole).projects, ["Going Home"]);
+    }
+
+    #[test]
+    fn a_typed_time_is_shown_and_kept_in_the_calendar() {
+        let now = Zoned::utc(Instant::parse_rfc3339("2026-12-11T10:00:00Z").expect("a time"));
+        let read = |words: &str| capture_parser::parse_at(words, now.local());
+        let placed = |words: &str| todo_of(&read(words), "1", &now, Creator::nobody(), &known(), &FixedZones).placed;
+
+        assert!(preview_chips(&read("Call Ana tomorrow 3pm")).contains(&"3 PM".to_string()));
+        let start = placed("Call Ana tomorrow 3pm").expect("a place in the calendar").start;
+        assert_eq!(start.instant, Instant::parse_rfc3339("2026-12-12T15:00:00Z").expect("a time"));
+        assert_eq!(placed("Call Ana tomorrow"), None, "a day alone takes no time of it");
+        assert_eq!(time_word(TimeOfDay::MIDNIGHT, Some(Duration::minutes(90))), "12 AM for 1h 30m");
     }
 
     #[test]

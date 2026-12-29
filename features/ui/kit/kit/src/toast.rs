@@ -1,8 +1,9 @@
 //! Toasts: the line that says what just happened ("Filed", "Marked done"),
 //! with an **Undo** when the thing can be taken back. Where they sit is
-//! decided here: bottom-centre on a phone, above the tab bar and above the
-//! keyboard while it is up (`--kb`, which the shell's page script keeps);
-//! bottom-right on a desk.
+//! decided here: bottom-centre on a phone, above whatever stands at the
+//! page's foot (`--toast-foot`, see `tailwind.css`) and above the keyboard
+//! while it is up (`--kb`, which the shell's page script keeps); bottom-right
+//! on a desk.
 
 use std::rc::Rc;
 
@@ -105,7 +106,7 @@ pub fn ToastRegion(children: Element) -> Element {
         div {
             role: "region",
             aria_label: "Notifications",
-            class: "pointer-events-none fixed inset-x-0 bottom-[calc(max(var(--kb,0px),_4.5rem_+_env(safe-area-inset-bottom,0px))_+_0.5rem)] z-[60] flex justify-center px-3 md:inset-x-auto md:bottom-10 md:right-4 md:justify-end md:px-0",
+            class: "pointer-events-none fixed inset-x-0 bottom-[calc(max(var(--kb,0px),_var(--toast-foot,0px))_+_0.5rem)] z-[60] flex justify-center px-3 md:inset-x-auto md:bottom-10 md:right-4 md:justify-end md:px-0",
             ol { class: "flex w-full max-w-sm flex-col gap-2",
                 for item in items.read().iter().cloned() {
                     ToastView { key: "{item.id}", item }
@@ -130,16 +131,16 @@ fn ToastView(item: ToastItem) -> Element {
     rsx! {
         li { class: "pointer-events-auto flex items-center gap-3 rounded-2xl bg-popover px-4 py-3 text-foreground shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)]",
             div { class: "flex min-w-0 flex-1 flex-col",
-                span { class: "truncate text-sm font-medium", "{item.title}" }
+                span { class: "truncate text-[15px] font-medium md:text-sm", "{item.title}" }
                 if let Some(detail) = item.detail.clone() {
-                    span { class: "truncate text-xs text-muted-foreground", "{detail}" }
+                    span { class: "truncate text-[13px] text-foreground/50 md:text-xs md:text-muted-foreground", "{detail}" }
                 }
             }
             if let Some(undo) = item.undo {
                 button {
                     r#type: "button",
                     "data-toast-action": "true",
-                    class: "tap shrink-0 rounded-lg px-2 py-1 text-sm font-semibold text-primary active:bg-foreground/10",
+                    class: "tap shrink-0 rounded-lg px-2 py-1 text-[15px] font-semibold text-lilac active:opacity-60 md:text-sm md:text-primary md:active:bg-foreground/10 md:active:opacity-100",
                     onclick: move |_| {
                         toasts.dismiss(id);
                         undo.run();

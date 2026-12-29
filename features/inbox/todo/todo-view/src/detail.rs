@@ -28,7 +28,7 @@ use kit::{
     check::CheckCircle,
     components::Button,
     environment::{Environment, use_environment, use_minute, use_second_tick},
-    format::{clock12, date_short, fmt_hms, weekday_short},
+    format::{clock12, date_short, fmt_hms, month_short, weekday_short},
     loaded::{Loaded, use_loaded},
     signals::{set_if_changed, use_feed},
     states::LoadingState,
@@ -52,7 +52,7 @@ use crate::{
         priority_word, repeat_words, title_case,
     },
     list::edge,
-    new_project,
+    names_of, new_project,
     panel::{Caption, Hairline, Panel, Pick},
     send, track,
 };
@@ -195,12 +195,27 @@ impl Typed {
         self.saved.clone_from(&self.text);
         Some(self.text.clone())
     }
+
+    /// The words taken could not be saved: `before` still is what is saved,
+    /// so the next try takes them again.
+    pub fn not_saved(&mut self, before: String) {
+        self.saved = before;
+    }
 }
 
-/// Save what is typed, if anything is new.
+/// Save what is typed, if anything is new. What could not be saved is tried
+/// again the next time.
 fn keep(services: &TodoServices, id: &TodoId, part: Part, typed: &RefCell<Typed>) -> Result<(), TodoError> {
+    let before = typed.borrow().saved.clone();
     let unsaved = typed.borrow_mut().take(part);
-    unsaved.map_or(Ok(()), |text| services.todos.execute(part.action(id, text)))
+    let Some(text) = unsaved else {
+        return Ok(());
+    };
+    let done = services.todos.execute(part.action(id, text));
+    if done.is_err() {
+        typed.borrow_mut().not_saved(before);
+    }
+    done
 }
 
 // ── What the screen shows ───────────────────────────────────────────
@@ -620,12 +635,23 @@ pub fn repeat_line(repeat: &Repeat) -> String {
         .filter(|day| day.ordinal != 0)
         .map(|day| format!("{} {}", counted(day.ordinal.unsigned_abs(), day.ordinal < 0), weekday_short(day.weekday)))
         .collect();
-    days.extend(rule.by_month_day.iter().map(|day| {
+    // "The 31st, or the last a shorter month has" is written as the days up to
+    // it and the last of those: it reads as the one that was meant.
+    let month_days = match (rule.by_set_pos.as_slice(), rule.by_month_day.as_slice()) {
+        ([-1], [.., last]) => std::slice::from_ref(last),
+        (_, all) => all,
+    };
+    days.extend(month_days.iter().map(|day| {
         let at = counted(day.unsigned_abs(), *day < 0);
         if *day < 0 { format!("{at} day") } else { at }
     }));
     if !days.is_empty() {
         line.push_str(&format!(" on the {}", days.join(", ")));
+    }
+    if !rule.by_month.is_empty() {
+        let months: Vec<&str> = rule.by_month.iter().map(|month| month_short(*month)).collect();
+        let word = if days.is_empty() { "in" } else { "of" };
+        line.push_str(&format!(" {word} {}", months.join(", ")));
     }
     if let Some(until) = rule.until.and_then(Until::date) {
         line.push_str(&format!(", until {}, {}", date_short(until), until.year()));
@@ -847,7 +873,8 @@ fn OneTodo(services: TodoServices, id: TodoId, on_close: EventHandler<()>, on_op
             let Some(parent) = services.todos.get(id.clone()) else {
                 return false;
             };
-            let mut known = drawn.peek().as_ref().map(|facts| facts.projects.clone()).unwrap_or_default();
+            // The closed ones too: naming one is no reason to make it again.
+            let mut known = names_of(&services.projects.portfolio());
             let draft = capture_parser::parse(&words, environment.today());
             if let Some(name) = unknown_project(&draft, &known) {
                 let Some(project) = new_project(&services, &environment, &mut toasts, &name) else {
@@ -899,7 +926,9 @@ fn OneTodo(services: TodoServices, id: TodoId, on_close: EventHandler<()>, on_op
     };
     rsx! {
         div {
-            class: "mx-auto flex w-full max-w-2xl flex-col pb-8 lg:max-w-6xl lg:pb-20",
+            class: "mx-auto flex w-full max-w-2xl flex-col pb-8 outline-none lg:max-w-6xl lg:pb-20",
+            // A press on nothing leaves a field and keeps the page's keys.
+            tabindex: "-1",
             onkeydown: keys,
             header {
                 class: "flex h-12 shrink-0 items-center justify-between gap-3 pl-3 pr-5 outline-none md:mt-2 lg:pl-6 lg:pr-8",
@@ -1043,12 +1072,13 @@ fn Elapsed(since: Instant) -> Element {
     }
 }
 
-/// Put the focus on something drawn, or take it off.
-fn focus(at: &Signal<Option<Rc<MountedData>>>, on: bool) {
+/// Put the focus on something drawn. A field is left by putting it on what is
+/// around the field: with it on nothing, the page would hear no key.
+fn focus(at: &Signal<Option<Rc<MountedData>>>) {
     let at = at.peek().clone();
     if let Some(at) = at {
         spawn(async move {
-            let _ = at.set_focus(on).await;
+            let _ = at.set_focus(true).await;
         });
     }
 }
@@ -1068,7 +1098,7 @@ fn Words(services: TodoServices, id: TodoId, part: Part, stored: String, #[props
     let ticket = use_hook(|| Rc::new(Cell::new(0u64)));
     let mut mirror = use_signal(|| stored.clone());
     let mut again = use_signal(|| 0u32);
-    let mut field = use_signal(|| None::<Rc<MountedData>>);
+    let mut around = use_signal(|| None::<Rc<MountedData>>);
     // Drawn again when the words were put right on leaving (a title trimmed).
     let _ = again();
     if typed.borrow_mut().follow(&stored) {
@@ -1123,7 +1153,10 @@ fn Words(services: TodoServices, id: TodoId, part: Part, stored: String, #[props
     let tone = if finished { "text-muted-foreground line-through" } else { "text-foreground" };
     let text = typed.borrow().text().to_string();
     rsx! {
-        div { class: "grid min-w-0 flex-1 grid-cols-1",
+        div {
+            class: "grid min-w-0 flex-1 grid-cols-1 outline-none",
+            tabindex: "-1",
+            onmounted: move |mounted: Event<MountedData>| around.set(Some(mounted.data())),
             Mirror { text: mirror, look }
             textarea {
                 class: "col-start-1 row-start-1 w-full min-w-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent outline-none placeholder:text-muted-foreground/70 {look} {tone}",
@@ -1132,7 +1165,6 @@ fn Words(services: TodoServices, id: TodoId, part: Part, stored: String, #[props
                 placeholder: "{part.label()}",
                 "enterkeyhint": if part == Part::Title { "done" } else { "enter" },
                 value: "{text}",
-                onmounted: move |mounted: Event<MountedData>| field.set(Some(mounted.data())),
                 oninput: on_input,
                 onfocusout: move |_| on_leave(),
                 onkeydown: move |event: KeyboardEvent| {
@@ -1140,10 +1172,10 @@ fn Words(services: TodoServices, id: TodoId, part: Part, stored: String, #[props
                     event.stop_propagation();
                     let key = event.key();
                     let done = key == Key::Named(NamedKey::Escape) || (part == Part::Title && key == Key::Named(NamedKey::Enter));
-                    if done {
+                    if done && !event.is_composing() {
                         event.prevent_default();
                         on_enter();
-                        focus(&field, false);
+                        focus(&around);
                     }
                 },
             }
@@ -1173,7 +1205,14 @@ fn AddLine(
 ) -> Element {
     let mut text = use_signal(String::new);
     let mut refused = use_signal(|| false);
-    let mut field = use_signal(|| None::<Rc<MountedData>>);
+    let mut around = use_signal(|| None::<Rc<MountedData>>);
+    // The screen can go while the line still has the keys (a swipe back).
+    use_drop(move || {
+        let words = text.peek().trim().to_string();
+        if on_leaving && !words.is_empty() {
+            on_enter.call(words);
+        }
+    });
     let mut enter = move || {
         let words = text.peek().trim().to_string();
         if words.is_empty() {
@@ -1187,7 +1226,10 @@ fn AddLine(
     };
     let tone = if refused() { "text-rose-400" } else { "text-foreground" };
     rsx! {
-        label { class: "flex min-h-11 items-center gap-3 text-muted-foreground md:min-h-9",
+        label {
+            class: "flex min-h-11 items-center gap-3 text-muted-foreground outline-none md:min-h-9",
+            tabindex: "-1",
+            onmounted: move |mounted: Event<MountedData>| around.set(Some(mounted.data())),
             span { class: "flex w-[22px] shrink-0 justify-center", Plus { size: 16 } }
             input {
                 r#type: "text",
@@ -1196,7 +1238,6 @@ fn AddLine(
                 aria_label: "{placeholder}",
                 "enterkeyhint": "done",
                 value: "{text}",
-                onmounted: move |mounted: Event<MountedData>| field.set(Some(mounted.data())),
                 oninput: move |event: FormEvent| {
                     text.set(event.value());
                     set_if_changed(&mut refused, false);
@@ -1207,6 +1248,12 @@ fn AddLine(
                     }
                 },
                 onkeydown: move |event: KeyboardEvent| {
+                    // Enter and Escape while a word is composed are the
+                    // composing's own.
+                    if event.is_composing() {
+                        event.stop_propagation();
+                        return;
+                    }
                     let key = event.key();
                     // Escape in a panel is the panel's; on the page it only
                     // leaves the line.
@@ -1215,7 +1262,7 @@ fn AddLine(
                     }
                     event.stop_propagation();
                     if key == Key::Named(NamedKey::Escape) {
-                        focus(&field, false);
+                        focus(&around);
                     } else if key == Key::Named(NamedKey::Enter) {
                         event.prevent_default();
                         enter();
@@ -1739,17 +1786,22 @@ fn Belonging(
             on_act.call(TodoAction::SetProject { id: id.clone(), project });
         }
     };
+    // It may put the whole to-do back, so it takes it as it is now.
+    let put_context = {
+        let (services, id) = (services.clone(), id.clone());
+        move |context: String| {
+            if let Some(now) = services.todos.get(id.clone()) {
+                on_act.call(toggle_context(&now, &context));
+            }
+        }
+    };
     let make_project = move |name: String| {
         let project = new_project(&services, &environment, &mut toasts, &name);
         if project.is_some() {
             on_act.call(TodoAction::SetProject { id: id.clone(), project });
         }
     };
-    let put_tag = {
-        let todo = todo.clone();
-        move |tag: String| on_act.call(toggle_tag(&todo, &tag))
-    };
-    let put_context = move |context: String| on_act.call(toggle_context(&todo, &context));
+    let put_tag = move |tag: String| on_act.call(toggle_tag(&todo, &tag));
     rsx! {
         Property {
             field: Field::Project,
@@ -1852,7 +1904,7 @@ fn Property(field: Field, open: Signal<Option<Field>>, #[props(default)] quiet: 
     use_effect(move || {
         let now = open();
         if was_shown.replace(now == Some(field)) && now.is_none() {
-            focus(&line, true);
+            focus(&line);
         }
     });
     rsx! {
@@ -2210,6 +2262,10 @@ fn Finder(
                     set_if_changed(&mut cursor, 0);
                 },
                 onkeydown: move |event: KeyboardEvent| {
+                    if event.is_composing() {
+                        event.stop_propagation();
+                        return;
+                    }
                     match event.key() {
                         Key::Named(NamedKey::ArrowDown) if total > 0 => cursor.set((at + 1) % total),
                         Key::Named(NamedKey::ArrowUp) if total > 0 => cursor.set((at + total - 1) % total),

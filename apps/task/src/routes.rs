@@ -11,6 +11,8 @@ use kit::{
     signals::{set_if_changed, use_feed},
     toast::use_toasts,
 };
+use project::ProjectId;
+use project_view::{ProjectServices, ProjectsView};
 use reminder::{ReminderAction, ReminderId, ReminderList, Reminders as _};
 use shell::{Account, Place, Running, SettingsView, Shell, nudges::Nudges};
 use timer::{TimerAction, TimerLog, Timers as _};
@@ -41,6 +43,8 @@ pub enum Route {
         TodosPage {},
         #[route("/todos/:id")]
         TodoPage { id: String },
+        #[route("/projects/:..id")]
+        ProjectsPage { id: Vec<String> },
         #[route("/calendar")]
         CalendarPage {},
         #[route("/timer")]
@@ -62,6 +66,7 @@ pub fn route_of(place: Place) -> Route {
         Place::Today => Route::TodayPage {},
         Place::Inbox => Route::InboxPage {},
         Place::Todos => Route::TodosPage {},
+        Place::Projects => Route::ProjectsPage { id: Vec::new() },
         Place::Calendar => Route::CalendarPage {},
         Place::Timer => Route::TimerPage {},
         Place::Settings => Route::SettingsPage {},
@@ -74,6 +79,7 @@ pub fn place_of(route: &Route) -> Place {
         Route::TodayPage {} | Route::CallbackPage {} | Route::NotFound { .. } => Place::Today,
         Route::InboxPage {} => Place::Inbox,
         Route::TodosPage {} | Route::TodoPage { .. } => Place::Todos,
+        Route::ProjectsPage { .. } => Place::Projects,
         Route::CalendarPage {} => Place::Calendar,
         Route::TimerPage {} | Route::TimerNowPage {} => Place::Timer,
         Route::SettingsPage {} => Place::Settings,
@@ -308,8 +314,33 @@ fn TodoPage(id: String) -> Element {
     }
 }
 
+/// The projects, or the one in the address: one page for both, so nothing is
+/// drawn anew between them. More after the id in the address is ignored.
+#[component]
+fn ProjectsPage(id: Vec<String>) -> Element {
+    let navigator = use_navigator();
+    let connected = connected();
+    let s = connected.services;
+    rsx! {
+        ProjectsView {
+            services: ProjectServices { projects: s.projects, todos: s.todos, events: s.events, timers: s.timers, me: connected.me },
+            open: id.first().cloned().map(ProjectId),
+            on_open: move |open: Option<ProjectId>| {
+                navigator.push(Route::ProjectsPage { id: open.map(|id| id.0).into_iter().collect() });
+            },
+            on_open_todo: move |id: TodoId| {
+                navigator.push(Route::TodoPage { id: id.0 });
+            },
+            on_open_todos: move |()| {
+                navigator.push(Route::TodosPage {});
+            },
+        }
+    }
+}
+
 #[component]
 fn CalendarPage() -> Element {
+    let navigator = use_navigator();
     let environment = use_environment();
     let s = connected().services;
     let window = {
@@ -330,6 +361,10 @@ fn CalendarPage() -> Element {
         CalendarView {
             services: CalendarServices { events: s.events, todos: s.todos },
             app_items: app_items(),
+            timers: calendar_view::Tracked(s.timers),
+            on_open_todo: move |id: String| {
+                navigator.push(Route::TodoPage { id });
+            },
             on_open_app: move |item: calendar_view::AppItem| platform::open_url(&item.link),
         }
     }

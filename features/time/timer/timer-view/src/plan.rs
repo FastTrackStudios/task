@@ -3,10 +3,11 @@
 //! button sends, which entry is paused, where time is free or taken, and how
 //! entries group by day. No screen here, so every rule is a test.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kit::format::{date_short, duration_short, weekday_short};
 use time::{Date, DateTime, Duration, Instant, Interval, TimeOfDay, Zone, Zoned, Zones};
+use time_report::split_by_day;
 use timer::{Entry, EntryChange, EntryId, For, TimerAction, TimerLog};
 
 /// How late an end may fall on the next day: a night's work. Anything longer
@@ -139,6 +140,47 @@ pub fn week_label(first: Date, today: Date) -> String {
     }
 }
 
+/// How far back a phone's list goes, today included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Span {
+    #[default]
+    Today,
+    Week,
+    Month,
+}
+
+impl Span {
+    /// Every choice, in the order they are offered.
+    pub const ALL: [Span; 3] = [Span::Today, Span::Week, Span::Month];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Span::Today => "Today",
+            Span::Week => "7 days",
+            Span::Month => "30 days",
+        }
+    }
+
+    /// Its first day.
+    pub fn first(self, today: Date) -> Date {
+        let back = match self {
+            Span::Today => 0,
+            Span::Week => 6,
+            Span::Month => 29,
+        };
+        today.plus_days(-back).unwrap_or(today)
+    }
+
+    /// The one line where a list would be, while it holds nothing.
+    pub fn nothing(self) -> &'static str {
+        match self {
+            Span::Today => "Nothing logged today",
+            Span::Week => "Nothing logged in 7 days",
+            Span::Month => "Nothing logged in 30 days",
+        }
+    }
+}
+
 /// What a day is called over its entries: "Today", "Yesterday", "Mon, Dec 7".
 pub fn day_label(day: Date, today: Date) -> String {
     match today.days_after(day) {
@@ -149,26 +191,71 @@ pub fn day_label(day: Date, today: Date) -> String {
     }
 }
 
+/// The part of an entry that falls in one day: all of it, unless it goes past
+/// midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece<'a> {
+    pub entry: &'a Entry,
+    /// The time in this day, a running entry's up to now.
+    pub part: Interval,
+    /// The entry starts in it, not the day before.
+    pub first: bool,
+    /// The entry ends in it (or runs), not the day after.
+    pub last: bool,
+}
+
+/// One day and what was done in it, newest first.
+pub type DayPieces<'a> = (Date, Vec<Piece<'a>>);
+
 /// The newest days of entries, newest first with the newest entry first in
-/// each, until at least `least` entries are shown; each day is whole, so its
-/// total is what its rows add up to. Whether older ones are left out.
-pub fn recent_days<'a>(log: &'a TimerLog, least: usize, zone: &Zone, zones: &impl Zones) -> (Vec<(Date, Vec<&'a Entry>)>, bool) {
+/// each, until at least `least` rows are shown; each day is whole, so its
+/// total is what its rows add up to. An entry that goes past midnight is in
+/// each day it touches, with that day's part. Whether older ones are left out.
+pub fn recent_days<'a>(log: &'a TimerLog, least: usize, now: Instant, zone: &Zone, zones: &impl Zones) -> (Vec<DayPieces<'a>>, bool) {
     let mut entries: Vec<&Entry> = log.iter().collect();
     entries.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
-    let mut days: Vec<(Date, Vec<&Entry>)> = Vec::new();
-    for (shown, entry) in entries.into_iter().enumerate() {
-        let day = local(entry.start, zone, zones).date;
-        if days.last().is_none_or(|(last, _)| *last != day) {
-            if shown >= least {
-                return (days, true);
-            }
-            days.push((day, Vec::new()));
+    // Nothing before the day of the last entry asked for has to be looked at.
+    let from = entries
+        .get(least.saturating_sub(1))
+        .map_or(Instant(i64::MIN), |entry| midnight(local(entry.start, zone, zones).date, zone, zones));
+    let mut days: BTreeMap<Date, Vec<Piece>> = BTreeMap::new();
+    let mut older = false;
+    for entry in entries {
+        let whole = entry.interval(now);
+        older |= whole.start < from;
+        if whole.start < from && whole.end <= from {
+            continue;
         }
-        if let Some((_, bucket)) = days.last_mut() {
-            bucket.push(entry);
+        let seen = Interval {
+            start: whole.start.max(from),
+            end: whole.end,
+        };
+        let mut parts = split_by_day(seen, zone, zones);
+        if parts.is_empty() {
+            // It took no time at all, and is a row all the same.
+            parts.push((local(seen.start, zone, zones).date, seen));
+        }
+        for (day, part) in parts {
+            days.entry(day).or_default().push(Piece {
+                entry,
+                part,
+                first: part.start == whole.start,
+                last: part.end == whole.end,
+            });
         }
     }
-    (days, false)
+    // A timer left on for weeks is a row in each day: they are counted too.
+    let mut rows = 0;
+    let mut out: Vec<DayPieces> = Vec::new();
+    for (day, pieces) in days.into_iter().rev() {
+        if rows >= least.max(1) {
+            older = true;
+            break;
+        }
+        rows += pieces.len();
+        out.push((day, pieces));
+    }
+    (out, older)
 }
 
 // ── what a person types ─────────────────────────────────────────────────
@@ -761,19 +848,70 @@ mod tests {
             entry("c", "2026-12-10T11:00:00Z", Some("2026-12-10T12:00:00Z")),
             entry("d", "2026-12-11T09:00:00Z", None),
         ]);
-        let ids = |days: &[(Date, Vec<&Entry>)]| -> Vec<String> {
+        let now = instant("2026-12-11T17:00:00Z");
+        let ids = |days: &[DayPieces]| -> Vec<String> {
             days.iter()
-                .map(|(day, entries)| {
-                    let ids: Vec<&str> = entries.iter().map(|entry| entry.id.0.as_str()).collect();
+                .map(|(day, pieces)| {
+                    let ids: Vec<&str> = pieces.iter().map(|piece| piece.entry.id.0.as_str()).collect();
                     format!("{day} {}", ids.join(" "))
                 })
                 .collect()
         };
-        let (days, older) = recent_days(&log, 2, &zone, &zones);
+        let (days, older) = recent_days(&log, 2, now, &zone, &zones);
         assert_eq!(ids(&days), ["2026-12-11 d", "2026-12-10 c b"]);
         assert!(older);
-        let (days, older) = recent_days(&log, 40, &zone, &zones);
+        let (days, older) = recent_days(&log, 40, now, &zone, &zones);
         assert_eq!((days.len(), older), (3, false));
+        assert_eq!(recent_days(&TimerLog::new(), 40, now, &zone, &zones), (Vec::new(), false));
+    }
+
+    #[test]
+    fn time_past_midnight_is_in_both_days() {
+        let (zone, zones) = utc();
+        let now = instant("2026-12-11T00:30:00Z");
+        let log = TimerLog::from_entries([
+            entry("night", "2026-12-08T23:00:00Z", Some("2026-12-09T01:00:00Z")),
+            entry("runs", "2026-12-10T22:00:00Z", None),
+            entry("nothing", "2026-12-10T09:00:00Z", Some("2026-12-10T09:00:00Z")),
+        ]);
+        let read = |least: usize| -> (Vec<String>, bool) {
+            let (days, older) = recent_days(&log, least, now, &zone, &zones);
+            let lines = days
+                .iter()
+                .flat_map(|(day, pieces)| {
+                    pieces.iter().map(move |piece| {
+                        let (first, last) = (if piece.first { "[" } else { "" }, if piece.last { "]" } else { "" });
+                        format!("{day} {first}{} {}{last}", piece.entry.id.0, piece.part.length().as_seconds() / 60)
+                    })
+                })
+                .collect();
+            (lines, older)
+        };
+        assert_eq!(
+            read(40),
+            (
+                [
+                    "2026-12-11 runs 30]",
+                    "2026-12-10 [runs 120",
+                    "2026-12-10 [nothing 0]",
+                    "2026-12-09 night 60]",
+                    "2026-12-08 [night 60"
+                ]
+                .map(String::from)
+                .to_vec(),
+                false
+            )
+        );
+        // The rows are counted, not the entries, and what is left out is said.
+        assert_eq!(read(1), (vec!["2026-12-11 runs 30]".to_string()], true));
+        assert_eq!(read(2).0.len(), 3);
+    }
+
+    #[test]
+    fn a_span_counts_today() {
+        let today = day("2026-12-11");
+        let first = Span::ALL.map(|span| span.first(today));
+        assert_eq!(first, [today, day("2026-12-05"), day("2026-11-12")]);
     }
 
     #[test]

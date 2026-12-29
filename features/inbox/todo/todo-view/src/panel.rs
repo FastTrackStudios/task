@@ -19,14 +19,16 @@ pub(crate) const AT_POINTER: &str =
     "md:left-[var(--menu-x)] md:right-auto md:bottom-auto md:top-[var(--menu-y)] md:w-72 md:max-h-[min(31rem,calc(100vh-1rem))]";
 
 /// The panel. `place` is one of the constants above; `style` holds what only
-/// the moment knows, the pointer's place.
+/// the moment knows, the pointer's place. On a phone it stands on the
+/// keyboard while that is up, and is no taller than what is left over it (the
+/// shell's page script keeps `--kb` and `--vv-h`).
 #[component]
 pub(crate) fn Panel(
     title: String,
     place: &'static str,
     #[props(default)] style: String,
-    /// It starts with a field to type in: tall on a phone, so the keyboard
-    /// covers only what is under the field, and the keys go to the field.
+    /// It starts with a field to type in: as tall on a phone however much is
+    /// found, so the field stays where it is, and the keys go to the field.
     #[props(default)]
     typing: bool,
     on_close: EventHandler<()>,
@@ -34,7 +36,7 @@ pub(crate) fn Panel(
 ) -> Element {
     // A long press ends over the dimmed page, which is no press on it.
     let mut pressed = use_signal(|| false);
-    let height = if typing { "h-[80vh] md:h-auto" } else { "" };
+    let height = if typing { "h-[calc(var(--vv-h,100dvh)*0.8)] md:h-auto" } else { "" };
     rsx! {
         div {
             class: "fixed inset-0 z-50 bg-black/55 md:bg-transparent",
@@ -52,7 +54,7 @@ pub(crate) fn Panel(
             },
         }
         div {
-            class: "fixed inset-x-0 bottom-0 z-50 flex max-h-[86vh] flex-col overflow-hidden rounded-t-[30px] bg-popover text-popover-foreground shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:rounded-xl md:shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)] {height} {place}",
+            class: "fixed inset-x-0 bottom-[var(--kb,0px)] z-50 flex max-h-[calc(var(--vv-h,100dvh)*0.86)] flex-col overflow-hidden rounded-t-[30px] bg-popover text-popover-foreground shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:rounded-xl md:shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)] {height} {place}",
             style: "{style}",
             role: "dialog",
             aria_modal: "true",
@@ -99,37 +101,101 @@ pub(crate) fn Caption(label: String) -> Element {
     }
 }
 
+/// Words being typed, and how many times the code (not the person) wrote
+/// them. A field is drawn again for the second only: on a phone each letter
+/// goes to Rust and back, and writing the field for every one of them would
+/// take back what was typed meanwhile.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Typing {
+    text: Signal<String>,
+    written: Signal<u32>,
+}
+
+/// The words of a field, starting with `first`.
+pub(crate) fn use_typing(first: impl FnOnce() -> String) -> Typing {
+    Typing {
+        text: use_signal(first),
+        written: use_signal(|| 0),
+    }
+}
+
+impl Typing {
+    /// What stands in the field. Whoever asks is drawn again with each letter.
+    pub fn text(self) -> String {
+        self.text.read().clone()
+    }
+
+    /// What stands in the field, for whoever asks once.
+    pub fn peek(self) -> String {
+        self.text.peek().clone()
+    }
+
+    /// What to draw in the field. It is asked again when the code wrote it.
+    pub fn written(self) -> String {
+        let _ = self.written.read();
+        self.peek()
+    }
+
+    /// The person typed.
+    pub fn typed(mut self, words: String) {
+        self.text.set(words);
+    }
+
+    /// The code wrote: the field shows it.
+    pub fn write(mut self, words: String) {
+        self.text.set(words);
+        self.written += 1;
+    }
+}
+
 /// The field a panel starts with. It has the keys as soon as it is there.
+/// `on_input` is for whoever does something with each letter.
 #[component]
 pub(crate) fn Field(
-    value: String,
+    typing: Typing,
     placeholder: String,
-    on_input: EventHandler<String>,
+    #[props(default)] on_input: EventHandler<String>,
     #[props(default)] on_enter: EventHandler<()>,
 ) -> Element {
+    // The same two at every draw, so the field under this is not drawn again.
+    let typed = use_callback(move |words: String| {
+        typing.typed(words.clone());
+        on_input.call(words);
+    });
+    let entered = use_callback(move |()| on_enter.call(()));
     rsx! {
         label { class: "mb-1 flex h-12 items-center gap-2.5 rounded-full bg-foreground/[0.07] px-4 text-muted-foreground md:h-9 md:rounded-lg md:px-3",
             Search { size: 16 }
-            input {
-                class: "min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[13px]",
-                r#type: "text",
-                autocomplete: "off",
-                aria_label: "{placeholder}",
-                placeholder: "{placeholder}",
-                value: "{value}",
-                onmounted: move |mounted: Event<MountedData>| {
-                    spawn(async move {
-                        let _ = mounted.data().set_focus(true).await;
-                    });
-                },
-                oninput: move |event| on_input.call(event.value()),
-                onkeydown: move |event: KeyboardEvent| {
-                    if event.key() == Key::Named(NamedKey::Enter) && !event.is_composing() {
-                        event.prevent_default();
-                        on_enter.call(());
-                    }
-                },
-            }
+            FieldWords { typing, placeholder, on_typed: typed, on_enter: entered }
+        }
+    }
+}
+
+/// Where a [`Field`] is typed in, on its own so a letter does not draw it
+/// again (see [`Typing`]).
+#[component]
+fn FieldWords(typing: Typing, placeholder: String, on_typed: Callback<String>, on_enter: Callback<()>) -> Element {
+    let words = typing.written();
+    rsx! {
+        input {
+            class: "min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[13px]",
+            r#type: "text",
+            autocomplete: "off",
+            aria_label: "{placeholder}",
+            placeholder: "{placeholder}",
+            value: "{words}",
+            onmounted: move |mounted: Event<MountedData>| {
+                spawn(async move {
+                    let _ = mounted.data().set_focus(true).await;
+                });
+            },
+            oninput: move |event| on_typed.call(event.value()),
+            onkeydown: move |event: KeyboardEvent| {
+                if event.key() == Key::Named(NamedKey::Enter) && !event.is_composing() {
+                    event.prevent_default();
+                    on_enter.call(());
+                }
+            },
         }
     }
 }

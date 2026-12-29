@@ -1,6 +1,7 @@
 //! The circle a to-do is completed with: the same on Today, in the list and
-//! in the detail. Its edge says how urgent the to-do is, a pulse that its
-//! clock runs, a tick that it is done.
+//! in the detail. A pulse says its clock runs, a tick that it is done; on a
+//! desk its edge says how urgent the to-do is, which a phone's list says in
+//! words.
 
 use dioxus::prelude::*;
 use lucide_dioxus::Check;
@@ -18,10 +19,10 @@ pub enum Edge {
 impl Edge {
     pub fn classes(self) -> &'static str {
         match self {
-            Edge::Plain => "border-muted-foreground/60",
-            Edge::Low => "border-sky-400/60",
-            Edge::High => "border-amber-400",
-            Edge::Critical => "border-rose-400",
+            Edge::Plain => "border-foreground/40 md:border-muted-foreground/60",
+            Edge::Low => "border-foreground/40 md:border-sky-400/60",
+            Edge::High => "border-foreground/40 md:border-amber-400",
+            Edge::Critical => "border-foreground/40 md:border-rose-400",
         }
     }
 }
@@ -39,7 +40,7 @@ pub fn CheckCircle(
     on_click: EventHandler<()>,
 ) -> Element {
     let look = if done {
-        "border-primary bg-primary text-primary-foreground"
+        "border-foreground/20 text-lilac md:border-primary md:bg-primary md:text-primary-foreground"
     } else {
         edge.classes()
     };
@@ -49,7 +50,7 @@ pub fn CheckCircle(
             role: "checkbox",
             "aria-checked": if done { "true" } else { "false" },
             "aria-label": "{label}",
-            class: "tap relative flex size-[22px] shrink-0 items-center justify-center rounded-full border-2 transition-[transform,background-color] duration-150 hover:bg-foreground/10 active:scale-90 {look}",
+            class: "tap relative flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.8px] transition-[transform,background-color] duration-150 active:scale-90 md:border-2 md:hover:bg-foreground/10 {look}",
             onclick: move |event| {
                 event.stop_propagation();
                 on_click.call(());

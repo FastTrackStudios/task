@@ -12,7 +12,7 @@ use process::{Card, Outcome};
 use project_fake::MemoryProjects;
 use time::{Date, Instant};
 use timer_fake::MemoryTimers;
-use todo::{Todo, TodoId, Todos as _};
+use todo::{Todo, TodoAction, TodoId, Todos as _};
 use todo_fake::MemoryTodos;
 
 use super::*;
@@ -129,6 +129,18 @@ fn the_inbox_lists_what_is_due_oldest_first() {
     assert!(html.contains("2d") && html.contains("3h"), "ages read like a list");
     assert!(html.contains("from you"));
     assert!(html.contains("#chore") && html.contains("@errands") && html.contains("they are on the hall table"));
+    assert!(
+        html.contains("3h · #chore · @errands · they are on the hall table"),
+        "a phone's row says it all in one line: {html}"
+    );
+}
+
+#[test]
+fn a_phone_processes_from_the_pill_while_something_waits() {
+    let fakes = Fakes::new();
+    assert!(!render(&fakes, None).contains("process-pill"), "nothing to process");
+    fakes.capture("a", "Call the roofer", "2026-12-09T12:00:00Z");
+    assert!(render(&fakes, None).contains("process-pill"));
 }
 
 #[test]
@@ -374,6 +386,92 @@ fn one_decided_elsewhere_says_so_in_words() {
     run::decide(&fakes.services(), &up, &Outcome::Done, today()).expect("on the other device");
     let refused = run::decide(&fakes.services(), &up, &Outcome::Done, today());
     assert_eq!(refused, Err("This one was already dealt with.".into()));
+}
+
+#[test]
+fn one_decided_twice_makes_one_thing() {
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Buy flour", "2026-12-10T10:00:00Z");
+    let (services, up) = (fakes.services(), fakes.card("c1"));
+    let task = |id: &str| Outcome::Task {
+        todo: Todo::new(id, "Buy flour", at(NOW)),
+    };
+    run::decide(&services, &up, &task("t1"), today()).expect("decided");
+    let again = run::decide(&services, &up, &task("t2"), today());
+    assert_eq!(again, Err("This one was already dealt with.".into()));
+    assert!(fakes.todos.get(TodoId("t2".into())).is_none(), "refused before a to-do was made");
+}
+
+#[test]
+fn one_deleted_elsewhere_makes_nothing() {
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Buy flour", "2026-12-10T10:00:00Z");
+    let up = fakes.card("c1");
+    fakes
+        .captures
+        .execute(CaptureAction::Delete {
+            id: CaptureId("c1".into()),
+        })
+        .expect("deleted");
+    let outcome = Outcome::Task {
+        todo: Todo::new("t1", "Buy flour", at(NOW)),
+    };
+    let refused = run::decide(&fakes.services(), &up, &outcome, today());
+    assert_eq!(refused, Err("This one was already dealt with.".into()));
+    assert!(fakes.todos.get(TodoId("t1".into())).is_none());
+    assert!(fakes.captures.get(CaptureId("c1".into())).is_none(), "it stays deleted");
+}
+
+#[test]
+fn do_it_now_takes_over_a_clock_that_started_later() {
+    use timer::Timers as _;
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Reply to Ana", "2026-12-10T10:00:00Z");
+    fakes.capture("c2", "Order strings", "2026-12-10T11:00:00Z");
+    let services = fakes.services();
+    // The first was started on a device whose clock is ahead.
+    let ahead = at("2026-12-11T17:20:00Z");
+    for (id, todo, entry, from) in [("c1", "t1", "e1", ahead), ("c2", "t2", "e2", at(NOW))] {
+        let outcome = Outcome::DoNow {
+            todo: Todo::new(todo, "One of two", at(NOW)),
+            entry: timer::EntryId(entry.into()),
+            at: from,
+        };
+        run::decide(&services, &fakes.card(id), &outcome, today()).expect("decided");
+    }
+    let running = fakes.timers.log().running().expect("a clock");
+    assert_eq!((running.on, running.start), (timer::For::Todo("t2".into()), ahead));
+}
+
+#[test]
+fn done_now_is_done_when_it_was_finished_elsewhere() {
+    use timer::Timers as _;
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Reply to Ana", "2026-12-10T10:00:00Z");
+    let services = fakes.services();
+    let outcome = Outcome::DoNow {
+        todo: Todo::new("t1", "Reply to Ana", at(NOW)),
+        entry: timer::EntryId("e1".into()),
+        at: at(NOW),
+    };
+    run::decide(&services, &fakes.card("c1"), &outcome, today()).expect("decided");
+    let id = TodoId("t1".into());
+    fakes
+        .todos
+        .execute(TodoAction::Complete {
+            id: id.clone(),
+            on: today(),
+        })
+        .expect("on the other device");
+    // Its clock runs on, and this device's is behind it.
+    let done = process::Follow::Done {
+        todo: id.clone(),
+        at: at("2026-12-11T17:00:00Z"),
+        on: today(),
+    };
+    run::follow(&services, &done).expect("followed");
+    assert!(fakes.timers.log().running().is_none(), "and its clock is stopped");
+    assert_eq!(fakes.todos.get(id).expect("kept").status, todo::Status::Done);
 }
 
 #[test]

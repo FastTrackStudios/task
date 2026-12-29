@@ -16,7 +16,20 @@ pub(crate) fn Clock(live: Live) -> Element {
     let environment = use_environment();
     let tick = use_second_tick();
     let _ = tick();
-    rsx! { "{fmt_hms(live.seconds(environment.now()))}" }
+    figures(live.seconds(environment.now()))
+}
+
+/// The figures of a clock: "1:07:12" on a phone, where they are big; the hour
+/// always has two from a tablet up.
+pub(crate) fn figures(seconds: i64) -> Element {
+    let text = fmt_hms(seconds);
+    match text.strip_prefix('0') {
+        Some(rest) => rsx! {
+            span { class: "hidden md:inline", "0" }
+            "{rest}"
+        },
+        None => rsx! { "{text}" },
+    }
 }
 
 /// "1h 7m", which goes on growing while the running entry adds to it.

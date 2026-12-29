@@ -258,6 +258,7 @@ fn CardView(card: RowData, column: Column, drag: Drag) -> Element {
                         hold.down(&environment, move || open_menu.call(None));
                         return;
                     }
+                    hold.forget();
                     let at = event.client_coordinates();
                     let press = Press {
                         card: card.id.clone(),

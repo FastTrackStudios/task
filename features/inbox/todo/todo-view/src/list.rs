@@ -67,6 +67,12 @@ impl Hold {
         self.press.set(self.press.get() + 1);
     }
 
+    /// A mouse came down: whatever a finger held before is over, though its
+    /// click never came.
+    pub fn forget(&self) {
+        self.held.set(false);
+    }
+
     /// Whether the click that ends a press belongs to the hold, and is no
     /// tap. Said once.
     pub fn swallows(&self) -> bool {
@@ -350,9 +356,11 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
             },
             onpointerdown: {
                 let (hold, environment) = (hold.clone(), environment.clone());
-                move |event| {
-                    if event.pointer_type() == "touch" {
+                move |event: PointerEvent| {
+                    if matches!(event.pointer_type().as_str(), "touch" | "pen") {
                         hold.down(&environment, move || open_menu.call((Page::Main, None)));
+                    } else {
+                        hold.forget();
                     }
                 }
             },
@@ -485,6 +493,9 @@ mod tests {
         hold.held.set(true);
         assert!(hold.is_held() && hold.swallows());
         assert!(!hold.swallows(), "the next tap is a tap again");
+        hold.held.set(true);
+        hold.forget();
+        assert!(!hold.swallows(), "nor does it take a click that came long after");
     }
 
     #[test]

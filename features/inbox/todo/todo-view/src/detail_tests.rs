@@ -69,6 +69,16 @@ fn words_are_saved_once_and_only_when_new() {
 }
 
 #[test]
+fn words_that_could_not_be_saved_are_tried_again() {
+    let mut notes = Typed::new("old");
+    notes.write("mine".into());
+    assert_eq!(notes.take(Part::Notes).as_deref(), Some("mine"));
+    notes.not_saved("old".into());
+    assert!(!notes.follow("from the phone"), "they are still being typed");
+    assert_eq!(notes.take(Part::Notes).as_deref(), Some("mine"));
+}
+
+#[test]
 fn news_from_elsewhere_never_writes_over_what_is_being_typed() {
     let mut notes = Typed::new("old");
     assert!(notes.follow("from the phone"));
@@ -310,6 +320,9 @@ fn a_repeat_says_all_there_is_to_it() {
     assert_eq!(line("FREQ=MONTHLY;BYMONTHDAY=15"), "Every month on the 15th");
     assert_eq!(line("FREQ=MONTHLY;BYMONTHDAY=-1"), "Every month on the last day");
     assert_eq!(line("FREQ=MONTHLY;BYDAY=2SU"), "Every month on the 2nd Sun");
+    assert_eq!(line("FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1"), "Every month on the 31st");
+    assert_eq!(line("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=24"), "Every year on the 24th of Dec");
+    assert_eq!(line("FREQ=YEARLY;BYMONTH=9"), "Every year in Sep");
     assert_eq!(line("FREQ=DAILY;INTERVAL=3;UNTIL=20270601"), "Every 3 days, until Jun 1, 2027");
 }
 

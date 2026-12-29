@@ -4,10 +4,10 @@
 
 use time::{Date, Instant, Weekday, Zone, Zones};
 
-/// "01:02:03": a running clock.
+/// "0:04:22", "1:02:03": a running clock.
 pub fn fmt_hms(seconds: i64) -> String {
     let s = seconds.max(0);
-    format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
 }
 
 /// "1h 20m", "45m", "2h".
@@ -117,9 +117,10 @@ mod tests {
     }
 
     #[test]
-    fn a_running_clock_pads_and_never_goes_negative() {
-        assert_eq!(fmt_hms(3723), "01:02:03");
-        assert_eq!(fmt_hms(-5), "00:00:00");
+    fn a_running_clock_pads_its_minutes_and_never_goes_negative() {
+        assert_eq!(fmt_hms(3723), "1:02:03");
+        assert_eq!(fmt_hms(45_296), "12:34:56");
+        assert_eq!(fmt_hms(-5), "0:00:00");
     }
 
     #[test]

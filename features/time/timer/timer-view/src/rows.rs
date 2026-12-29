@@ -8,20 +8,45 @@
 
 use std::collections::BTreeSet;
 
-use kit::{
-    environment::Environment,
-    format::{clock12, date_short},
-};
+use kit::{environment::Environment, format::clock12};
 use project::{Portfolio, ProjectId};
 use time::{Date, Duration, Instant, Interval, Zone};
 use time_report::{Directory, Report};
 use timer::{Entry, EntryId, For, TimerLog};
 use todo::{Todo, TodoId, TodoList};
 
-use crate::plan::{self, Live};
+use crate::plan::{self, Live, Piece, Span};
 
 /// A project this device does not have (yet): never its id.
 const UNKNOWN: &str = "Unknown project";
+
+/// The colours projects are told apart by, as a row's bar.
+const BARS: [&str; 7] = [
+    "bg-violet-400",
+    "bg-amber-400",
+    "bg-sky-400",
+    "bg-emerald-400",
+    "bg-rose-400",
+    "bg-fuchsia-400",
+    "bg-lime-400",
+];
+
+/// The bar of time that is in no project.
+const NO_BAR: &str = "bg-foreground/20";
+
+/// Where an entry that goes on past the day's end is cut.
+const MIDNIGHT: &str = "midnight";
+
+/// The class of the bar for a project's colour. It comes from the id, by the
+/// rule of the project's own page, so it is the same there, on every device
+/// and after a rename.
+pub fn bar_of(project: Option<&str>) -> &'static str {
+    let Some(id) = project else { return NO_BAR };
+    let hash = id
+        .bytes()
+        .fold(0x811c_9dc5_u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    BARS[usize::try_from(hash).unwrap_or_default() % BARS.len()]
+}
 
 /// The stores as last heard, held outside reactive state.
 #[derive(Default)]
@@ -122,16 +147,22 @@ pub struct PausedRow {
     pub banked: i64,
 }
 
-/// One entry as a row reads.
+/// One entry as a row reads: under each day it touches, what it was there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryRow {
     pub id: String,
     /// `None` when it has no words and is on nothing.
     pub what: Option<String>,
-    /// "9 AM to 10:30 AM".
+    /// "9 AM to 10:30 AM"; past midnight "10 PM to midnight" in the one day
+    /// and "midnight to 1 AM" in the next.
     pub span: String,
     pub under: Option<String>,
+    /// The time in this day.
     pub length: Live,
+    /// The class of its project's colour, for a bar.
+    pub bar: &'static str,
+    /// It runs.
+    pub runs: bool,
     /// It shares time with another one, so that time counts twice.
     pub overlaps: bool,
 }
@@ -186,6 +217,8 @@ pub struct Ask {
     pub back: i64,
     /// How many entries to list at least.
     pub least: usize,
+    /// How far back a phone's list goes.
+    pub span: Span,
     /// The entry this device paused last.
     pub paused: Option<EntryId>,
 }
@@ -199,6 +232,10 @@ pub struct Shown {
     pub today: Live,
     /// This week's, whichever week the report is on.
     pub week: Live,
+    /// The time in the span asked for.
+    pub spent: Live,
+    /// The first day of that span.
+    pub first: Date,
     pub days: Vec<DayRows>,
     /// Older entries are left out.
     pub older: bool,
@@ -244,20 +281,44 @@ impl Reading<'_> {
         clock12(minute_of(at, self.environment))
     }
 
-    /// "9 AM to 10:30 AM"; an end on another day than the next morning says
-    /// which day.
-    fn span(&self, entry: &Entry) -> String {
-        let from = self.clock(entry.start);
-        let Some(end) = entry.end else {
-            return format!("{from} to now");
-        };
-        let day = |at: Instant| plan::local(at, &self.zone, self.environment).date;
-        let far = day(end) != day(entry.start) && entry.start.until(end) > Duration::hours(12);
-        let to = self.clock(end);
-        if far {
-            format!("{from} to {}, {to}", date_short(day(end)))
+    /// When it was, as the day it is under has it.
+    fn span(&self, piece: &Piece) -> String {
+        let from = if piece.first {
+            self.clock(piece.part.start)
         } else {
-            format!("{from} to {to}")
+            MIDNIGHT.to_string()
+        };
+        let to = match (piece.last, piece.entry.end) {
+            (false, _) => MIDNIGHT.to_string(),
+            (true, None) => "now".to_string(),
+            (true, Some(end)) => self.clock(end),
+        };
+        format!("{from} to {to}")
+    }
+
+    fn row(&self, stores: &Stores, piece: &Piece, doubled: &BTreeSet<EntryId>) -> EntryRow {
+        let entry = piece.entry;
+        let what = stores.what(entry);
+        let runs = entry.is_running();
+        EntryRow {
+            id: entry.id.0.clone(),
+            span: self.span(piece),
+            under: stores.under(&entry.on).filter(|under| what.as_ref() != Some(under)),
+            length: if runs && piece.last {
+                Live {
+                    banked: 0,
+                    since: Some(piece.part.start),
+                }
+            } else {
+                Live {
+                    banked: piece.part.length().as_seconds(),
+                    since: None,
+                }
+            },
+            bar: bar_of(self.directory.project_of(&entry.on).as_deref()),
+            runs,
+            overlaps: doubled.contains(&entry.id),
+            what,
         }
     }
 }
@@ -340,42 +401,20 @@ fn week_report(reading: &Reading, stores: &Stores, first: Date) -> WeekReport {
 }
 
 fn day_rows(reading: &Reading, stores: &Stores, least: usize) -> (Vec<DayRows>, bool) {
-    let (days, older) = plan::recent_days(&stores.log, least, &reading.zone, reading.environment);
+    let (days, older) = plan::recent_days(&stores.log, least, reading.now, &reading.zone, reading.environment);
     let (Some((newest, _)), Some((oldest, _))) = (days.first(), days.last()) else {
         return (Vec::new(), older);
     };
     let window = plan::days_window(*oldest, (*newest).max(reading.today), &reading.zone, reading.environment);
     let totals = reading.report(&stores.log, window);
-    let doubled = plan::overlapping(days.iter().flat_map(|(_, entries)| entries.iter().copied()), reading.now);
+    let doubled = plan::overlapping(stores.log.iter(), reading.now);
     let rows = days
         .iter()
-        .map(|(day, entries)| DayRows {
+        .map(|(day, pieces)| DayRows {
             day: *day,
             label: plan::day_label(*day, reading.today),
             total: reading.on(&totals, *day),
-            rows: entries
-                .iter()
-                .map(|entry| {
-                    let what = stores.what(entry);
-                    EntryRow {
-                        id: entry.id.0.clone(),
-                        span: reading.span(entry),
-                        under: stores.under(&entry.on).filter(|under| what.as_ref() != Some(under)),
-                        length: match entry.end {
-                            Some(_) => Live {
-                                banked: entry.length(reading.now).as_seconds(),
-                                since: None,
-                            },
-                            None => Live {
-                                banked: 0,
-                                since: Some(entry.start),
-                            },
-                        },
-                        overlaps: doubled.contains(&entry.id),
-                        what,
-                    }
-                })
-                .collect(),
+            rows: pieces.iter().map(|piece| reading.row(stores, piece, &doubled)).collect(),
         })
         .collect();
     (rows, older)
@@ -396,6 +435,8 @@ pub fn shown(stores: &Stores, ask: &Ask, environment: &Environment) -> Shown {
         zone,
     };
     let this_week = reading.week(&stores.log, plan::week_start(today));
+    let first = ask.span.first(today);
+    let spent = reading.report(&stores.log, plan::days_window(first, today, &reading.zone, environment));
     let (days, older) = day_rows(&reading, stores, ask.least);
     Shown {
         day: today,
@@ -421,6 +462,8 @@ pub fn shown(stores: &Stores, ask: &Ask, environment: &Environment) -> Shown {
             }),
         today: reading.on(&this_week, today),
         week: reading.live(this_week.total, true),
+        spent: reading.live(spent.total, true),
+        first,
         days,
         older,
         report: week_report(&reading, stores, plan::week_back(today, ask.back)),
@@ -571,10 +614,18 @@ mod tests {
             [
                 "Today: - (-) 10 AM to 11 AM twice",
                 "Today: Album (-) 9 AM to 10:30 AM twice",
-                "Yesterday: Drums (Album) 10 PM to 1 AM",
-                "Tue, Dec 8: Left on (Unknown project) 9 AM to Dec 10, 9:30 AM",
+                "Today: Drums (Album) midnight to 1 AM",
+                "Yesterday: Drums (Album) 10 PM to midnight",
+                "Yesterday: Left on (Unknown project) midnight to 9:30 AM",
+                "Wed, Dec 9: Left on (Unknown project) midnight to midnight",
+                "Tue, Dec 8: Left on (Unknown project) 9 AM to midnight",
             ]
         );
+        // What the rows of a day say adds up to what its head says.
+        for day in &shown.days {
+            let rows: i64 = day.rows.iter().map(|row| row.length.seconds(at(NOW))).sum();
+            assert_eq!(rows, day.total.seconds(at(NOW)), "{}", day.label);
+        }
         assert_eq!(shown.report.projects[0].name, "Unknown project");
         assert_eq!((shown.report.earlier, shown.report.later), (false, false));
     }
@@ -598,6 +649,61 @@ mod tests {
         assert!(shown.report.days.iter().all(|day| day.time.since.is_none()));
         assert_eq!((shown.report.earlier, shown.report.later), (false, true));
         assert_eq!(shown.week.seconds(at(NOW)), 3_600);
+    }
+
+    #[test]
+    fn a_timer_left_on_over_midnight_is_in_todays_list() {
+        let environment = Environment::fixed(at("2026-12-11T00:30:00Z"));
+        let stores = stores([entry("r", "2026-12-10T22:00:00Z", None, "Mix", For::Todo("t1".into()))]);
+        let shown = shown(&stores, &ask(), &environment);
+        let read: Vec<(&str, &str, i64, bool)> = shown
+            .days
+            .iter()
+            .flat_map(|day| {
+                let label = day.label.as_str();
+                day.rows
+                    .iter()
+                    .map(move |row| (label, row.span.as_str(), row.length.banked, row.length.since.is_some()))
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Today", "midnight to now", 0, true),
+                ("Yesterday", "10 PM to midnight", 7_200, false)
+            ]
+        );
+        assert_eq!(shown.days[0].rows[0].length, shown.days[0].total);
+    }
+
+    #[test]
+    fn a_span_has_its_own_total_and_first_day() {
+        let environment = Environment::fixed(at(NOW));
+        let stores = stores([
+            entry("a", "2026-11-20T09:00:00Z", Some("2026-11-20T10:00:00Z"), "Emails", For::None),
+            entry("b", "2026-12-06T09:00:00Z", Some("2026-12-06T10:00:00Z"), "Emails", For::None),
+            entry("r", "2026-12-11T16:00:00Z", None, "Mix", For::None),
+        ]);
+        let spent = Span::ALL.map(|span| {
+            let shown = shown(&stores, &Ask { span, ..ask() }, &environment);
+            (shown.first.to_string(), shown.spent.seconds(at(NOW)) / 3_600)
+        });
+        assert_eq!(
+            spent,
+            [
+                ("2026-12-11".to_string(), 1),
+                ("2026-12-05".to_string(), 2),
+                ("2026-11-12".to_string(), 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_projects_colour_is_its_own_everywhere() {
+        assert_eq!(bar_of(Some("p1")), bar_of(Some("p1")));
+        assert_eq!(bar_of(None), NO_BAR);
+        let used: BTreeSet<&str> = (0..40).map(|nth| bar_of(Some(&format!("project-{nth}")))).collect();
+        assert!(used.len() > 4 && !used.contains(NO_BAR), "{used:?}");
     }
 
     #[test]

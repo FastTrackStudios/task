@@ -108,7 +108,7 @@ fn undo(services: InboxServices, environment: Environment, back: Back, words: St
     Undo::new(move || {
         let taken = match back.clone() {
             Back::Todo(action) => services.todos.execute(action).is_ok(),
-            Back::Event(action) => services.events.execute(action).is_ok(),
+            Back::Event(action) => services.events.execute(*action).is_ok(),
         };
         if let (true, Some(capture)) = (taken, capture_for(&words, &environment.new_id(), environment.now(), &services.me)) {
             let _ = services.captures.execute(CaptureAction::Add { capture });
@@ -445,7 +445,7 @@ fn Field(words: Words, names: Rc<Names>, on_submit: Callback<()>, on_close: Even
         }
     };
     rsx! {
-        div { class: "relative",
+        div {
             textarea {
                 id: "composer-words",
                 class: "w-full resize-none bg-transparent pt-2 text-[26px] font-semibold leading-[1.3] tracking-tight outline-none [field-sizing:content] placeholder:text-muted-foreground md:min-h-16 md:text-[18px] md:leading-7",
@@ -485,7 +485,7 @@ fn Offered(offered: Memo<Vec<Offer>>, at: Signal<Option<usize>>, on_pick: Callba
     let chosen = landing::chosen(at(), &offers);
     rsx! {
         div {
-            class: "-mx-5 mt-1 flex flex-col border-t border-foreground/7 md:absolute md:inset-x-0 md:top-full md:z-20 md:mx-0 md:max-w-xs md:rounded-xl md:border md:border-border md:bg-background md:p-1 md:shadow-xl",
+            class: "-mx-5 mt-1 flex flex-col border-t border-foreground/7 md:-mx-2 md:max-w-sm md:border-0",
             role: "listbox",
             "data-testid": "composer-names",
             for (index , offer) in offers.into_iter().enumerate() {

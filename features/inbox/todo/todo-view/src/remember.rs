@@ -1,7 +1,7 @@
 //! What this device remembers of the to-do screen: the chips, the picks, the
-//! search and the order, whether it is a list or a board, where I am, and
-//! what is folded. Kept in the device store, never in a document: a phone at
-//! home and a desk at the studio each keep their own.
+//! search and the order, whether it is a list or a board, where I am, what is
+//! folded, and the words on the add line. Kept in the device store, never in a
+//! document: a phone at home and a desk at the studio each keep their own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +20,7 @@ const LOCATION: &str = "todo.location";
 const SORT: &str = "todo.sort";
 const LAYOUT: &str = "todo.layout";
 const FOLDS: &str = "todo.folds";
+const WORDS: &str = "todo.add.words";
 
 /// The filters as they were left on this device.
 pub fn filters(device: &Device) -> Filters {
@@ -119,6 +120,17 @@ pub fn folds(device: &Device) -> Folds {
 /// Keep what is folded for the next visit.
 pub fn keep_folds(device: &Device, folds: &Folds) {
     device.set(FOLDS, &folds.text());
+}
+
+/// What was typed on the add line and not added yet: a look at another screen
+/// does not cost the words.
+pub fn words(device: &Device) -> String {
+    device.get(WORDS).unwrap_or_default()
+}
+
+/// Keep what stands on the add line.
+pub fn keep_words(device: &Device, words: &str) {
+    device.set(WORDS, words);
 }
 
 #[cfg(test)]

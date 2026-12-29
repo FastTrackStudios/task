@@ -42,7 +42,7 @@ use kit::{
     states::LoadingState,
     toast::{Toasts, Undo, use_toasts},
 };
-use lucide_dioxus::{Bot, Check, Lightbulb, Play, Sparkles, SquarePen, X};
+use lucide_dioxus::{Bot, Check, Inbox, Lightbulb, Play, Sparkles, SquarePen, X};
 use process::{Card, Write};
 
 pub use card::ProcessCard;
@@ -51,6 +51,14 @@ use deck::{CaptureKind, Decided, Place, Queue, Reading, Round, Row, progress_per
 use gesture::leaves;
 pub use run::InboxServices;
 use shape::{context_suggestions, contexts_in_use};
+
+/// The one button of an empty page: glass on a phone, where the frame's
+/// capture button is the bright one; the kit's own look on a desk.
+const MAIN: &str = "h-12 rounded-full bg-foreground/10 px-6 text-base font-semibold text-foreground hover:bg-foreground/15 active:opacity-60 md:h-9 md:rounded-lg md:bg-primary md:px-3 md:text-sm md:font-medium md:text-primary-foreground md:hover:bg-primary/80 md:active:opacity-100";
+/// The same for a page whose bright button on a desk is another one.
+const MAIN_ELSEWHERE: &str = "h-12 rounded-full border-transparent bg-foreground/10 px-6 text-base font-semibold text-foreground hover:bg-foreground/15 active:opacity-60 md:h-9 md:rounded-lg md:border-border md:bg-background md:px-3 md:text-sm md:font-medium md:hover:bg-accent md:active:opacity-100";
+/// The button beside the main one: a word on a phone.
+const SECOND: &str = "h-12 rounded-full border-transparent bg-transparent px-6 text-base font-medium text-foreground/60 active:opacity-60 md:h-9 md:rounded-lg md:border-border md:bg-background md:px-3 md:text-sm md:text-foreground md:active:opacity-100";
 
 /// What the inbox draws, computed from the stores.
 #[derive(Debug, PartialEq)]
@@ -184,7 +192,7 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
     let covered = round.is_some();
     let left = rows.read().len();
     let had_some = !places.read().is_empty();
-    let header_label = if left > 0 { "Process the inbox" } else { "Capture" };
+    let header_label = if left > 0 { "Process" } else { "Capture" };
     let header_icon = if left > 0 {
         rsx! { Play { size: 17 } }
     } else {
@@ -194,9 +202,12 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
         // The list stays under the deck, so leaving it comes back to the
         // same rows at the same height.
         div {
-            class: "mx-auto flex w-full max-w-3xl flex-col px-4 pt-5 pb-6 sm:px-8",
+            class: "mx-auto flex w-full max-w-3xl flex-col pb-20 md:px-8 md:pt-5 md:pb-6",
             "inert": if covered { "true" },
-            div { class: "-mx-4 -mt-5 pb-1 sm:-mx-5 md:-mt-1",
+            // A phone's header has the name and the menu alone: processing is
+            // the pill at the foot, capturing the frame's own button. So the
+            // header's action, and the line after it, are a desk's.
+            div { class: "max-md:[&_[aria-label=Capture]]:hidden max-md:[&_[aria-label=Process]]:hidden max-md:[&_header_button+span]:hidden md:-mx-5 md:-mt-1 md:pb-1",
                 SectionHeader {
                     title: "Inbox".to_string(),
                     action: header_icon,
@@ -222,8 +233,9 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
                         InboxRow { key: "{row.id}", row, on_open: move |at| open_at.call(at) }
                     }
                 }
+                ProcessPill { left, on_press: move |()| open_at.call(0) }
             } else if loaded == Loaded::Loading {
-                LoadingState {}
+                div { class: "px-5 pt-2 md:p-0", LoadingState {} }
             } else {
                 Clear { had_some, on_capture, on_open_todos }
             }
@@ -255,7 +267,29 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
     }
 }
 
+/// A phone's way into the deck, over the frame's tab bar: `--foot` is how
+/// high the frame's foot is, when it says, else the height the shell gives its
+/// bar. The rows fade out behind the pill, and the fade takes no tap.
+#[component]
+fn ProcessPill(left: usize, on_press: EventHandler<()>) -> Element {
+    rsx! {
+        div {
+            class: "pointer-events-none fixed inset-x-0 bottom-0 z-20 bg-linear-to-t from-background from-70% to-transparent px-5 pt-14 md:hidden",
+            style: "padding-bottom: calc(var(--foot, 3.375rem + max(0.75rem, env(safe-area-inset-bottom, 0px) - 4px)) + 0.75rem);",
+            button {
+                r#type: "button",
+                class: "pointer-events-auto flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground/10 text-[17px] font-semibold tabular-nums text-foreground active:opacity-60",
+                "data-testid": "process-pill",
+                onclick: move |_| on_press.call(()),
+                Play { size: 17, fill: "currentColor" }
+                "Process {left}"
+            }
+        }
+    }
+}
+
 /// The empty inbox: nothing came yet, or everything that did was dealt with.
+/// On a phone one symbol, one line and one way on.
 #[component]
 fn Clear(had_some: bool, on_capture: EventHandler<()>, on_open_todos: EventHandler<()>) -> Element {
     let (title, words) = if had_some {
@@ -264,19 +298,21 @@ fn Clear(had_some: bool, on_capture: EventHandler<()>, on_open_todos: EventHandl
         ("Inbox clear", "Nothing waiting to be processed.")
     };
     rsx! {
-        div { class: "mx-auto flex max-w-md flex-col items-center gap-4 px-2 py-20 text-center md:py-28",
+        div { class: "mx-auto flex max-w-md flex-col items-center gap-4 px-5 pt-[18vh] pb-10 text-center md:px-2 md:py-28",
+            span { class: "text-foreground/35 md:hidden", Inbox { size: 40, stroke_width: 1 } }
             Heading { level: HeadingLevel::H2, class: "text-xl", "{title}" }
-            Text { variant: TextVariant::Muted, class: "text-[15px]", "{words}" }
-            div { class: "flex flex-wrap justify-center gap-2",
+            Text { variant: TextVariant::Muted, class: "hidden text-[15px] md:block", "{words}" }
+            div { class: "flex flex-wrap justify-center gap-2 pt-2 md:pt-0",
                 Button {
                     variant: ButtonVariant::Primary,
-                    class: "min-h-11 md:min-h-0",
+                    // The frame has a capture button on a phone.
+                    class: "hidden md:inline-flex",
                     on_click: move |_| on_capture.call(()),
                     "Capture"
                 }
                 Button {
                     variant: ButtonVariant::Outline,
-                    class: "min-h-11 md:min-h-0",
+                    class: MAIN_ELSEWHERE,
                     on_click: move |_| on_open_todos.call(()),
                     "Go to to-dos"
                 }
@@ -285,7 +321,7 @@ fn Clear(had_some: bool, on_capture: EventHandler<()>, on_open_todos: EventHandl
     }
 }
 
-/// The icon tile that leads a row.
+/// The icon tile that leads a row, on a desk.
 #[component]
 fn KindTile(kind: CaptureKind) -> Element {
     let icon = match kind {
@@ -295,13 +331,15 @@ fn KindTile(kind: CaptureKind) -> Element {
     };
     rsx! {
         span {
-            class: "flex size-8 shrink-0 items-center justify-center rounded-[10px] {kind.tint()}",
+            class: "hidden size-8 shrink-0 items-center justify-center rounded-[10px] md:flex {kind.tint()}",
             "aria-label": "{kind.label()}",
             {icon}
         }
     }
 }
 
+/// A capture waiting. A phone has its words and one line of facts under
+/// them; a desk its tile, and the tags and contexts as badges.
 #[component]
 fn InboxRow(row: Row, on_open: EventHandler<usize>) -> Element {
     let at = row.at;
@@ -310,19 +348,24 @@ fn InboxRow(row: Row, on_open: EventHandler<usize>) -> Element {
         li {
             button {
                 r#type: "button",
-                class: "flex w-full items-start gap-3 rounded-xl px-2 py-2.5 text-left active:bg-accent/60 hover:bg-accent/40",
+                class: "flex w-full items-stretch pl-5 text-left active:bg-foreground/5 md:items-start md:gap-3 md:rounded-xl md:px-2 md:py-2.5 md:hover:bg-accent/40 md:active:bg-accent/60",
                 onclick: move |_| on_open.call(at),
                 KindTile { kind: row.kind }
-                span { class: "flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5",
+                span { class: "flex min-h-16 min-w-0 flex-1 flex-col justify-center border-b border-foreground/7 py-2 pr-5 md:min-h-0 md:justify-start md:gap-0.5 md:border-0 md:p-0 md:pt-0.5",
                     span { class: "flex items-baseline gap-2",
-                        span { class: "line-clamp-2 min-w-0 flex-1 break-words text-[16px] leading-[22px] text-foreground", "{row.title}" }
-                        span { class: "shrink-0 text-[13px] tabular-nums text-muted-foreground", "{row.age}" }
+                        span { class: "line-clamp-2 min-w-0 flex-1 break-words text-[17px] leading-[22px] text-foreground md:text-[16px]", "{row.title}" }
+                        span { class: "hidden shrink-0 text-[13px] tabular-nums text-muted-foreground md:inline", "{row.age}" }
+                    }
+                    span {
+                        "data-testid": "inbox-facts",
+                        class: "truncate text-[14px] leading-5 tabular-nums text-foreground/45 md:hidden",
+                        "{row.facts}"
                     }
                     if !row.rest.is_empty() {
-                        span { class: "line-clamp-1 break-words text-[14px] leading-5 text-muted-foreground", "{row.rest}" }
+                        span { class: "hidden break-words text-[14px] leading-5 text-muted-foreground md:line-clamp-1", "{row.rest}" }
                     }
                     if has_meta {
-                        span { class: "mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground",
+                        span { class: "mt-0.5 hidden min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground md:flex",
                             if let Some(from) = row.from.clone() {
                                 span { "{from}" }
                             }
@@ -374,20 +417,34 @@ fn ProcessDeck(
         // reached with the phone's keyboard up (`--vv-*`, as in the capture
         // surface).
         div { class: "absolute inset-x-0 top-[var(--vv-top,0px)] flex h-[var(--vv-h,100dvh)] flex-col text-foreground",
-            header { class: "flex items-center gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-8",
+            header {
+                class: "relative flex shrink-0 items-center gap-1 pr-2 pl-2 pt-[env(safe-area-inset-top,0px)] md:gap-3 md:px-8 md:pt-[max(0.75rem,env(safe-area-inset-top))] md:pb-3",
+                // A press beside its buttons leaves the card its keys.
+                onmousedown: move |event| event.prevent_default(),
                 button {
                     r#type: "button",
-                    class: "-ml-2 flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                    class: "my-1.5 flex size-11 shrink-0 items-center justify-center text-foreground/70 active:opacity-60 md:my-0 md:-ml-2 md:rounded-lg md:text-muted-foreground md:transition-colors md:hover:bg-accent md:hover:text-foreground md:active:opacity-100",
                     title: "Leave (Esc)",
                     aria_label: "Leave processing",
                     onclick: move |_| on_exit.call(()),
-                    X { size: 18 }
+                    X { size: 18, class: "size-6 md:size-[18px]" }
                 }
-                div { class: "flex min-w-0 flex-1 flex-col gap-1",
-                    div { class: "h-1 overflow-hidden rounded-full bg-muted",
-                        div { class: "h-full rounded-full bg-primary transition-all duration-300", style: "width: {percent}%" }
+                h2 { class: "text-[17px] font-semibold text-foreground md:text-base", "Process" }
+                div { class: "flex min-w-0 flex-1 items-center md:flex-col md:items-stretch md:gap-1",
+                    div { class: "absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-foreground/7 md:static md:h-1 md:rounded-full md:bg-muted",
+                        div {
+                            class: "h-full bg-foreground/40 transition-all duration-300 md:rounded-full md:bg-primary",
+                            style: "width: {percent}%",
+                        }
                     }
-                    span { class: "font-mono text-[11px] tabular-nums text-muted-foreground", "{number} of {total}" }
+                    span { class: "pl-2 text-[15px] tabular-nums text-foreground/45 md:pl-0 md:font-mono md:text-[11px] md:text-muted-foreground", "{number} of {total}" }
+                }
+                // On a desk it is among the answers.
+                button {
+                    r#type: "button",
+                    class: "h-11 shrink-0 px-3 text-[17px] font-medium text-foreground/70 active:opacity-60 md:hidden",
+                    onclick: move |_| on_done.call(Decided::Skipped),
+                    "Skip"
                 }
             }
             // One card, in a `for`: only there does a key make a new card
@@ -395,14 +452,12 @@ fn ProcessDeck(
             for capture in [capture] {
                 div {
                     key: "{capture.id}",
-                    class: "flex min-h-0 flex-1 justify-center overflow-y-auto overscroll-contain px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8",
-                    div { class: "flex w-full max-w-xl flex-col py-2",
-                        ProcessCard {
-                            services: services.clone(),
-                            capture,
-                            skippable: true,
-                            on_done,
-                        }
+                    class: "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+                    ProcessCard {
+                        services: services.clone(),
+                        capture,
+                        skippable: true,
+                        on_done,
                     }
                 }
             }
@@ -420,29 +475,31 @@ fn Through(left: usize, on_again: EventHandler<()>, on_exit: EventHandler<()>) -
             // The keyboard was the last card's: Esc still leaves.
             tabindex: "-1",
             onmounted: move |mounted: Event<MountedData>| take_focus(&mounted),
-            div { class: "flex size-14 items-center justify-center rounded-2xl bg-primary/15 text-primary", Check { size: 28 } }
+            div { class: "flex items-center justify-center text-foreground/35 md:size-14 md:rounded-2xl md:bg-primary/15 md:text-primary",
+                Check { size: 28, class: "size-10 md:size-7" }
+            }
             if left > 0 {
                 Heading { level: HeadingLevel::H2, class: "text-xl", "{left} still waiting" }
-                div { class: "flex flex-wrap justify-center gap-2",
+                div { class: "flex flex-col justify-center gap-2 pt-2 md:flex-row md:flex-wrap md:pt-0",
                     Button {
                         variant: ButtonVariant::Primary,
-                        class: "min-h-11 md:min-h-0",
+                        class: MAIN,
                         on_click: move |_| on_again.call(()),
                         "Go through them"
                     }
                     Button {
                         variant: ButtonVariant::Outline,
-                        class: "min-h-11 md:min-h-0",
+                        class: SECOND,
                         on_click: move |_| on_exit.call(()),
                         "Done"
                     }
                 }
             } else {
                 Heading { level: HeadingLevel::H2, class: "text-xl", "Inbox processed" }
-                Text { variant: TextVariant::Muted, class: "text-[15px]", "Everything you captured has a place." }
+                Text { variant: TextVariant::Muted, class: "hidden text-[15px] md:block", "Everything you captured has a place." }
                 Button {
                     variant: ButtonVariant::Primary,
-                    class: "min-h-11 md:min-h-0",
+                    class: MAIN,
                     on_click: move |_| on_exit.call(()),
                     "Done"
                 }
@@ -524,18 +581,21 @@ pub fn ProcessNow(services: InboxServices, words: String, on_close: EventHandler
                     aria_label: "Process",
                     "data-testid": "process-now",
                     onclick: move |event: MouseEvent| event.stop_propagation(),
-                    header { class: "flex items-center gap-1 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-1",
+                    header {
+                        class: "flex shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top,0px)] md:pt-2 md:pb-1",
+                        // A press beside its button leaves the card its keys.
+                        onmousedown: move |event| event.prevent_default(),
                         button {
                             r#type: "button",
-                            class: "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
+                            class: "my-1.5 flex size-11 shrink-0 items-center justify-center text-foreground/70 active:opacity-60 md:my-0 md:rounded-lg md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground md:active:opacity-100",
                             title: "Keep in inbox (Esc)",
                             aria_label: "Keep in inbox",
                             onclick: move |_| leave.call(()),
-                            X { size: 18 }
+                            X { size: 18, class: "size-6 md:size-[18px]" }
                         }
-                        h2 { class: "text-base font-semibold text-foreground", "Process" }
+                        h2 { class: "text-[17px] font-semibold text-foreground md:text-base", "Process" }
                     }
-                    div { class: "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-6",
+                    div { class: "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
                         ProcessCard { services: services.clone(), capture, stored: false, on_done }
                     }
                 }
