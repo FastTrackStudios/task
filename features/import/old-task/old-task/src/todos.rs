@@ -73,7 +73,8 @@ pub(crate) struct Row {
     pub origin: String,
     /// Where in `timeEntries` it was, for an id that survives a re-run.
     pub start: Result<Instant, String>,
-    pub end: Option<Instant>,
+    /// None while it runs.
+    pub end: Result<Option<Instant>, String>,
     /// Whether the to-do it sits in is finished.
     pub todo_finished: bool,
 }
@@ -82,6 +83,8 @@ pub(crate) struct Todos {
     pub items: Vec<Item<TodoAction>>,
     /// The vault path of each imported to-do, and its id.
     pub by_path: BTreeMap<String, String>,
+    /// The project of each imported to-do that is in one, by the to-do's id.
+    pub projects: BTreeMap<String, String>,
     pub rows: Vec<Row>,
 }
 
@@ -127,8 +130,17 @@ pub(crate) fn plan<Z: Zones>(tasks: Vec<(&Page, Front)>, projects: &ProjectIndex
     }
 
     let by_path = drafts.iter().map(|draft| (draft.path.clone(), draft.todo.id.0.clone())).collect();
+    let projects = drafts
+        .iter()
+        .filter_map(|draft| Some((draft.todo.id.0.clone(), draft.todo.project.as_ref()?.0.clone())))
+        .collect();
     let items = parents_first(drafts, report);
-    Todos { items, by_path, rows }
+    Todos {
+        items,
+        by_path,
+        projects,
+        rows,
+    }
 }
 
 /// The time entries of a to-do that was not imported: read, and left out with it.
@@ -164,8 +176,8 @@ fn read_todo<Z: Zones>(page: &Page, front: &Front, projects: &ProjectIndex, cloc
         return None;
     }
 
-    let (created, created_note) = common::created(map, &["dateCreated", "dateModified"], page.modified, clock);
-    if let Some(note) = created_note {
+    let (created, created_notes) = common::created(map, &["dateCreated", "dateModified"], page.modified, clock);
+    for note in created_notes {
         report.note(Kind::Todo, &id, note);
     }
 
@@ -179,13 +191,13 @@ fn read_todo<Z: Zones>(page: &Page, front: &Front, projects: &ProjectIndex, cloc
     todo.due = day(map, "due", &id, clock, report);
     todo.scheduled = day(map, "scheduled", &id, clock, report);
     todo.completed_on = day(map, "completedDate", &id, clock, report);
-    todo.completed = front::list_at(map, "complete_instances")
-        .iter()
-        .filter_map(|text| clock.day(text).map(|day| day.date))
-        .collect::<BTreeSet<Date>>();
+    todo.completed = completed_days(map, &id, clock, report);
     todo.estimate = front::int_at(map, "timeEstimate")
         .filter(|minutes| *minutes > 0)
         .map(Duration::minutes);
+    if todo.estimate.is_none() && front::has(map, "timeEstimate") {
+        report.lose(Kind::Todo, &id, "timeEstimate");
+    }
     todo.tags = front::list_at(map, "tags")
         .into_iter()
         .map(|tag| tag.trim_start_matches('#').to_string())
@@ -201,7 +213,7 @@ fn read_todo<Z: Zones>(page: &Page, front: &Front, projects: &ProjectIndex, cloc
     set_repeat(&mut todo, map, report);
     todo.project = project_of(map, &id, projects, report);
 
-    let parent = parent_of(map);
+    let parent = parent_of(map, &id, report);
     for key in LOST {
         if front::has(map, key) {
             report.lose(Kind::Todo, &id, key);
@@ -213,6 +225,9 @@ fn read_todo<Z: Zones>(page: &Page, front: &Front, projects: &ProjectIndex, cloc
     }
 
     let rows = time_rows(map, &id, &page.path, todo.status.is_terminal(), clock);
+    if rows.is_empty() && front::has(map, "timeEntries") {
+        report.lose(Kind::Todo, &id, "timeEntries");
+    }
     Some(Read {
         draft: Draft {
             todo,
@@ -246,6 +261,23 @@ fn day<Z: Zones>(map: &serde_yaml::Mapping, key: &str, id: &str, clock: &Clock<'
             None
         }
     }
+}
+
+/// The occurrences of a repeating to-do already done.
+fn completed_days<Z: Zones>(map: &serde_yaml::Mapping, id: &str, clock: &Clock<'_, Z>, report: &mut Report) -> BTreeSet<Date> {
+    let mut days = BTreeSet::new();
+    for text in front::list_at(map, "complete_instances") {
+        match clock.day(&text) {
+            Some(day) => {
+                days.insert(day.date);
+            }
+            None => {
+                let field = "complete_instances".into();
+                report.note(Kind::Todo, id, Note::BadDate { field, text });
+            }
+        }
+    }
+    days
 }
 
 fn set_status<Z: Zones>(todo: &mut Todo, map: &serde_yaml::Mapping, page: &Page, clock: &Clock<'_, Z>, report: &mut Report) {
@@ -309,43 +341,67 @@ fn set_repeat(todo: &mut Todo, map: &serde_yaml::Mapping, report: &mut Report) {
 }
 
 /// `projectId` is authoritative; the `projects:` links are a hint, used only
-/// when there is no id.
+/// when there is no id. A to-do is in one project, so every link that names
+/// another, or none, is in the report.
 fn project_of(map: &serde_yaml::Mapping, id: &str, projects: &ProjectIndex, report: &mut Report) -> Option<project::ProjectId> {
-    if let Some(text) = front::str_at(map, "projectId") {
-        return match projects.resolve(&text) {
-            Some(found) => Some(project::ProjectId(found)),
-            None => {
-                report.note(Kind::Todo, id, Note::ProjectMissing(text));
-                None
+    let links = front::list_at(map, "projects");
+    if links.is_empty() && front::has(map, "projects") {
+        report.lose(Kind::Todo, id, "projects");
+    }
+    let named = front::str_at(map, "projectId");
+    let found = match &named {
+        Some(text) => {
+            let found = projects.resolve(text);
+            if found.is_none() {
+                report.note(Kind::Todo, id, Note::ProjectMissing(text.clone()));
             }
+            found
+        }
+        None => links.iter().find_map(|link| {
+            let found = projects.by_link(link)?;
+            report.note(Kind::Todo, id, Note::ProjectFromLink(link.clone()));
+            Some(found)
+        }),
+    };
+    for link in links {
+        if found.is_some() && projects.by_link(&link) == found {
+            continue;
+        }
+        let note = if found.is_none() && named.is_none() {
+            Note::ProjectLinkUnresolved(link)
+        } else {
+            Note::ProjectLinkUnused(link)
         };
+        report.note(Kind::Todo, id, note);
     }
-    let link = front::list_at(map, "projects").into_iter().next()?;
-    match projects.by_link(&link) {
-        Some(found) => {
-            report.note(Kind::Todo, id, Note::ProjectFromLink(link));
-            Some(project::ProjectId(found))
-        }
-        None => {
-            report.note(Kind::Todo, id, Note::ProjectLinkUnresolved(link));
-            None
-        }
-    }
+    found.map(project::ProjectId)
 }
 
 /// `workflow.parent`: the to-do this is a subtask of.
-fn parent_of(map: &serde_yaml::Mapping) -> Option<String> {
+fn parent_of(map: &serde_yaml::Mapping, id: &str, report: &mut Report) -> Option<String> {
     let workflow = map.get("workflow")?.as_mapping()?;
     let text = front::str_at(workflow, "parent")?;
-    uuid::Uuid::parse_str(&text).ok().map(|id| id.to_string())
+    match uuid::Uuid::parse_str(&text) {
+        Ok(parent) => Some(parent.to_string()),
+        Err(_) => {
+            report.note(Kind::Todo, id, Note::ParentUnreadable(text));
+            None
+        }
+    }
 }
 
 /// Everything else in `workflow:` (cycle, estimate, assignees…) belongs to
 /// the issue tracker the new Task is not.
 fn lose_workflow(map: &serde_yaml::Mapping, id: &str, report: &mut Report) {
     let Some(workflow) = map.get("workflow").and_then(Value::as_mapping) else {
+        if front::has(map, "workflow") {
+            report.lose(Kind::Todo, id, "workflow");
+        }
         return;
     };
+    if front::has(workflow, "parent") && front::str_at(workflow, "parent").is_none() {
+        report.lose(Kind::Todo, id, "workflow.parent");
+    }
     for key in front::unknown_keys(workflow, &["parent"]) {
         report.lose(Kind::Todo, id, &format!("workflow.{key}"));
     }
@@ -366,9 +422,14 @@ fn time_rows<Z: Zones>(map: &serde_yaml::Mapping, id: &str, path: &str, finished
                 .and_then(|row| front::str_at(row, "startTime"))
                 .ok_or_else(|| format!("row {}: no startTime", at + 1))
                 .and_then(|text| clock.instant(&text).ok_or_else(|| format!("row {}: startTime {text}", at + 1)));
-            let end = row
-                .and_then(|row| front::str_at(row, "endTime"))
-                .and_then(|text| clock.instant(&text));
+            // Without one it still runs; one nobody can read is not running.
+            let end = match row.and_then(|row| front::str_at(row, "endTime")) {
+                None => Ok(None),
+                Some(text) => clock
+                    .instant(&text)
+                    .map(Some)
+                    .ok_or_else(|| format!("row {}: endTime {text}", at + 1)),
+            };
             Row {
                 todo: id.to_string(),
                 origin: path.to_string(),

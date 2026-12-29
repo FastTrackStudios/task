@@ -55,7 +55,7 @@ pub struct Plan {
     pub todos: Vec<Item<TodoAction>>,
     pub captures: Vec<Item<CaptureAction>>,
     pub events: Vec<Item<EventAction>>,
-    /// Finished stretches first, then the running ones, oldest first.
+    /// Finished stretches first, oldest first, then the one still running.
     pub timers: Vec<Item<TimerAction>>,
     /// What reading found: counts read, records skipped, fields lost,
     /// guesses. The replay adds what was imported.
@@ -136,6 +136,7 @@ pub fn plan<Z: Zones>(org: &OldOrg, options: &Options, zones: &Z) -> Plan {
         &todos.rows,
         &Targets {
             todos_by_path: &todos.by_path,
+            todo_projects: &todos.projects,
             projects: &projects.index,
         },
         &mut report,

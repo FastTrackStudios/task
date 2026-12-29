@@ -4,7 +4,8 @@
 //! `backend.rs:187-218` (which pages are listed), `backend.rs:1016-1032`
 //! (an alias).
 //!
-//! A project keeps its id, name, state and target date. Its nesting,
+//! A project keeps its id, name, state (one still `planned` stays planned)
+//! and target date. Its nesting,
 //! details, priority, tags, progress, parts and deliverables have no place
 //! in the shared project (`project`'s core and work sections), so each is a
 //! [`Loss`](crate::Loss) naming the project.
@@ -212,8 +213,8 @@ impl Found {
             report.note(Kind::Project, &self.id, note);
         }
 
-        let (created, created_note) = common::created(map, &["dateCreated", "dateModified"], self.modified, clock);
-        if let Some(note) = created_note {
+        let (created, created_notes) = common::created(map, &["dateCreated", "dateModified"], self.modified, clock);
+        for note in created_notes {
             report.note(Kind::Project, &self.id, note);
         }
 

@@ -10,9 +10,16 @@
 //! `apply` to a copy of what the stores hold now, so it gives the numbers a
 //! real run would, refusals included, and writes nothing.
 //!
-//! The new to-do rules are applied as the to-dos are added (completing the
-//! last subtask finishes its parent, and so on). When they change what the
-//! old file said, the report says which to-do and which fields.
+//! **Families arrive as they were.** The new to-do rules run as the to-dos
+//! are added one by one: the first finished subtask finishes its parent, the
+//! next open one opens it again, and who it waited on is gone. So once they
+//! are all in, each to-do the rules moved is written once more, subtasks
+//! before parents, with the status it had. That goes for a to-do that was
+//! there before too: adding a subtask never finishes one a person has open.
+//! What the rules still don't allow (a finished parent with an open subtask)
+//! stays as they left it, and the report says which to-do and which fields.
+
+use std::collections::BTreeSet;
 
 use capture::{CaptureAction, CaptureId, CaptureList, Captures};
 use event::{Calendar, EventAction, EventId, Events};
@@ -65,15 +72,13 @@ pub fn replay<Z: Zones>(plan: Plan, sinks: &Sinks<'_>, zones: &Z) -> Report {
         };
         let mut log = Rehearsal(sinks.timers.log());
         replay_kind(projects, &mut portfolio, &mut report);
-        let added = replay_kind(todos.clone(), &mut list, &mut report);
-        check_todos(&todos, &added, &list.0, &mut report);
+        replay_todos(todos, &mut list, &mut report);
         replay_kind(captures, &mut inbox, &mut report);
         replay_kind(events, &mut calendar, &mut report);
         replay_kind(timers, &mut log, &mut report);
     } else {
         replay_kind(projects, &mut LiveProjects(sinks.projects), &mut report);
-        let added = replay_kind(todos.clone(), &mut LiveTodos(sinks.todos), &mut report);
-        check_todos(&todos, &added, &sinks.todos.list(), &mut report);
+        replay_todos(todos, &mut LiveTodos(sinks.todos), &mut report);
         replay_kind(captures, &mut LiveCaptures(sinks.captures), &mut report);
         replay_kind(events, &mut LiveEvents(sinks.events), &mut report);
         replay_kind(timers, &mut LiveTimers(sinks.timers), &mut report);
@@ -101,15 +106,97 @@ fn replay_kind<A, T: Target<A>>(items: Vec<Item<A>>, target: &mut T, report: &mu
     added
 }
 
-/// Whether the to-do rules left a to-do as the old file had it.
-fn check_todos(planned: &[Item<TodoAction>], added: &[String], after: &TodoList, report: &mut Report) {
-    for item in planned.iter().filter(|item| added.contains(&item.id)) {
-        let (Some(TodoAction::Add { todo: wanted }), Some(got)) = (item.actions.first(), after.get(&TodoId(item.id.clone()))) else {
+/// Replay the to-dos, and leave every family as the old files (or, for one
+/// that was there, the person) had it.
+fn replay_todos<T: TodoTarget>(items: Vec<Item<TodoAction>>, target: &mut T, report: &mut Report) {
+    let before = target.list();
+    let items = beside_finished_parents(items, &before, report);
+    let planned: Vec<Todo> = items.iter().filter_map(added_todo).cloned().collect();
+    let added: BTreeSet<String> = replay_kind(items, target, report).into_iter().collect();
+    // Subtasks first: a parent is planned before them, and one that was
+    // there is above them all.
+    let mut wanted: Vec<Todo> = planned.into_iter().rev().filter(|todo| added.contains(&todo.id.0)).collect();
+    wanted.extend(above(&wanted, &before));
+    put_back(&wanted, target);
+    check_todos(&wanted, &target.list(), report);
+}
+
+/// The to-do an item adds.
+fn added_todo(item: &Item<TodoAction>) -> Option<&Todo> {
+    match item.actions.first() {
+        Some(TodoAction::Add { todo }) => Some(todo),
+        _ => None,
+    }
+}
+
+/// An open subtask of a to-do that is finished in the new Task would open it
+/// again, which would undo what the person did there since: it becomes a
+/// to-do of its own.
+fn beside_finished_parents(mut items: Vec<Item<TodoAction>>, before: &TodoList, report: &mut Report) -> Vec<Item<TodoAction>> {
+    for item in items.iter_mut().filter(|item| before.get(&TodoId(item.id.clone())).is_none()) {
+        let Some(TodoAction::Add { todo }) = item.actions.first_mut() else {
             continue;
         };
-        let changed = differing(wanted, got);
+        let finished = |parent: &TodoId| before.get(parent).is_some_and(|parent| parent.status.is_terminal());
+        if todo.status.is_terminal() || !todo.parent.as_ref().is_some_and(finished) {
+            continue;
+        }
+        if let Some(parent) = todo.parent.take() {
+            report.note(Kind::Todo, &item.id, Note::ParentFinished(parent.0));
+        }
+    }
+    items
+}
+
+/// The to-dos of `before` that the `added` ones went under, nearest first.
+fn above(added: &[Todo], before: &TodoList) -> Vec<Todo> {
+    let mut found: Vec<Todo> = Vec::new();
+    for todo in added {
+        let mut up = todo.parent.as_ref();
+        while let Some(parent) = up.and_then(|id| before.get(id)) {
+            if found.iter().any(|known| known.id == parent.id) {
+                break;
+            }
+            found.push(parent.clone());
+            up = parent.parent.as_ref();
+        }
+    }
+    found
+}
+
+/// Give each of `wanted` back the status the rules took from it while its
+/// subtasks went in. A finished one is left as the rules have it: finishing
+/// it would finish its open subtasks.
+fn put_back<T: TodoTarget>(wanted: &[Todo], target: &mut T) {
+    let mut now = target.list();
+    for wanted in wanted.iter().filter(|todo| !todo.status.is_terminal()) {
+        let Some(moved) = now.get(&wanted.id).filter(|got| !same_status(wanted, got)) else {
+            continue;
+        };
+        let todo = Todo {
+            status: wanted.status,
+            waiting: wanted.waiting.clone(),
+            completed_on: wanted.completed_on,
+            ..moved.clone()
+        };
+        // Refused, it stays as it is, and `check_todos` says so.
+        if target.run(&TodoAction::Replace { todo }).is_ok() {
+            now = target.list();
+        }
+    }
+}
+
+/// Whether the two agree on where the to-do stands: all the rules move.
+fn same_status(wanted: &Todo, got: &Todo) -> bool {
+    wanted.status == got.status && wanted.waiting == got.waiting && wanted.completed_on == got.completed_on
+}
+
+/// Say which to-dos the rules left otherwise than they were wanted.
+fn check_todos(wanted: &[Todo], after: &TodoList, report: &mut Report) {
+    for wanted in wanted {
+        let changed = after.get(&wanted.id).map(|got| differing(wanted, got)).unwrap_or_default();
         if !changed.is_empty() {
-            report.note(Kind::Todo, &item.id, Note::AdjustedByRules(changed.join(", ")));
+            report.note(Kind::Todo, &wanted.id.0, Note::AdjustedByRules(changed.join(", ")));
         }
     }
 }
@@ -133,6 +220,11 @@ fn differing(wanted: &Todo, got: &Todo) -> Vec<&'static str> {
         changed.push("dates");
     }
     changed
+}
+
+/// A to-do store, which can also be read whole.
+trait TodoTarget: Target<TodoAction> {
+    fn list(&self) -> TodoList;
 }
 
 // ── the stores, as they are ─────────────────────────────────────────────
@@ -160,6 +252,12 @@ impl Target<TodoAction> for LiveTodos<'_> {
 
     fn run(&mut self, action: &TodoAction) -> Result<(), String> {
         self.0.execute(action.clone()).map_err(|why| why.to_string())
+    }
+}
+
+impl TodoTarget for LiveTodos<'_> {
+    fn list(&self) -> TodoList {
+        self.0.list()
     }
 }
 
@@ -223,6 +321,12 @@ impl Target<TodoAction> for Rehearsal<TodoList> {
     fn run(&mut self, action: &TodoAction) -> Result<(), String> {
         self.0 = self.0.apply(action).map_err(|why| why.to_string())?;
         Ok(())
+    }
+}
+
+impl TodoTarget for Rehearsal<TodoList> {
+    fn list(&self) -> TodoList {
+        self.0.clone()
     }
 }
 
