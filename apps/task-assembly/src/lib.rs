@@ -22,9 +22,12 @@
 //! - [`reminders`]: the reminders document, for a screen that shows them.
 //! - `From<&Services>` for `commands::Services`: what a command runs on.
 //!
-//! The one piece of glue is [`Projects`'s source](ProjectDocumentSource):
-//! project documents are `project:<id>` names of the same source.
+//! Two pieces of glue: [`Projects`'s source](ProjectDocumentSource), project
+//! documents being `project:<id>` names of the same source; and the one place
+//! that sees both the to-dos and the timer, where finishing a to-do stops the
+//! clock on it (`finishing.rs`).
 
+mod finishing;
 #[cfg(feature = "import")]
 pub mod import;
 #[cfg(feature = "peer")]
@@ -48,11 +51,13 @@ use project_document::{Handle, PREFIX, ProjectDocuments, ProjectSource, document
 use reminder::RemindersRef;
 use reminder_document::ReminderDocument;
 use season_items::Season;
-use time::{FixedZones, Zones};
+use time::{FixedZones, Instant, Zones};
 use timer::TimersRef;
 use timer_document::TimerDocument;
 use todo::TodosRef;
 use todo_document::TodoDocument;
+
+use crate::finishing::StopsClock;
 
 /// The five services, and what other apps have scheduled. Cheap to clone:
 /// every clone is the same services.
@@ -103,14 +108,32 @@ pub fn build(source: Arc<dyn DocumentSource>) -> Services {
 /// zone (`Europe/London`), so a weekly event keeps its hour across a change
 /// of clocks. Without them only UTC and fixed offsets are known.
 pub fn build_with_zones(source: Arc<dyn DocumentSource>, zones: impl Zones + Send + Sync + 'static) -> Services {
+    build_with_clock(source, zones, this_moment)
+}
+
+/// [`build_with_zones`], with what says when a to-do was finished.
+fn build_with_clock(source: Arc<dyn DocumentSource>, zones: impl Zones + Send + Sync + 'static, now: fn() -> Instant) -> Services {
+    let timers: TimersRef = Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME))));
     Services {
         captures: Arc::new(Traced(CaptureDocument::new(source.open(capture_document::NAME)))),
-        todos: Arc::new(Traced(TodoDocument::new(source.open(todo_document::NAME)))),
+        todos: Arc::new(Traced(StopsClock {
+            todos: TodoDocument::new(source.open(todo_document::NAME)),
+            timers: timers.clone(),
+            now,
+        })),
         events: Arc::new(Traced(EventDocument::with_zones(source.open(event_document::NAME), zones))),
         projects: Arc::new(Traced(ProjectDocuments::new(ProjectDocumentSource(source.clone())))),
-        timers: Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME)))),
+        timers,
         app_items: Arc::new(Traced(Season::new(source.open(season_items::NAME)))),
     }
+}
+
+/// The time now, in a browser too (where the standard library has no clock).
+fn this_moment() -> Instant {
+    let seconds = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    Instant(i64::try_from(seconds).unwrap_or(i64::MAX))
 }
 
 /// The reminders the always-on peer writes (a later capture come due, an

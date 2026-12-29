@@ -22,10 +22,10 @@ struct Device {
     services: Services,
 }
 
-fn device(node: &FakeNode, org: &str) -> Device {
+fn device(node: &FakeNode, org: &str, now: fn() -> Instant) -> Device {
     let (_, transport) = node.device();
     let drive = DriveDocuments::connect_via(org, transport, None);
-    let services = build(Arc::new(drive.clone()));
+    let services = build_with_clock(Arc::new(drive.clone()), FixedZones, now);
     Device { drive, services }
 }
 
@@ -34,8 +34,8 @@ fn two_devices(org: &str) -> (FakeNode, Device, Device) {
     std::fs::create_dir_all(&dir).expect("a temp folder can be made");
     drive_documents::keep_copies_in(&dir);
     let node = FakeNode::new();
-    let phone = device(&node, org);
-    let laptop = device(&node, org);
+    let phone = device(&node, org, at_half_past);
+    let laptop = device(&node, org, at_half_past);
     (node, phone, laptop)
 }
 
@@ -49,6 +49,11 @@ fn day(text: &str) -> Date {
 
 fn at(seconds: i64) -> Instant {
     Instant(1_800_000_000 + seconds)
+}
+
+/// What the devices' own clocks say: half an hour after `at(0)`.
+fn at_half_past() -> Instant {
+    at(1800)
 }
 
 #[test]
@@ -238,4 +243,145 @@ fn a_dinner_planned_in_season_on_one_device_is_on_the_others_calendar() {
 fn the_in_memory_calendar_has_no_other_apps_items() {
     let services = in_memory();
     assert!(services.app_items.between(day("2026-01-01"), day("2026-12-31")).is_empty());
+}
+
+// ── finishing a to-do stops its clock ───────────────────────────────────
+
+fn add(services: &Services, todo: Todo) {
+    services.todos.execute(TodoAction::Add { todo }).expect("added");
+}
+
+fn start_the_clock(services: &Services, entry: &str, todo: &str) {
+    let start = TimerAction::Switch {
+        id: EntryId(entry.into()),
+        at: at(0),
+        description: todo.into(),
+        on: For::Todo(todo.into()),
+    };
+    services.timers.execute(start).expect("started");
+}
+
+/// Half an hour of clock on `mix`, then `action`.
+fn after_half_an_hour_of_mixing(action: TodoAction) -> Services {
+    let services = build_with_clock(Arc::new(MemoryDocuments::new()), FixedZones, at_half_past);
+    add(&services, Todo::new("mix", "Mix the song", at(0)));
+    add(&services, Todo::new("mail", "Answer the mail", at(0)));
+    add(
+        &services,
+        Todo {
+            parent: Some(TodoId("mix".into())),
+            ..Todo::new("drums", "The drums", at(0))
+        },
+    );
+    start_the_clock(&services, "e1", "mix");
+    services.todos.execute(action).expect("allowed");
+    services
+}
+
+fn end_of(services: &Services, entry: &str) -> Option<Instant> {
+    services.timers.get(EntryId(entry.into())).expect("the entry").end
+}
+
+fn complete(todo: &str) -> TodoAction {
+    TodoAction::Complete {
+        id: TodoId(todo.into()),
+        on: day("2026-12-11"),
+    }
+}
+
+#[test]
+fn a_todo_that_is_done_cancelled_or_deleted_has_no_clock_running() {
+    let mix = || TodoId("mix".into());
+    for action in [
+        complete("mix"),
+        TodoAction::Cancel { id: mix() },
+        TodoAction::Delete { id: mix() },
+        TodoAction::Replace {
+            todo: Todo {
+                status: todo::Status::Done,
+                ..Todo::new("mix", "Mix the song", at(0))
+            },
+        },
+        // The last subtask done finishes its parent.
+        complete("drums"),
+    ] {
+        let services = after_half_an_hour_of_mixing(action.clone());
+        assert!(services.timers.log().running().is_none(), "{action:?}");
+        assert_eq!(end_of(&services, "e1"), Some(at(1800)), "{action:?}");
+    }
+}
+
+#[test]
+fn finishing_or_editing_another_todo_leaves_the_clock_running() {
+    for action in [
+        complete("mail"),
+        TodoAction::SetTitle {
+            id: TodoId("mix".into()),
+            title: "Mix the single".into(),
+        },
+    ] {
+        let services = after_half_an_hour_of_mixing(action);
+        assert_eq!(end_of(&services, "e1"), None);
+    }
+}
+
+#[test]
+fn taking_a_completion_back_does_not_start_the_clock_again() {
+    let services = after_half_an_hour_of_mixing(complete("mix"));
+    services
+        .todos
+        .execute(TodoAction::Reopen { id: TodoId("mix".into()) })
+        .expect("reopened");
+    assert_eq!(end_of(&services, "e1"), Some(at(1800)));
+    assert!(services.timers.log().running().is_none());
+}
+
+#[test]
+fn a_repeating_todo_done_for_today_stops_its_clock_though_it_stays_open() {
+    let services = build_with_clock(Arc::new(MemoryDocuments::new()), FixedZones, at_half_past);
+    add(
+        &services,
+        Todo {
+            due: Some(day("2026-12-11")),
+            repeat: Some(todo::Repeat::new("FREQ=DAILY", todo::Anchor::Scheduled).expect("a rule")),
+            ..Todo::new("scales", "Practise scales", at(0))
+        },
+    );
+    start_the_clock(&services, "e1", "scales");
+    services.todos.execute(complete("scales")).expect("completed");
+    assert!(services.todos.get(TodoId("scales".into())).expect("it is there").is_open());
+    assert_eq!(end_of(&services, "e1"), Some(at(1800)));
+}
+
+#[test]
+fn completing_a_todo_from_the_command_line_stops_its_clock() {
+    let services = after_half_an_hour_of_mixing(TodoAction::SetNotes {
+        id: TodoId("mix".into()),
+        notes: "from the top".into(),
+    });
+    let env = commands::Env {
+        now: at(1800),
+        zone: time::Zone::utc(),
+        creator: Creator::new("user:1", "Ana"),
+    };
+    commands::execute(&(&services).into(), &env, commands::Command::Complete { id: "mix".into() }).expect("completed");
+    assert_eq!(end_of(&services, "e1"), Some(at(1800)));
+}
+
+#[test]
+fn a_todo_finished_offline_ends_the_clock_another_device_had_on_it() {
+    let (node, phone, laptop) = two_devices("clocks");
+    add(&phone.services, Todo::new("mix", "Mix the song", at(0)));
+    settle_both(&node, &phone, &laptop);
+
+    // The laptop starts its clock; the phone finishes the to-do before it
+    // hears of that.
+    start_the_clock(&laptop.services, "e1", "mix");
+    phone.services.todos.execute(complete("mix")).expect("completed");
+    settle_both(&node, &phone, &laptop);
+
+    for device in [&phone, &laptop] {
+        assert!(device.services.timers.log().running().is_none());
+        assert_eq!(end_of(&device.services, "e1"), Some(at(1800)), "when it was finished");
+    }
 }

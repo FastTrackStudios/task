@@ -40,6 +40,8 @@ timer.workspace = true
 timer-document.workspace = true
 todo.workspace = true
 todo-document.workspace = true
+# When a to-do was finished, in a browser too.
+web-time = "1"
 
 architect-mcp = { workspace = true, optional = true }
 axum = { version = "0.8", default-features = false, optional = true }
