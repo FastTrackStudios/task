@@ -107,7 +107,11 @@ fn track(services: &TodoServices, environment: &Environment, id: &TodoId, title:
     use timer::Timers as _;
     let at = environment.now();
     let action = if moving {
-        TimerAction::Stop { at }
+        TimerAction::Stop {
+            at,
+            id: None,
+            on: Some(For::Todo(id.0.clone())),
+        }
     } else {
         TimerAction::Switch {
             id: EntryId(environment.new_id()),

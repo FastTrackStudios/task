@@ -339,7 +339,11 @@ pub fn execute(services: &Services, env: &Env, command: Command) -> Result<Reply
             Ok(Reply::Done { id: Some(id) })
         }
         Command::StopTimer => {
-            services.timers.execute(TimerAction::Stop { at: env.now })?;
+            services.timers.execute(TimerAction::Stop {
+                at: env.now,
+                id: None,
+                on: None,
+            })?;
             Ok(Reply::Done { id: None })
         }
         Command::Timers { limit } => {

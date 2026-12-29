@@ -214,6 +214,8 @@ fn a_timer_left_running_is_raised_at_eight_hours_and_again_at_sixteen() {
         .timers
         .execute(TimerAction::Stop {
             at: Instant(MORNING + 17 * 3600),
+            id: None,
+            on: None,
         })
         .expect("stopped");
     world.clock.set(MORNING + 24 * 3600);

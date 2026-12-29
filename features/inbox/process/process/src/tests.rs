@@ -567,6 +567,68 @@ fn finishing_what_another_device_finished_is_no_error() {
     assert!(world.timers.running().is_none(), "and its clock stops");
 }
 
+/// "Do it now" on `t1`, and what the timer was made to do since.
+fn doing_it_now(since: &[TimerAction]) -> World {
+    let (mut world, card) = stored();
+    process(
+        &mut world,
+        &card,
+        &Outcome::DoNow {
+            todo: a_todo(),
+            entry: EntryId("e1".into()),
+            at: Instant(1_800_000_100),
+        },
+    );
+    for action in since {
+        world.timers = world.timers.apply(action).unwrap();
+    }
+    world
+}
+
+fn done_on_the_card() -> Plan {
+    follow(&Follow::Done {
+        todo: TodoId("t1".into()),
+        at: Instant(1_800_000_400),
+        on: day("2026-12-11"),
+    })
+}
+
+#[test]
+fn done_on_the_card_leaves_another_todos_clock_running() {
+    let mut world = doing_it_now(&[TimerAction::Switch {
+        id: EntryId("mixing".into()),
+        at: Instant(1_800_000_200),
+        description: "Mixing".into(),
+        on: For::Todo("t2".into()),
+    }]);
+    let pause = follow(&Follow::Pause {
+        todo: TodoId("t1".into()),
+        at: Instant(1_800_000_300),
+    });
+    assert!(
+        carry_out(&pause.writes, &mut world).is_err(),
+        "it isn't this to-do's clock to pause"
+    );
+    carry_out(&done_on_the_card().writes, &mut world).unwrap();
+    assert_eq!(world.timers.running().map(|entry| entry.id), Some(EntryId("mixing".into())));
+    assert_eq!(world.todos.get(&TodoId("t1".into())).unwrap().status, TodoStatus::Done);
+}
+
+#[test]
+fn done_on_the_card_completes_it_when_the_clock_was_already_stopped() {
+    let mut world = doing_it_now(&[TimerAction::Stop {
+        at: Instant(1_800_000_200),
+        id: None,
+        on: None,
+    }]);
+    carry_out(&done_on_the_card().writes, &mut world).unwrap();
+    assert_eq!(world.todos.get(&TodoId("t1".into())).unwrap().status, TodoStatus::Done);
+    assert_eq!(
+        world.timers.tracked(&For::Todo("t1".into()), Instant(1_900_000_000)).as_seconds(),
+        100
+    );
+}
+
 #[test]
 fn project_outcome_links_back() {
     let (mut world, card) = stored();

@@ -161,6 +161,7 @@ fn negative_spans_count_as_nothing() {
         end: Some(at("2026-12-11T09:00:00Z")),
         description: String::new(),
         on: For::None,
+        clocked: None,
     }];
     let log = TimerLog::from_entries(entries);
     let report = report(

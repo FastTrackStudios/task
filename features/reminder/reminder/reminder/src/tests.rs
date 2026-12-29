@@ -306,7 +306,13 @@ fn a_stopped_timer_is_not_due() {
             description: String::new(),
             on: For::None,
         })
-        .and_then(|log| log.apply(&TimerAction::Stop { at: at(100) }))
+        .and_then(|log| {
+            log.apply(&TimerAction::Stop {
+                at: at(100),
+                id: None,
+                on: None,
+            })
+        })
         .expect("started and stopped");
     let world = World { timers, ..World::empty() };
     assert!(world.due_at(100 * 3600, "2026-12-14").is_empty());

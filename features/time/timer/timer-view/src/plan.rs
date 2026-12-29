@@ -177,6 +177,7 @@ mod tests {
             end: end.map(Instant),
             description: String::new(),
             on: For::None,
+            clocked: None,
         }
     }
 

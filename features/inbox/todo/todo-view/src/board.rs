@@ -825,6 +825,7 @@ mod tests {
             end: None,
             description: String::new(),
             on: For::Todo("a".into()),
+            clocked: None,
         }]);
         let all = [&working, &waiting, &idle];
         let board = columns(&all, &log);

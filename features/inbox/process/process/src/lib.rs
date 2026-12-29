@@ -47,7 +47,7 @@ use project::{App, ProjectAction, ProjectError, ProjectId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::{Date, Instant};
-use timer::{EntryId, For, TimerAction, TimerError, TimerLog};
+use timer::{EntryId, For, TimerAction, TimerError};
 use todo::{Status as TodoStatus, Todo, TodoAction, TodoError, TodoId, Waiting};
 
 /// What a person decided a capture is.
@@ -113,10 +113,11 @@ impl Card {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "follow", rename_all = "snake_case")]
 pub enum Follow {
-    /// Stop its clock; the to-do stays open (and, with no running entry on
-    /// it, is no longer in progress).
+    /// Stop the clock, if it is this to-do's; the to-do stays open (and, with
+    /// no running entry on it, is no longer in progress).
     Pause { todo: TodoId, at: Instant },
-    /// Stop its clock, if it still runs, and complete the to-do.
+    /// Complete the to-do, and stop the clock if it runs on it: another
+    /// to-do's clock runs on, and with none running it is still completed.
     Done { todo: TodoId, at: Instant, on: Date },
 }
 
@@ -240,7 +241,7 @@ fn is_already_so(why: &WriteError) -> bool {
             | WriteError::Todo(TodoError::Exists { .. } | TodoError::AlreadyFinished { .. })
             | WriteError::Event(EventError::Exists { .. })
             | WriteError::Project(ProjectError::Exists { .. })
-            | WriteError::Timer(TimerError::Exists { .. } | TimerError::NotRunning)
+            | WriteError::Timer(TimerError::Exists { .. } | TimerError::NotRunning | TimerError::OtherRunning { .. })
     )
 }
 
@@ -431,31 +432,32 @@ pub fn close_undecided(card: &Card) -> Plan {
     }
 }
 
-/// What to do about a to-do that is being done now, given the `timers` as
-/// they are. Only its own clock is stopped: another one that runs by now is
-/// left running, and one that was already stopped (here or on another
-/// device) is no reason not to finish the to-do.
-pub fn follow(follow: &Follow, timers: &TimerLog) -> Plan {
+/// What to do about a to-do that is being done now. Only its own clock is
+/// stopped: another one that runs by now is left running, and one that was
+/// already stopped (here or on another device) is no reason not to finish the
+/// to-do ([`carry_out`] goes on past both).
+pub fn follow(follow: &Follow) -> Plan {
     let writes = match follow {
-        Follow::Pause { todo, at } => stop_clock_of(todo, *at, timers).into_iter().collect(),
-        Follow::Done { todo, at, on } => {
-            let complete = Write::Todo {
+        Follow::Pause { todo, at } => vec![Write::Timer {
+            action: TimerAction::Stop {
+                at: *at,
+                id: None,
+                on: Some(For::Todo(todo.0.clone())),
+            },
+        }],
+        Follow::Done { todo, at, on } => vec![
+            Write::Timer {
+                action: TimerAction::Finish {
+                    on: For::Todo(todo.0.clone()),
+                    at: *at,
+                },
+            },
+            Write::Todo {
                 action: TodoAction::Complete { id: todo.clone(), on: *on },
-            };
-            stop_clock_of(todo, *at, timers).into_iter().chain([complete]).collect()
-        }
+            },
+        ],
     };
     Plan { writes, ..Plan::default() }
-}
-
-/// Stop the clock if it is `todo`'s that runs. An entry started on a device
-/// whose clock is ahead starts after `at`: it ends where it started.
-fn stop_clock_of(todo: &TodoId, at: Instant, timers: &TimerLog) -> Option<Write> {
-    let on = For::Todo(todo.0.clone());
-    let running = timers.running().filter(|entry| entry.on == on)?;
-    Some(Write::Timer {
-        action: TimerAction::Stop { at: at.max(running.start) },
-    })
 }
 
 /// The to-do `capture` becomes, from the one the person filled in: titled and
