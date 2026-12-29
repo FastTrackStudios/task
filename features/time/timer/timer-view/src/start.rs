@@ -2,6 +2,8 @@
 //! you type; the running entry's card, where it is named, filed, paused,
 //! stopped and switched; and the card of a paused one.
 
+use std::{cell::RefCell, rc::Rc};
+
 use dioxus::prelude::*;
 use kit::{
     components::{Button, ButtonVariant},
@@ -9,7 +11,7 @@ use kit::{
     format::fmt_hms,
 };
 use lucide_dioxus::{Check, CircleCheck, Folder, History, Maximize2, Play};
-use timer::{EntryId, For};
+use timer::{EntryId, For, Timers as _};
 
 use crate::{
     Held, TimerServices,
@@ -335,14 +337,31 @@ pub(crate) fn NameField(
         }
         seen.set(stored);
     }));
-    let save = use_callback(move |()| {
-        let said = draft.peek().trim().to_string();
-        if said != name.trim() {
-            hands.send(plan::rename(&EntryId(id.clone()), &said));
+    // Typed and not saved yet. The field can go in that moment (a tap on Stop
+    // or on another screen, which on a phone does not leave the field first),
+    // and saves it on its way out; to the service, as its signals go too.
+    let unsaved = use_hook(|| Rc::new(RefCell::new(None::<String>)));
+    use_drop({
+        let (unsaved, timers, id) = (unsaved.clone(), services.timers.clone(), EntryId(id.clone()));
+        move || {
+            if let Some(words) = unsaved.take() {
+                let _ = timers.execute(plan::rename(&id, &words));
+            }
+        }
+    });
+    let save = use_callback({
+        let unsaved = unsaved.clone();
+        move |()| {
+            *unsaved.borrow_mut() = None;
+            let said = draft.peek().trim().to_string();
+            if said != name.trim() {
+                hands.send(plan::rename(&EntryId(id.clone()), &said));
+            }
         }
     });
     // Saved once the typing stops for a moment.
     let typed = use_callback(move |words: String| {
+        *unsaved.borrow_mut() = Some(words.clone());
         draft.set(words);
         let mine = *turn.peek() + 1;
         turn.set(mine);

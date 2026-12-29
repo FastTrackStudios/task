@@ -387,7 +387,8 @@ fn moved(moment: Instant, days: i64, zone: &Zone, zones: &impl Zones) -> Instant
 /// touched keeps the entry's own instant, seconds and all, so an entry that
 /// ran for days is not cut to one by renaming it; another day moves both ends.
 /// An end typed on a running entry stops it there (the stop that was
-/// forgotten), so it must be in the past.
+/// forgotten). Nothing typed may end later than now: this is time that was
+/// spent.
 pub fn times(
     entry: Option<&Entry>,
     draft: &Draft,
@@ -397,7 +398,8 @@ pub fn times(
 ) -> Result<(Instant, Option<Instant>), Refused> {
     let day = parse_day(&draft.day).ok_or(Refused::NoDay)?;
     let Some(entry) = entry else {
-        return past_range(day, &draft.start, &draft.end, zone, zones).map(|(start, end)| (start, Some(end)));
+        let (start, end) = past_range(day, &draft.start, &draft.end, zone, zones)?;
+        return if end > now { Err(Refused::Ahead) } else { Ok((start, Some(end))) };
     };
     let seed = Draft::of(entry, zone, zones);
     let days = day.days_after(local(entry.start, zone, zones).date);
@@ -415,7 +417,7 @@ pub fn times(
         if end.is_some_and(|end| end <= start) {
             return Err(Refused::Backwards);
         }
-        if entry.is_running() && end.unwrap_or(start) > now {
+        if (entry.is_running() || end != entry.end) && end.unwrap_or(start) > now {
             return Err(Refused::Ahead);
         }
     }
@@ -584,9 +586,10 @@ pub fn overlapping<'a>(entries: impl IntoIterator<Item = &'a Entry>, now: Instan
 }
 
 /// The stretch of `day` to offer for logging: the last time nothing was
-/// tracked, up to now when it is today; the hour after the last entry when
-/// the day has no gap; and on a day with nothing, the last hour, or nine to
-/// ten.
+/// tracked, up to now when it is today. When the day has no gap, the hour
+/// after the last entry, or before the first where the day has no room after
+/// (a timer that runs, work past midnight). On a day with nothing, the last
+/// hour, or nine to ten.
 pub fn open_slot(log: &TimerLog, day: Date, now: Instant, zone: &Zone, zones: &impl Zones) -> (Instant, Instant) {
     let whole = days_window(day, day, zone, zones);
     let today = whole.contains(now);
@@ -606,19 +609,26 @@ pub fn open_slot(log: &TimerLog, day: Date, now: Instant, zone: &Zone, zones: &i
     {
         gaps.push((reach, now));
     }
-    if let Some(gap) = gaps.into_iter().rev().find(|(from, to)| from.until(*to) >= GAP) {
-        return gap;
+    let after = reach.filter(|_| !today).map(|reach| (reach, reach.plus(hour).min(whole.end)));
+    let before = taken
+        .first()
+        .map(|first| (Instant(first.start.0 - hour.as_seconds()).max(whole.start), first.start));
+    let free = gaps
+        .into_iter()
+        .rev()
+        .chain(after)
+        .chain(before)
+        .find(|(from, to)| from.until(*to) >= GAP);
+    if let Some(free) = free {
+        return free;
     }
-    match reach {
-        Some(reach) if !today => (reach, reach.plus(hour).min(whole.end)),
-        _ if today => (Instant(now.0 - hour.as_seconds()).max(whole.start), now),
-        _ => {
-            let nine = TimeOfDay::new(9, 0, 0)
-                .and_then(|nine| at(day, nine, zone, zones))
-                .unwrap_or(whole.start);
-            (nine, nine.plus(hour))
-        }
+    if today {
+        return (Instant(now.0 - hour.as_seconds()).max(whole.start), now);
     }
+    let nine = TimeOfDay::new(9, 0, 0)
+        .and_then(|nine| at(day, nine, zone, zones))
+        .unwrap_or(whole.start);
+    (nine, nine.plus(hour))
 }
 
 #[cfg(test)]
@@ -826,6 +836,13 @@ mod tests {
             Some(Some(instant("2026-12-11T12:00:00Z")))
         );
         assert_eq!(ends("18:00"), Err(Refused::Ahead));
+        // Nor does one that ended get an end still to come.
+        let ended = entry("b", "2026-12-11T09:00:00Z", Some("2026-12-11T10:00:00Z"));
+        let ahead = Draft {
+            end: "18:00".into(),
+            ..Draft::of(&ended, &zone, &zones)
+        };
+        assert_eq!(changed(&ended, &ahead, now, &zone, &zones), Err(Refused::Ahead));
         let later = Draft {
             start: "17:30".into(),
             ..seed.clone()
@@ -854,6 +871,8 @@ mod tests {
                 on: For::Project("p".into()),
             })
         );
+        let ahead = logged("n".into(), &draft, instant("2026-12-09T09:15:00Z"), &zone, &zones);
+        assert_eq!(ahead, Err(Refused::Ahead));
         let undated = Draft {
             day: String::new(),
             ..draft
@@ -977,6 +996,20 @@ mod tests {
             (instant("2026-12-09T09:00:00Z"), instant("2026-12-09T10:00:00Z"))
         );
         assert_eq!(slot(&TimerLog::new(), "2026-12-11", now), (instant("2026-12-11T16:00:00Z"), now));
+        // No room after: work past midnight, and a timer that runs.
+        let night = TimerLog::from_entries([
+            entry("a", "2026-12-10T22:00:00Z", Some("2026-12-11T01:00:00Z")),
+            entry("b", "2026-12-11T01:00:00Z", None),
+        ]);
+        assert_eq!(
+            slot(&night, "2026-12-10", now),
+            (instant("2026-12-10T21:00:00Z"), instant("2026-12-10T22:00:00Z"))
+        );
+        let running = TimerLog::from_entries([entry("a", "2026-12-11T09:00:00Z", None)]);
+        assert_eq!(
+            slot(&running, "2026-12-11", now),
+            (instant("2026-12-11T08:00:00Z"), instant("2026-12-11T09:00:00Z"))
+        );
     }
 
     #[test]

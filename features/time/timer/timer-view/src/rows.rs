@@ -554,7 +554,7 @@ mod tests {
             .days
             .iter()
             .flat_map(|day| {
-                day.rows.iter().map(|row| {
+                day.rows.iter().map(move |row| {
                     format!(
                         "{}: {} ({}) {}{}",
                         day.label,

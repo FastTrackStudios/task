@@ -253,7 +253,11 @@ impl Draft {
     fn named(mut self) -> Draft {
         if self.title.trim().is_empty() {
             let (place, notes) = (self.place.trim(), self.notes.trim());
-            let words = if place.is_empty() { notes.lines().next().unwrap_or_default() } else { place };
+            let words = if place.is_empty() {
+                notes.lines().next().unwrap_or_default()
+            } else {
+                place
+            };
             self.title = words.to_string();
         }
         self
@@ -483,11 +487,10 @@ fn own_meeting<'a>(calendar: &'a Calendar, series: &EventId, date: Date) -> Opti
 /// when it is gone: deleted, skipped, or removed on the outside calendar.
 pub fn find(calendar: &Calendar, id: &EventId, date: Option<Date>, zone: &Zone, zones: &impl Zones) -> Option<Opened> {
     let named = calendar.get(id);
+    let is_series = named.is_some_and(is_laid_out);
     // One meeting that shows without its series: another calendar can invite
     // to just the one, and then the series is not here at all.
-    if !named.is_some_and(is_laid_out)
-        && let Some(own) = date.and_then(|date| own_meeting(calendar, id, date))
-    {
+    if !is_series && let Some(own) = date.and_then(|date| own_meeting(calendar, id, date)) {
         return own.tombstone.is_none().then(|| Opened::alone(own));
     }
     let Some(stored) = named else {

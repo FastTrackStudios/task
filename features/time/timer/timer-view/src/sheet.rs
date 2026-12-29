@@ -179,7 +179,8 @@ fn EntrySheet(
             Err(_) => {}
         })
     };
-    // Escape or a tap beside it.
+    // Escape or a tap beside it. While the times are wrong it stays, with all
+    // that was typed; the cross is there to leave without them.
     let dismiss = {
         let (hands, first) = (hands.clone(), first.clone());
         use_callback(move |()| {
@@ -193,7 +194,10 @@ fn EntrySheet(
                 Ok(Some(action)) if !is_new => {
                     hands.send(action);
                 }
-                Err(why) if touched => hands.refuse(why.words()),
+                Err(why) if touched => {
+                    hands.refuse(why.words());
+                    return;
+                }
                 _ => {}
             }
             on_close.call(());
@@ -217,6 +221,7 @@ fn EntrySheet(
     }
 
     let times = plan::times(entry.as_ref(), &said, now, &zone, &environment);
+    let cross = if times.is_err() { on_close } else { dismiss };
     // How long it is, while it runs since when, and the day it ends on when
     // that is another one.
     let (length, runs, ends_on) = match &times {
@@ -252,7 +257,8 @@ fn EntrySheet(
                         let free = plan::fitted(&stores.log, range, but, now);
                         (
                             Some(format!("Overlaps {what}")),
-                            free.map(|free| said.over(free, &zone, &environment)),
+                            // One that runs cannot be cut at its end.
+                            free.map(|free| said.over(free, &zone, &environment)).filter(|fit| *fit != said),
                         )
                     }
                 }
@@ -294,7 +300,7 @@ fn EntrySheet(
                     },
                 }
                 if is_new || times.is_err() {
-                    SheetClose { on_close: dismiss }
+                    SheetClose { on_close: cross }
                 }
                 button {
                     r#type: "button",

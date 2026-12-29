@@ -100,13 +100,13 @@ fn MonthWeek(
         })
         .collect();
     rsx! {
-        div { class: "relative grid grid-cols-7 border-b border-border/50",
+        div { class: "relative grid grid-cols-7 border-b border-foreground/[0.08]",
             for day in days.iter().copied() {
                 div {
                     key: "{day}",
                     "data-cell": "true",
                     "data-day": "{day}",
-                    class: "relative min-w-0 border-l border-border/40 transition-colors first:border-l-0 hover:bg-foreground/[0.03] data-[over]:bg-primary/20",
+                    class: "relative min-w-0 border-l border-foreground/[0.06] transition-colors first:border-l-0 hover:bg-foreground/[0.03] data-[over]:bg-primary/20",
                     onclick: move |_| on_new.call(day),
                     // Under a finger the button is the whole day.
                     button {
@@ -167,7 +167,7 @@ fn MonthBar(bar: Chip, item: Item, on_open: EventHandler<Item>) -> Element {
             "data-bar": "true",
             "data-key": "{item.key}",
             "data-readonly": if !can_edit(&item) { "true" },
-            class: "pointer-events-auto mx-px my-px flex min-w-0 cursor-pointer items-center gap-1 overflow-hidden border-l-2 px-1 text-left text-[10px] font-semibold leading-none md:mx-0.5 md:border-l-[3px] md:px-1.5 md:text-[11px] [@media(pointer:coarse)]:pointer-events-none {left} {right} {tone(item.color)}",
+            class: "pointer-events-auto mx-px my-px flex min-w-0 cursor-pointer items-center gap-1 overflow-hidden border-l-2 px-1 text-left text-[10px] font-semibold leading-4 md:mx-0.5 md:border-l-[3px] md:px-1.5 md:text-[11px] [@media(pointer:coarse)]:pointer-events-none {left} {right} {tone(item.color)}",
             style: "grid-column: {bar.start_col + 1} / span {bar.span}; grid-row: {bar.track + 1}",
             title: "{item.title}",
             onclick: {

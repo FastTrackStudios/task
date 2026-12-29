@@ -243,7 +243,7 @@ fn HourLines() -> Element {
         for hour in 1..24u16 {
             div {
                 key: "{hour}",
-                class: "pointer-events-none absolute left-[var(--rail)] right-0 border-t border-border/50",
+                class: "pointer-events-none absolute left-[var(--rail)] right-0 border-t border-foreground/[0.07]",
                 style: "top: {down(hour * 60)}%",
             }
         }
@@ -299,7 +299,7 @@ fn DayColumn(day: Date, tinted: bool, drawn: Vec<Drawn>, spans: Vec<Span>, on_op
         div {
             "data-column": "true",
             "data-day": "{day}",
-            class: if tinted { "relative min-w-0 flex-1 touch-pan-y border-l border-border/50 bg-primary/[0.05]" } else { "relative min-w-0 flex-1 touch-pan-y border-l border-border/50" },
+            class: if tinted { "relative min-w-0 flex-1 touch-pan-y border-l border-foreground/[0.07] bg-primary/[0.05]" } else { "relative min-w-0 flex-1 touch-pan-y border-l border-foreground/[0.07]" },
             for Drawn { item , block } in drawn {
                 EventBlock { key: "{item.key}", day, item, block, on_open }
             }
@@ -318,7 +318,9 @@ fn DayColumn(day: Date, tinted: bool, drawn: Vec<Drawn>, spans: Vec<Span>, on_op
 }
 
 /// How a block uses the room its length gives it: a quarter hour is one
-/// line, under fifty minutes is a title, longer has its time under it.
+/// line, under fifty minutes is a title, longer has its time under it. Its
+/// width decides the rest (the `@` classes): three at once in a phone's week
+/// are only their colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Room {
     Line,
@@ -347,9 +349,9 @@ fn EventBlock(day: Date, item: Item, block: Block, on_open: EventHandler<Item>) 
         Room::Full => "flex-col justify-start gap-0.5 px-1 py-1 @[6rem]:px-1.5",
     };
     let title = match room {
-        Room::Line => "min-w-0 truncate text-[10px] font-semibold leading-none @[6rem]:text-[11px]",
-        Room::Title => "block truncate text-[11px] font-semibold leading-[1.2] @[6rem]:text-[13px]",
-        Room::Full => "line-clamp-3 shrink break-words text-[11px] font-semibold leading-[1.2] @[6rem]:text-[13px]",
+        Room::Line => "hidden min-w-0 truncate text-[10px] font-semibold leading-none @[1.75rem]:block @[6rem]:text-[11px]",
+        Room::Title => "hidden truncate text-[11px] font-semibold leading-[1.3] @[1.75rem]:block @[6rem]:text-[13px]",
+        Room::Full => "hidden shrink break-words text-[11px] font-semibold leading-[1.3] @[1.75rem]:line-clamp-3 @[6rem]:text-[13px]",
     };
     let held = if item.is_draft() {
         "opacity-80 outline-dashed outline-1 outline-foreground/60"
@@ -379,8 +381,14 @@ fn EventBlock(day: Date, item: Item, block: Block, on_open: EventHandler<Item>) 
             },
             span { class: "flex min-h-0 min-w-0 flex-1 {shape}",
                 span { "data-part": "title", class: "{title}", "{item.title}" }
-                if room != Room::Title {
-                    span { "data-part": "time", class: "hidden shrink-0 truncate text-[11px] leading-tight tabular-nums text-white/80 @[6rem]:block", "{time}" }
+                match room {
+                    Room::Line => rsx! {
+                        span { "data-part": "time", class: "hidden shrink-0 truncate text-[11px] leading-none tabular-nums text-white/80 @[10rem]:block", "{time}" }
+                    },
+                    Room::Title => rsx! {},
+                    Room::Full => rsx! {
+                        span { "data-part": "time", class: "hidden shrink-0 truncate text-[11px] leading-tight tabular-nums text-white/80 @[6rem]:block", "{time}" }
+                    },
                 }
             }
             if editable && start >= 0 {
@@ -390,7 +398,7 @@ fn EventBlock(day: Date, item: Item, block: Block, on_open: EventHandler<Item>) 
                 span { "data-edge": "end", class: "absolute inset-x-0 bottom-0 flex h-[min(6px,25%)] cursor-ns-resize items-end justify-center [@media(pointer:coarse)]:h-[min(16px,25%)]",
                     // Where a finger can take hold of it.
                     if room == Room::Full {
-                        span { class: "mb-1 hidden h-[3px] w-5 rounded-full bg-white/50 [@media(pointer:coarse)]:block" }
+                        span { class: "mb-1 hidden h-[3px] w-5 rounded-full bg-white/50 [@media(pointer:coarse)]:@[2.25rem]:block" }
                     }
                 }
             }
@@ -419,7 +427,7 @@ fn Tray(tray: Vec<ToPlace>, on_open: EventHandler<String>) -> Element {
                         "data-todo": "{todo.id}",
                         "data-length": "{todo.minutes}",
                         "data-title": "{todo.title}",
-                        class: if todo.late { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-rose-500/15 px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px]" } else { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-foreground/[0.07] px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px]" },
+                        class: if todo.late { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-rose-500/15 px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" } else { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-foreground/[0.07] px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" },
                         title: "{todo.title}",
                         onclick: {
                             let id = todo.id.clone();
@@ -446,7 +454,7 @@ fn Patterns() -> Element {
                     "data-pattern": "{name}",
                     class: "flex overflow-hidden rounded-md border-l-[3px] text-left [container-type:inline-size] {tone(color)}",
                     span { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 px-1 py-1 @[6rem]:px-1.5",
-                        span { "data-part": "title", class: "truncate text-[11px] font-semibold leading-[1.2] @[6rem]:text-[13px]", "{title}" }
+                        span { "data-part": "title", class: "truncate text-[11px] font-semibold leading-[1.3] @[6rem]:text-[13px]", "{title}" }
                         span { "data-part": "time", class: "hidden truncate text-[11px] leading-tight tabular-nums text-white/80 @[6rem]:block" }
                     }
                 }

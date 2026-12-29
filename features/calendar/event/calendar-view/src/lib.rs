@@ -497,12 +497,13 @@ pub fn CalendarView(
         if let Some(timers) = timers {
             FollowTimers { timers, log }
         }
-        // On a phone it is the screen, under the tab bar: a grid that scrolls
-        // by itself needs an edge to scroll within.
+        // On a phone it is as tall as the screen, and goes on under the tab
+        // bar through the room the shell leaves for it there: a grid that
+        // scrolls by itself needs an edge to scroll within.
         div {
             id: SURFACE,
             "data-view": "{viewed.key()}",
-            class: "fixed inset-0 flex select-none flex-col overflow-hidden bg-background pt-[max(0.75rem,env(safe-area-inset-top,0px))] [-webkit-touch-callout:none] md:static md:h-full md:pt-0",
+            class: "-mb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] flex h-[calc(100dvh-max(0.75rem,env(safe-area-inset-top,0px)))] select-none flex-col overflow-hidden [-webkit-touch-callout:none] md:mb-0 md:h-full",
             PhoneBar { view: viewed, anchor: anchored, today: now.date, busy, on_command: command, on_day: go_to }
             DeskBar { view: viewed, anchor: anchored, on_command: command }
             div { "data-page": "true", class: "flex min-h-0 flex-1 flex-col",

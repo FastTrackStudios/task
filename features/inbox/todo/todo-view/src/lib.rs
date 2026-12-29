@@ -335,7 +335,7 @@ pub fn TodoView(
     });
     use_feed(move || projects.changes(), {
         let stores = stores.clone();
-        move |portfolio| {
+        move |portfolio: project::Portfolio| {
             let known = names_of(&portfolio);
             stores.borrow_mut().names.clone_from(&known);
             set_if_changed(&mut names, known);
