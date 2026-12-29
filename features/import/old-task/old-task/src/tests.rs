@@ -61,9 +61,9 @@ fn an_empty_org_imports_nothing_and_says_so() {
 
 #[test]
 fn the_rules_of_the_new_to_do_list_are_reported_when_they_change_a_to_do() {
-    // The only child is done, the parent is open: the new list completes the parent.
+    // The parent is done with its only child still open: the new list opens the parent.
     let org = OldOrg {
-        vault: vec![task(A, "open", None), task(B, "done", Some(A))],
+        vault: vec![task(A, "done", None), task(B, "open", Some(A))],
         ..OldOrg::default()
     };
     let todos = MemoryTodos::new();
@@ -71,12 +71,30 @@ fn the_rules_of_the_new_to_do_list_are_reported_when_they_change_a_to_do() {
     assert!(report.is_accounted(), "{report}");
     assert_eq!(report.of(Kind::Todo).imported, 2);
     let parent = todos.list().get(&todo::TodoId(A.into())).expect("parent").clone();
-    assert_eq!(parent.status, todo::Status::Done);
+    assert_eq!(parent.status, todo::Status::Open);
     assert!(
         report
             .caveats
             .iter()
             .any(|caveat| caveat.id == A && matches!(caveat.note, Note::AdjustedByRules(_))),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_old_parent_left_open_over_a_done_subtask_is_still_open() {
+    let org = OldOrg {
+        vault: vec![task(A, "open", None), task(B, "done", Some(A))],
+        ..OldOrg::default()
+    };
+    let todos = MemoryTodos::new();
+    let report = import(&org, &todos, false);
+    assert_eq!(
+        todos.list().get(&todo::TodoId(A.into())).expect("parent").status,
+        todo::Status::Open
+    );
+    assert!(
+        !report.caveats.iter().any(|caveat| matches!(caveat.note, Note::AdjustedByRules(_))),
         "{report}"
     );
 }

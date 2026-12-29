@@ -16,6 +16,9 @@
 //!   subtask reopens a done parent, never the other way round); and
 //!   **completing a recurring to-do rolls it forward** to its next date
 //!   instead of finishing it (see [`Anchor`]).
+//! - [`TodoList::settled`]: those rules kept over what two devices did while
+//!   they were apart, whose fields merge one by one. Every read of a store
+//!   goes through it.
 //! - [`Todos`]: the service over a store of them (a Loro document carried
 //!   by Drive, or a fake), with a feed of changes.
 //!
@@ -34,7 +37,7 @@ use alloc::{
     vec::Vec,
 };
 
-use link::Link;
+pub use link::Link;
 use people::{Creator, Person};
 use project::ProjectId;
 use schemars::JsonSchema;
@@ -42,6 +45,8 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Duration, Instant, Rule, Zoned};
 
 mod list;
+mod repeating;
+mod settle;
 pub use list::{Filter, TodoAction, TodoError, TodoList, arrange_families, click};
 
 /// A to-do's id, unique across peers, kept for good.
@@ -240,7 +245,8 @@ pub struct Todo {
     pub estimate: Option<Duration>,
     #[serde(default)]
     pub tags: BTreeSet<String>,
-    /// `@studio`, `@phone`: written with the `@`.
+    /// `studio`, `phone`: the bare word. The `@` is how it is typed and shown;
+    /// a store that still holds `@studio` reads as `studio`.
     #[serde(default)]
     pub contexts: BTreeSet<String>,
     #[serde(default)]
@@ -259,8 +265,27 @@ pub struct Todo {
     /// The day it was last completed.
     #[serde(default)]
     pub completed_on: Option<Date>,
+    /// Every link, in order.
     #[serde(default)]
     pub links: Vec<Link>,
+    /// The links added one at a time. `links` is one value, so of two devices
+    /// that each add one only the last writer's list is left; this and
+    /// [`Todo::links_removed`] merge link by link, and [`TodoList::settled`]
+    /// puts `links` right from them.
+    #[serde(default)]
+    pub links_added: BTreeSet<Link>,
+    /// The links taken off ([`Todo::links_added`]).
+    #[serde(default)]
+    pub links_removed: BTreeSet<Link>,
+    /// Which change of status finished it, counted up over the whole list,
+    /// so that the later of two changes is known without a clock. 0: before
+    /// anyone counted, or it was finished under another parent.
+    #[serde(default)]
+    pub finished_turn: u64,
+    /// Which change of status last opened it again by hand, in the same
+    /// count: a parent stays open over the subtasks finished before that.
+    #[serde(default)]
+    pub reopened_turn: u64,
     /// Written once, when it was made.
     #[serde(default)]
     pub creator: Creator,
@@ -289,6 +314,10 @@ impl Todo {
             completed: BTreeSet::new(),
             completed_on: None,
             links: Vec::new(),
+            links_added: BTreeSet::new(),
+            links_removed: BTreeSet::new(),
+            finished_turn: 0,
+            reopened_turn: 0,
             creator: Creator::nobody(),
             created,
         }
@@ -319,6 +348,46 @@ impl Todo {
     pub fn occurrence_date(&self) -> Option<Date> {
         self.due.or(self.scheduled)
     }
+
+    /// The slot it gets when it is put in the calendar at `start`: as long as
+    /// it should take, or half an hour when nobody said.
+    pub fn slot_at(&self, start: Zoned) -> Placed {
+        let length = self.estimate.filter(|estimate| *estimate > Duration::ZERO);
+        Placed {
+            start,
+            length: length.unwrap_or_else(|| Duration::minutes(30)),
+        }
+    }
+
+    /// Finished as of `turn`, so nobody is waited on any more.
+    pub(crate) fn finish(&mut self, status: Status, on: Option<Date>, turn: u64) {
+        self.status = status;
+        self.waiting = None;
+        self.completed_on = on;
+        self.finished_turn = turn;
+    }
+
+    /// Opened again by a person as of `turn`.
+    pub(crate) fn reopen(&mut self, turn: u64) {
+        self.status = Status::Open;
+        self.waiting = None;
+        self.completed_on = None;
+        self.reopened_turn = turn;
+    }
+
+    /// A repeating to-do that a person puts on a date is to be done on that
+    /// date, though it was done for it before.
+    pub(crate) fn ask_again(&mut self) {
+        if let Some(date) = self.occurrence_date().filter(|_| self.repeat.is_some()) {
+            self.completed.remove(&date);
+        }
+    }
+}
+
+/// `@Studio ` as `Studio`: the word of a context, however it was typed.
+pub fn context_word(raw: &str) -> &str {
+    raw.trim_end()
+        .trim_start_matches(|letter: char| letter == '@' || letter.is_whitespace())
 }
 
 /// The to-dos, kept somewhere (a Loro document carried by Drive; or a fake).
