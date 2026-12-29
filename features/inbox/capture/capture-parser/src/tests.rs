@@ -259,3 +259,151 @@ fn plain_text_stays_a_capture() {
         assert!(!read(words).is_more_than_words(), "{words}");
     }
 }
+
+// ── the audit of quick capture ──────────────────────────────────────────
+
+#[test]
+fn punctuation_after_a_mark_is_not_part_of_it() {
+    let t = read("Return the books #chore @errands, then rest");
+    assert_eq!(t.title, "Return the books, then rest");
+    assert_eq!((t.tags, t.contexts), (set(&["chore"]), set(&["errands"])));
+    let t = read("Mix #vocals. Then rest");
+    assert_eq!((t.title.as_str(), t.tags), ("Mix. Then rest", set(&["vocals"])));
+    let t = read("Mix [[Going Home]], ~30m; !high: @studio.");
+    assert_eq!(t.title, "Mix", "nothing goes on after it");
+    assert_eq!(t.projects, vec!["Going Home"]);
+    assert_eq!(t.estimate, Some(Duration::minutes(30)));
+    assert_eq!(t.priority, Some(Priority::High));
+    assert_eq!(t.contexts, set(&["studio"]));
+    let t = read("Wait, @errands, then rest");
+    assert_eq!(t.title, "Wait, then rest", "never two in a row");
+}
+
+#[test]
+fn a_date_with_punctuation_is_still_a_date() {
+    for (input, title) in [
+        ("Pay rent tomorrow.", "Pay rent"),
+        ("Pay rent tomorrow, then rest", "Pay rent, then rest"),
+        ("Tomorrow: pay rent", "pay rent"),
+        ("Pay rent by 2026-12-12!", "Pay rent"),
+        ("Pay rent by tomorrow; it is late", "Pay rent; it is late"),
+    ] {
+        let t = read(input);
+        assert_eq!((t.title.as_str(), t.due), (title, Some(day("2026-12-12"))), "{input}");
+    }
+}
+
+#[test]
+fn only_double_brackets_are_a_project() {
+    let t = read("[draft] mix the vocals tomorrow @studio");
+    assert_eq!(t.title, "[draft] mix the vocals");
+    assert_eq!(t.due, Some(day("2026-12-12")));
+    assert_eq!(t.contexts, set(&["studio"]));
+    assert_eq!(read("[ ] buy milk tomorrow").title, "[ ] buy milk");
+    assert_eq!(read("[[never closed tomorrow").due, Some(day("2026-12-12")));
+    let t = read("Mix [[One]][[Two More]] ([[plan friday]])");
+    assert_eq!(t.projects, vec!["One", "Two More"]);
+    assert_eq!((t.title.as_str(), t.due), ("Mix ([[plan friday]])", None), "a link is never a date");
+}
+
+#[test]
+fn an_estimate_too_long_for_a_number_is_words() {
+    for input in [
+        "Mix ~99999999999999999999m",
+        "Mix ~999999999999999999d",
+        "Mix ~9223372036854775807m1m",
+    ] {
+        let t = read(input);
+        assert_eq!((t.title.as_str(), t.estimate), (input, None));
+    }
+}
+
+#[test]
+fn a_plus_word_no_project_is_called_stays_in_the_title() {
+    let known = vec![(ProjectId("p1".to_string()), "Album".to_string())];
+    let now = DateTime::new(today(), TimeOfDay::MIDNIGHT);
+    let slip = parse_known("Mix +Albm vocals", now, &known);
+    assert_eq!(slip.title, "Mix +Albm vocals");
+    assert!(slip.projects.is_empty() && slip.pieces.is_empty());
+    let named = parse_known("Mix +album vocals", now, &known);
+    assert_eq!((named.title.as_str(), named.pieces.len()), ("Mix vocals", 1));
+    assert_eq!(named.projects, vec!["album"]);
+    // Read without the projects, the to-do still keeps the word.
+    for (input, title, project) in [
+        ("Mix +Albm tomorrow", "Mix +Albm", None),
+        ("Mix +album tomorrow", "Mix", Some(ProjectId("p1".to_string()))),
+        ("+Albm", "+Albm", None),
+        ("Mix [[Nowhere]]", "Mix", None),
+    ] {
+        let todo = read(input).todo("t1", Instant(0), Creator::nobody(), &known);
+        assert_eq!((todo.title.as_str(), todo.project), (title, project), "{input}");
+    }
+    let once = slip.todo("t1", Instant(0), Creator::nobody(), &known);
+    assert_eq!(once.title, "Mix +Albm vocals", "not put back twice");
+}
+
+#[test]
+fn a_short_day_name_inside_a_sentence_is_a_word() {
+    for words in [
+        "sat by the sun",
+        "Wed Ana and Tom",
+        "ask mon ami",
+        "buy sun cream",
+        "the cat sat on it",
+        "leave room for sun cream",
+        "sing Here Comes the Sun",
+    ] {
+        let t = read(words);
+        assert_eq!((t.title.as_str(), t.due), (words, None));
+    }
+}
+
+#[test]
+fn a_short_day_name_where_a_day_goes_is_one() {
+    for (input, title, due) in [
+        ("Pay rent sat", "Pay rent", "2026-12-12"),
+        ("Pay rent sat. Then rest", "Pay rent. Then rest", "2026-12-12"),
+        ("Pay rent sat #home @desk", "Pay rent", "2026-12-12"),
+        ("Pay rent on mon with Ana", "Pay rent with Ana", "2026-12-14"),
+        ("Pay rent by wed or else", "Pay rent or else", "2026-12-16"),
+        ("next sun pay rent", "pay rent", "2026-12-13"),
+        ("this sat pay rent", "pay rent", "2026-12-12"),
+        ("sat 3pm pay rent", "pay rent", "2026-12-12"),
+        ("sat morning pay rent", "pay rent", "2026-12-12"),
+        ("pay rent by this friday or else", "pay rent or else", "2026-12-18"),
+    ] {
+        let t = read(input);
+        assert_eq!((t.title.as_str(), t.due), (title, Some(day(due))), "{input}");
+    }
+    assert_eq!(read("Run every sun with Ana").repeat.unwrap().rule, "FREQ=WEEKLY;BYDAY=SU");
+}
+
+#[test]
+fn of_two_days_one_is_read_and_the_other_stays() {
+    for (input, title, due) in [
+        ("Call Ana tomorrow about friday", "Call Ana about friday", "2026-12-12"),
+        ("Tell Ana friday or monday", "Tell Ana or monday", "2026-12-18"),
+        ("Call tomorrow about next monday", "Call about next monday", "2026-12-12"),
+        // A time says which of them is meant.
+        ("Move friday call to monday 3pm", "Move friday call to", "2026-12-14"),
+        ("Call friday about tomorrow morning", "Call friday about", "2026-12-12"),
+    ] {
+        let t = read(input);
+        assert_eq!((t.title.as_str(), t.due), (title, Some(day(due))), "{input}");
+        assert_eq!(t.pieces.iter().filter(|piece| piece.kind == PieceKind::Date).count(), 1, "{input}");
+    }
+}
+
+#[test]
+fn a_connector_leaves_with_next_monday_too() {
+    assert_eq!(read("Plan for next monday").title, "Plan");
+    assert_eq!(read("Plan for the next friday").title, "Plan for the");
+}
+
+#[test]
+fn a_context_is_kept_in_one_spelling() {
+    for input in ["Sweep @home", "Sweep @home.", "Sweep @@home"] {
+        let todo = read(input).todo("t1", Instant(0), Creator::nobody(), &[]);
+        assert_eq!((todo.title.as_str(), todo.contexts), ("Sweep", set(&["home"])), "{input}");
+    }
+}

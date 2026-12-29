@@ -5,12 +5,12 @@
 //! its **start**: it gives what it found with the text left after it, or none.
 //! It knows nothing of the words before it, nor of who asks.
 
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 
 use crate::{Piece, PieceKind};
 
-/// What people write directly after a date or a time that is not part of it
-/// (`tomorrow,` `3pm:`).
+/// What people write directly after a date, a time or a mark that is not part
+/// of it (`tomorrow,` `3pm:` `@home.`).
 pub(crate) const PUNCTUATION: [char; 6] = [',', ';', ':', '.', '!', '?'];
 
 /// More words than any phrase has, so that looking ahead from every word stays
@@ -41,8 +41,9 @@ impl<'a> Token<'a> {
 pub(crate) struct Words<'a> {
     source: &'a str,
     tokens: Vec<Token<'a>>,
-    /// Beside each word: whether a pass has read it.
-    read: Vec<bool>,
+    /// Beside each word a pass has read: as what, and up to which byte. The
+    /// rest of it is punctuation.
+    read: Vec<Option<(PieceKind, usize)>>,
     pieces: Vec<Piece>,
 }
 
@@ -51,7 +52,7 @@ impl<'a> Words<'a> {
         let tokens = tokenize(source);
         Words {
             source,
-            read: vec![false; tokens.len()],
+            read: vec![None; tokens.len()],
             tokens,
             pieces: Vec::new(),
         }
@@ -75,7 +76,7 @@ impl<'a> Words<'a> {
     /// never reaches across one, so no two pieces overlap.
     pub(crate) fn unread_from(&self, index: usize) -> &[Token<'a>] {
         let ahead = self.read.iter().skip(index).take(LONGEST_PHRASE);
-        let unread = ahead.take_while(|read| !**read).count();
+        let unread = ahead.take_while(|read| read.is_none()).count();
         self.tokens.get(index..index + unread).unwrap_or_default()
     }
 
@@ -96,14 +97,39 @@ impl<'a> Words<'a> {
         connectors.iter().any(|connector| word.is(connector)).then_some(before)
     }
 
+    /// Whether the word at `index` was read as a `kind`.
+    pub(crate) fn is_read_as(&self, index: usize, kind: PieceKind) -> bool {
+        self.read.get(index).copied().flatten().is_some_and(|(read, _)| read == kind)
+    }
+
+    /// The last word before `index` that nothing has read.
+    pub(crate) fn unread_before(&self, index: usize) -> Option<usize> {
+        self.read.get(..index)?.iter().rposition(Option::is_none)
+    }
+
+    /// Whether no word of the title is left in the sentence after `index`.
+    pub(crate) fn ends_sentence(&self, index: usize) -> bool {
+        let mut last = index;
+        while let Some(word) = self.get(last) {
+            if word.text.ends_with(['.', '!', '?']) {
+                return true;
+            }
+            last += 1;
+            if !self.unread_from(last).is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The words from `first` up to the byte `to` were read, as one piece.
     pub(crate) fn read_to(&mut self, kind: PieceKind, first: usize, to: usize) {
         let Some(from) = self.get(first).map(|word| word.from) else {
             return;
         };
         let ahead = self.read.iter_mut().zip(&self.tokens).skip(first);
-        for (read, _) in ahead.take_while(|(_, word)| word.from < to) {
-            *read = true;
+        for (read, word) in ahead.take_while(|(_, word)| word.from < to) {
+            *read = Some((kind, to.min(word.to)));
         }
         self.pieces.push(Piece { kind, from, to });
     }
@@ -114,6 +140,37 @@ impl<'a> Words<'a> {
         if let Some(word) = self.get(last) {
             self.read_to(kind, first, word.from + word.bare().len());
         }
+    }
+
+    /// The word at `index` leaves the title with something read further on: it
+    /// is no piece of its own.
+    pub(crate) fn leave_out(&mut self, index: usize, kind: PieceKind) {
+        if let (Some(read), Some(word)) = (self.read.get_mut(index), self.tokens.get(index)) {
+            *read = Some((kind, word.to));
+        }
+    }
+
+    /// The words nothing read, one space between them. Punctuation after
+    /// something read goes to the word before it when the sentence goes on:
+    /// "Return the books @errands, then rest" is "Return the books, then rest".
+    pub(crate) fn title(&self) -> String {
+        let mut title = String::new();
+        let mut punctuation = "";
+        for (word, read) in self.tokens.iter().zip(&self.read) {
+            if let Some((_, end)) = read {
+                punctuation = &self.source[*end..word.to];
+                continue;
+            }
+            if !title.is_empty() {
+                if !title.ends_with(PUNCTUATION) {
+                    title.push_str(punctuation);
+                }
+                title.push(' ');
+            }
+            title.push_str(word.text);
+            punctuation = "";
+        }
+        title
     }
 
     /// What was read, in the order it stands in the input.
@@ -141,13 +198,25 @@ fn tokenize(source: &str) -> Vec<Token<'_>> {
     out
 }
 
-/// How long the token `text` starts with is: to the next space, or to its
-/// `]]` when it starts with a bracket.
+/// How long the token `text` starts with is: to the next space, except that a
+/// link opened in it goes on to its `]]`, spaces and all.
 fn token_length(text: &str) -> usize {
-    if text.starts_with('[') {
-        return text.find("]]").map_or(text.len(), |close| close + 2);
-    }
-    text.find(char::is_whitespace).unwrap_or(text.len())
+    let space = text.find(char::is_whitespace).unwrap_or(text.len());
+    let Some(open) = text[..space].find("[[") else {
+        return space;
+    };
+    let Some(link) = text[open..].find("]]") else {
+        return space;
+    };
+    let close = open + link + 2;
+    let rest = &text[close..];
+    let after = if open == 0 {
+        // Only its punctuation, so that `[[One]][[Two]]` is two projects.
+        rest.trim_start_matches(PUNCTUATION)
+    } else {
+        rest.trim_start_matches(|c: char| !c.is_whitespace())
+    };
+    text.len() - after.len()
 }
 
 // ── reading from a text's start ─────────────────────────────────────────

@@ -14,20 +14,26 @@
 //!
 //! What it extracts, in this order:
 //!
-//! 1. **Recurrence first** (`daily`, `every other friday`, `every 3 days`,
-//!    `every weekday`), so `every monday` swallows `monday` before a date
-//!    rule reads it as a due date: a repeating to-do that silently became a
-//!    one-off was the bug this ordering prevents.
-//! 2. `next <day>`.
-//! 3. **Times**, before the days they stand beside, because a part of the day
+//! 1. **Recurrence first** (`daily`, `every other friday`, `monthly on the
+//!    1st`; the list is in `repeat`), so `every monday` swallows `monday`
+//!    before a date rule reads it as a due date: a repeating to-do that
+//!    silently became a one-off was the bug this ordering prevents. Then the
+//!    `until friday` that ends it.
+//! 2. **Times**, before the days they stand beside, because a part of the day
 //!    is told by the day word next to it: `tonight`, `this evening`, the
 //!    `morning` of `tomorrow morning`; then the first clock time or from-to
 //!    range (`3pm`, `15:00`, `at 3`, `3-4pm`); then the first length
 //!    (`for 45 min`, or `1h` beside a time). The rules are in `clock` and
 //!    `length`. A second time stays in the title.
-//! 4. Each word left: `#tag`, `@context`, `[[Project]]`, `+project`,
-//!    `!priority`, `~estimate`, a date word or `YYYY-MM-DD`.
-//! 5. What is left is the title.
+//! 3. Each word with a sigil: `#tag`, `@context`, `[[Project]]`, `+project`,
+//!    `!priority`, `~estimate`.
+//! 4. **The day**: `next <day>`, `this <weekday>`, a date word or
+//!    `YYYY-MM-DD`. It is the one beside the time ("move friday's call to
+//!    monday 3pm"), else the first; a second stays in the title. A short name
+//!    is often a word (`sat by the sun`), so where it can stand is narrower,
+//!    see `is_meant_as_a_day`.
+//! 5. What is left is the title. Punctuation after something read stays only
+//!    where the sentence goes on.
 //!
 //! Every phrase read is also a [`Piece`]: where it stood in the input, for a
 //! screen that marks it there.
@@ -38,6 +44,7 @@ extern crate alloc;
 
 use alloc::{
     collections::BTreeSet,
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -127,6 +134,9 @@ pub struct Phrase {
     pub first: Date,
 }
 
+/// What a draft with no words left is called.
+const UNTITLED: &str = "Untitled task";
+
 /// Read `input` on `today`, whatever the time: a time with no day is today's.
 pub fn parse(input: &str, today: Date) -> Draft {
     parse_at(input, DateTime::new(today, TimeOfDay::MIDNIGHT))
@@ -135,10 +145,20 @@ pub fn parse(input: &str, today: Date) -> Draft {
 /// Like [`parse`], with the wall clock now: a time with no day is today, or
 /// tomorrow if that time has passed.
 pub fn parse_at(input: &str, now: DateTime) -> Draft {
+    draft(input, now, None)
+}
+
+/// Like [`parse_at`], for whoever has the projects there are: a `+word` that
+/// names none of them is a word of the title and no piece, so a slip of the
+/// finger shows and nothing typed is lost.
+pub fn parse_known(input: &str, now: DateTime, known: &[(ProjectId, String)]) -> Draft {
+    draft(input, now, Some(known))
+}
+
+fn draft(input: &str, now: DateTime, known: Option<&[(ProjectId, String)]>) -> Draft {
     let today = now.date;
     let mut words = Words::new(input);
     let mut repeat = read_repeat(&mut words, today);
-    let next_day = read_next_day(&mut words, today);
     let times = read_times(&mut words, today);
     let mut draft = Draft {
         at: times.at.map(|at| at.time),
@@ -146,9 +166,9 @@ pub fn parse_at(input: &str, now: DateTime) -> Draft {
         range: times.is_range,
         ..Draft::default()
     };
-    draft.title = read_marks(&mut words, today, &mut draft);
+    read_marks(&mut words, known, &mut draft);
     // A date typed always wins over the start a recurrence implies.
-    let named = draft.due.or(next_day).or(times.is_today.then_some(today));
+    let named = read_day(&mut words, today).or(times.is_today.then_some(today));
     let first = repeat.as_ref().map(|phrase| phrase.first);
     draft.due = match times.at {
         Some(at) => Some(day_of(at, named, repeat.as_ref(), now)),
@@ -162,6 +182,10 @@ pub fn parse_at(input: &str, now: DateTime) -> Draft {
         draft.estimate = draft.estimate.or(draft.length);
     }
     draft.repeat = repeat;
+    draft.title = Some(words.title().trim())
+        .filter(|title| !title.is_empty())
+        .unwrap_or(UNTITLED)
+        .to_string();
     draft.pieces = words.into_pieces();
     draft
 }
@@ -169,9 +193,9 @@ pub fn parse_at(input: &str, now: DateTime) -> Draft {
 impl Draft {
     /// The to-do these words describe: open, with what was read. The project
     /// is the first named one `known` has (case-insensitive), see
-    /// [`infer_project`].
+    /// [`infer_project`]; a `+word` that names none is put back in the title.
     pub fn todo(&self, id: &str, created: Instant, creator: Creator, known: &[(ProjectId, String)]) -> Todo {
-        let mut todo = Todo::new(id, &self.title, created);
+        let mut todo = Todo::new(id, &self.title_with_unknown(known), created);
         todo.priority = self.priority.unwrap_or_default();
         todo.due = self.due;
         todo.estimate = self.estimate;
@@ -211,6 +235,22 @@ impl Draft {
             || self.length.is_some()
     }
 
+    /// The title, with every `+word` that no project in `known` is called. In
+    /// its own place when [`parse_known`] read the words; at the end when they
+    /// were read without knowing the projects.
+    fn title_with_unknown(&self, known: &[(ProjectId, String)]) -> String {
+        let typed = self.pieces.iter().filter(|piece| piece.kind == PieceKind::Project);
+        let unknown = typed
+            .zip(&self.projects)
+            // One byte more than the name: a `+`, where `[[…]]` has four.
+            .filter(|(piece, name)| piece.to - piece.from == name.len() + 1)
+            .filter(|(_, name)| project_called(name, known).is_none())
+            .map(|(_, name)| format!("+{name}"));
+        let title = Some(self.title.clone()).filter(|title| title != UNTITLED);
+        let words: Vec<String> = title.into_iter().chain(unknown).collect();
+        if words.is_empty() { self.title.clone() } else { words.join(" ") }
+    }
+
     /// Keep what one mark says.
     fn note(&mut self, mark: Mark<'_>) -> PieceKind {
         match mark {
@@ -240,41 +280,39 @@ impl Draft {
 
 /// The first named project that `known` has, by name, ignoring case.
 pub fn infer_project(names: &[String], known: &[(ProjectId, String)]) -> Option<ProjectId> {
-    names.iter().find_map(|name| {
-        known
-            .iter()
-            .find(|(_, title)| title.eq_ignore_ascii_case(name.trim()))
-            .map(|(id, _)| id.clone())
-    })
+    names.iter().find_map(|name| project_called(name, known).cloned())
 }
 
-/// `30m`, `1h`, `1h30m`, `2d`.
+fn project_called<'a>(name: &str, known: &'a [(ProjectId, String)]) -> Option<&'a ProjectId> {
+    known
+        .iter()
+        .find(|(_, title)| title.eq_ignore_ascii_case(name.trim()))
+        .map(|(id, _)| id)
+}
+
+/// `30m`, `1h`, `1h30m`, `2d`. None for more than a number can hold.
 fn estimate(text: &str) -> Option<Duration> {
     let mut seconds = 0_i64;
-    let mut number = String::new();
-    let mut any = false;
-    for character in text.chars() {
-        if character.is_ascii_digit() {
-            number.push(character);
-            continue;
-        }
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (number, after) = words::digits(rest);
+        let mut characters = after.chars();
+        let unit = match characters.next()?.to_ascii_lowercase() {
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            _ => return None,
+        };
         let amount: i64 = number.parse().ok()?;
-        number.clear();
-        seconds += amount
-            * match character.to_ascii_lowercase() {
-                'm' => 60,
-                'h' => 3600,
-                'd' => 86_400,
-                _ => return None,
-            };
-        any = true;
+        seconds = seconds.checked_add(amount.checked_mul(unit)?)?;
+        rest = characters.as_str();
     }
-    (any && number.is_empty() && seconds > 0).then(|| Duration::seconds(seconds))
+    (seconds > 0).then(|| Duration::seconds(seconds))
 }
 
 // ── one word ────────────────────────────────────────────────────────────
 
-/// What a word with a sigil says.
+/// What a word with a sigil says. Names are without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark<'a> {
     Tag(&'a str),
@@ -293,7 +331,9 @@ fn mark(word: &str) -> Option<Mark<'_>> {
     let name = characters.as_str();
     match sigil {
         '#' => (!name.is_empty() && !name.chars().all(|c| c.is_ascii_digit())).then_some(Mark::Tag(name)),
-        '@' => (!name.is_empty()).then_some(Mark::Context(name)),
+        '@' => Some(name.trim_start_matches('@'))
+            .filter(|name| !name.is_empty())
+            .map(Mark::Context),
         '+' => name.starts_with(char::is_alphabetic).then_some(Mark::Project(name)),
         '!' => Priority::parse(name).map(Mark::Priority),
         '~' => estimate(name).map(Mark::Estimate),
@@ -321,25 +361,29 @@ fn is_day_name(word: &str) -> bool {
 
 // ── the passes, in the order they run ───────────────────────────────────
 
-/// The first repeat. A second stays in the title.
+/// The first repeat, and its end when one is said. A second stays in the title.
 fn read_repeat(words: &mut Words<'_>, today: Date) -> Option<Phrase> {
-    words.indices().find_map(|index| {
+    let mut phrase = words.indices().find_map(|index| {
         let (phrase, bytes) = repeat::read(words.text_from(index), today)?;
         let word = words.get(index)?;
         words.read_to(PieceKind::Repeat, index, word.from + bytes);
         Some(phrase)
-    })
+    })?;
+    if let Some(last) = read_until(words, phrase.first, today) {
+        let last = last.to_string().replace('-', "");
+        phrase.rule = format!("{};UNTIL={last}", phrase.rule);
+    }
+    Some(phrase)
 }
 
-/// `next monday`: both words leave the title.
-fn read_next_day(words: &mut Words<'_>, today: Date) -> Option<Date> {
+/// `until friday`, beside a repeat its last day. An end before its `first` day
+/// would leave nothing to repeat, so that is left for the passes after.
+fn read_until(words: &mut Words<'_>, first: Date, today: Date) -> Option<Date> {
     words.indices().find_map(|index| {
-        let [next, day, ..] = words.unread_from(index) else {
-            return None;
-        };
-        let date = date_token(day.bare(), today).filter(|_| next.is("next"))?;
-        words.read_words(PieceKind::Date, index, index + 1);
-        Some(date)
+        words.unread_from(index).first().filter(|word| word.is("until"))?;
+        let day = day_phrase(words, index + 1, today).filter(|day| day.date >= first)?;
+        words.read_words(PieceKind::Repeat, index, day.last);
+        Some(day.date)
     })
 }
 
@@ -454,7 +498,8 @@ fn hour_after_at(words: &Words<'_>, index: usize, setting: Setting, today: Date)
 /// Whether a word has a capital that makes it a name or a unit. A day has one
 /// too (`at 3 Friday`) and is neither.
 fn has_capital(word: &Token<'_>, today: Date) -> bool {
-    word.text.starts_with(char::is_alphabetic) && word.text.chars().any(char::is_uppercase) && date_token(word.bare(), today).is_none()
+    let is_day = word.is("next") || word.is("this") || date_token(word.bare(), today).is_some();
+    word.text.starts_with(char::is_alphabetic) && word.text.chars().any(char::is_uppercase) && !is_day
 }
 
 /// The first length: any after `for`, or beside a time also a plain `1h`.
@@ -472,43 +517,109 @@ fn read_length(words: &mut Words<'_>, at: Option<At>) -> Option<Duration> {
     })
 }
 
-/// Read each word no phrase took: a mark, a day, or else a word of the title,
-/// which is what this gives.
-fn read_marks(words: &mut Words<'_>, today: Date, draft: &mut Draft) -> String {
-    let mut title: Vec<usize> = Vec::new();
+/// Every word with a sigil that no phrase took.
+fn read_marks(words: &mut Words<'_>, known: Option<&[(ProjectId, String)]>, draft: &mut Draft) {
     for index in words.indices() {
         let Some(word) = words.unread_from(index).first().copied() else {
             continue;
         };
-        if let Some(mark) = mark(word.text) {
-            words.read_to(draft.note(mark), index, word.to);
-        } else if let Some(date) = date_token(word.bare(), today) {
-            draft.due = Some(date);
-            let first = leave_with_connector(words, &mut title, index);
-            words.read_words(PieceKind::Date, first, index);
-        } else {
-            title.push(index);
+        let is_unknown = |name: &str| known.is_some_and(|known| project_called(name, known).is_none());
+        if word.bare().strip_prefix('+').is_some_and(is_unknown) {
+            continue;
+        }
+        if let Some(mark) = mark(word.bare()) {
+            words.read_words(draft.note(mark), index, index);
         }
     }
-    let title: Vec<&str> = title.iter().filter_map(|index| words.get(*index)).map(|word| word.text).collect();
-    let title = title.join(" ");
-    if title.trim().is_empty() {
-        "Untitled task".to_string()
-    } else {
-        title.trim().to_string()
+}
+
+/// A day among the words, and which of them say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Day {
+    date: Date,
+    first: usize,
+    last: usize,
+}
+
+/// The one day the words name: the one a time stands by, else the first. Any
+/// other stays in the title.
+fn read_day(words: &mut Words<'_>, today: Date) -> Option<Date> {
+    let days: Vec<Day> = words
+        .indices()
+        .filter_map(|index| day_phrase(words, index, today))
+        .filter(|day| day.first < day.last || is_meant_as_a_day(words, day.first))
+        .collect();
+    let timed = days.iter().find(|day| stands_by_a_time(words, day.first, day.last));
+    let day = *timed.or(days.first())?;
+    let first = leave_with_connector(words, day.first);
+    words.read_words(PieceKind::Date, first, day.last);
+    Some(day.date)
+}
+
+/// The day whose words start at `index`: `next monday`, `this friday`,
+/// `tomorrow`, `2026-12-14`.
+fn day_phrase(words: &Words<'_>, index: usize, today: Date) -> Option<Day> {
+    let ahead = words.unread_from(index);
+    let word = ahead.first()?;
+    let next = ahead.get(1).map(Token::bare).filter(|next| {
+        let is_weekday = Weekday::from_word(next).is_some();
+        word.is("next") || (word.is("this") && is_weekday)
+    });
+    if let Some(date) = next.and_then(|next| date_token(next, today)) {
+        return Some(Day {
+            date,
+            first: index,
+            last: index + 1,
+        });
     }
+    let date = date_token(word.bare(), today)?;
+    Some(Day {
+        date,
+        first: index,
+        last: index,
+    })
+}
+
+/// Whether the day word at `index` is one. A short name (`sat`, `sun`, `wed`,
+/// `mon`) is as often a word or a name, so it is a day only after `on` or
+/// `by`, beside a time, or at the end of the sentence; there not after an
+/// article, or "sat by the sun" would be due on Sunday.
+fn is_meant_as_a_day(words: &Words<'_>, index: usize) -> bool {
+    let is_short = words
+        .get(index)
+        .is_some_and(|word| Weekday::from_word(word.bare()).is_some() && word.bare().len() < "monday".len());
+    let follows = |before: &[&str]| words.before(index).is_some_and(|word| before.iter().any(|it| word.is(it)));
+    !is_short
+        || follows(&["on", "by"])
+        || stands_by_a_time(words, index, index)
+        || (words.ends_sentence(index) && !follows(&["the", "a", "an"]))
+}
+
+/// Whether a time stands right beside the day from `first` to `last`: `sat
+/// 3pm`, `sat night`, `3pm sat`. Not one that says its own day, like `tonight`.
+fn stands_by_a_time(words: &Words<'_>, first: usize, last: usize) -> bool {
+    let time_at = |index: usize| words.get(index).filter(|_| words.is_read_as(index, PieceKind::Time));
+    let is_tonight = |word: &Token<'_>| word.bare().eq_ignore_ascii_case("tonight");
+    let before = first.checked_sub(1).and_then(time_at);
+    let after = time_at(last + 1);
+    before.is_some_and(|word| !is_tonight(&word) && clock::part_of_day(word.bare()).is_none())
+        || after.is_some_and(|word| !is_tonight(&word) && !word.is("this"))
 }
 
 /// "Book the booth for Friday" -> "Book the booth": the connector before the
 /// date at `index` leaves the title. Gives where the date's piece starts.
-fn leave_with_connector(words: &Words<'_>, title: &mut Vec<usize>, index: usize) -> usize {
+fn leave_with_connector(words: &mut Words<'_>, index: usize) -> usize {
     let is_connector = |word: Token<'_>| DATE_CONNECTORS.iter().any(|connector| word.is(connector));
-    let Some(before) = title.last().copied().filter(|at| words.get(*at).is_some_and(is_connector)) else {
-        return index;
-    };
-    title.pop();
-    // Something else read in between ("for @studio friday") is its own piece.
-    if before + 1 == index { before } else { index }
+    let connector = words.unread_before(index).filter(|at| words.get(*at).is_some_and(is_connector));
+    match connector {
+        Some(before) if before + 1 == index => before,
+        // Something else read in between ("for @studio friday") is its own piece.
+        Some(before) => {
+            words.leave_out(before, PieceKind::Date);
+            index
+        }
+        None => index,
+    }
 }
 
 // ── days ────────────────────────────────────────────────────────────────

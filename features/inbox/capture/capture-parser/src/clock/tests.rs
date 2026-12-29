@@ -107,7 +107,8 @@ fn a_number_that_belongs_to_a_name_is_no_hour() {
     check(&[
         // A day has a capital too, and a full stop ends what the number is of.
         ("call at 3 Friday", "call", "2026-12-18 15:00 -"),
-        ("Call at 3. Bring Sam", "Call Bring Sam", "2026-12-11 15:00 -"),
+        ("call at 3 Next Monday", "call", "2026-12-14 15:00 -"),
+        ("Call at 3. Bring Sam", "Call. Bring Sam", "2026-12-11 15:00 -"),
         ("call at 3 #Band", "call", "2026-12-11 15:00 -"),
         ("call at 3 about the mix", "call about the mix", "2026-12-11 15:00 -"),
     ]);
@@ -146,7 +147,7 @@ fn punctuation_after_a_date_or_a_time_belongs_to_neither() {
         ("meet at 3 p.m.!", "meet", "2026-12-11 15:00 -"),
         ("tomorrow, call Ana", "call Ana", "2026-12-12 - -"),
         ("call Ana friday.", "call Ana", "2026-12-18 - -"),
-        ("call Ana by 2026-12-14; urgent", "call Ana urgent", "2026-12-14 - -"),
+        ("call Ana by 2026-12-14; urgent", "call Ana; urgent", "2026-12-14 - -"),
         ("is it at noon?", "is it", "2026-12-11 12:00 -"),
     ]);
     let read = read("tomorrow, 3pm: call Ana").pieces;
@@ -493,7 +494,7 @@ const SHAPES: [&str; 62] = [
     "this",
     "this evening",
     "tomorrow",
-    "tomorrow tomorrow at 3pm",
+    "[ ] tomorrow at 3pm",
     "9999-12-31 at midnight",
     "🥁",
     "🥁 3pm 🥁",
