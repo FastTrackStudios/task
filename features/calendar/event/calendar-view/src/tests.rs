@@ -6,11 +6,12 @@ use std::sync::Arc;
 use event::{AppLink, Color, Event, EventAction, Events as _, Recurrence};
 use event_fake::MemoryEvents;
 use kit::{Device, KitProvider};
-use time::{Instant, When, Zone, Zoned};
+use time::{Instant, When, Zoned};
 use todo::{Placed, Todo, TodoAction, Todos as _};
 use todo_fake::MemoryTodos;
 
 use super::*;
+use crate::plan::move_action;
 
 const NOW: &str = "2026-12-11T10:15:00Z";
 
@@ -114,8 +115,8 @@ fn the_planner_names_free_time_and_now() {
         timed("2026-12-11T14:00:00Z", "2026-12-11T15:00:00Z"),
     ));
     let html = render(&fakes, View::Planner, vec![]);
-    assert!(html.contains("Now 10:15 AM"), "{html}");
-    assert!(html.contains("free"), "{html}");
+    assert!(html.contains("data-testid=\"now\"") && html.contains("10:15 AM"), "{html}");
+    assert!(html.contains("New event at 9:30 AM"), "the gap is a button: {html}");
     assert!(html.find("Standup") < html.find("Mix session"));
 }
 
@@ -272,23 +273,136 @@ fn moving_this_and_following_splits_the_series() {
 }
 
 #[test]
-fn dropping_a_todo_on_the_grid_places_it_and_it_appears() {
+fn dropping_a_todo_on_the_grid_places_it_and_undo_puts_it_back() {
     let fakes = Fakes::new();
     let mut todo = Todo::new("t", "Master the single", at(NOW));
     todo.due = Some(day("2026-12-11"));
+    todo.estimate = Some(time::Duration::minutes(45));
     fakes.todos.execute(TodoAction::Add { todo }).expect("added");
     let env = environment();
+    let look = || shown(&Calendar::new(), &fakes.todos.list(), &[], View::Day, day("2026-12-11"), &env);
+    let waiting = look().tray;
     assert_eq!(
-        shown(&Calendar::new(), &fakes.todos.list(), &[], View::Day, day("2026-12-11"), &env)
-            .tray
-            .len(),
-        1,
-        "waiting to be placed"
+        waiting,
+        [ToPlace {
+            id: "t".into(),
+            title: "Master the single".into(),
+            minutes: 45,
+            late: false
+        }]
     );
-    let action = place_todo("t", day("2026-12-11"), 15 * 60, item::DEFAULT_PLACED, &env.zone(), &env).expect("a place");
-    fakes.todos.execute(action).expect("placed");
-    let after = shown(&Calendar::new(), &fakes.todos.list(), &[], View::Day, day("2026-12-11"), &env);
+    let action = place_todo("t", day("2026-12-11"), 15 * 60, 15 * 60 + 45, &env.zone(), &env).expect("a place");
+    let undo = carry_out(&fakes.services(), vec![EditOf::Todo(action)]).expect("placed");
+    let after = look();
     assert!(after.tray.is_empty());
-    assert_eq!((after.items[0].start.minute, after.items[0].minutes()), (15 * 60, 30));
-    let _ = Zone::utc();
+    assert_eq!((after.items[0].start.minute, after.items[0].minutes()), (15 * 60, 45));
+    undo.run();
+    assert_eq!(look().tray, waiting);
+}
+
+#[test]
+fn the_longest_overdue_is_first_to_be_placed() {
+    let fakes = Fakes::new();
+    for (id, due) in [("a", "2026-12-11"), ("b", "2026-12-01"), ("c", "2026-12-09"), ("d", "2026-12-20")] {
+        let mut todo = Todo::new(id, id, at(NOW));
+        todo.due = Some(day(due));
+        fakes.todos.execute(TodoAction::Add { todo }).expect("added");
+    }
+    let tray = shown(
+        &Calendar::new(),
+        &fakes.todos.list(),
+        &[],
+        View::Day,
+        day("2026-12-11"),
+        &environment(),
+    )
+    .tray;
+    let order: Vec<_> = tray.iter().map(|todo| (todo.id.as_str(), todo.late)).collect();
+    assert_eq!(
+        order,
+        [("b", true), ("c", true), ("a", false)],
+        "and what is due later waits for its day"
+    );
+}
+
+#[test]
+fn a_move_of_a_whole_series_is_taken_back_whole() {
+    let fakes = Fakes::new();
+    let mut weekly = Event::new("standup", "Standup", timed("2026-12-04T09:00:00Z", "2026-12-04T09:30:00Z"));
+    weekly.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+    fakes.add(weekly);
+    let env = environment();
+    let before = fakes.events.calendar();
+    let look = |calendar: &Calendar| shown(calendar, &TodoList::new(), &[], View::Week, day("2026-12-11"), &env).items;
+    for scope in [Scope::This, Scope::ThisAndFollowing, Scope::All] {
+        let meeting = look(&before).into_iter().next().expect("this week's meeting");
+        let range = dropped(&meeting, Grab::Move, day("2026-12-10"), 14 * 60, 14 * 60 + 30);
+        let edits = moves(&meeting, range, scope, "standup-later", &before, &env.zone(), &env);
+        let undo = carry_out(&fakes.services(), edits).expect("moved");
+        let moved = look(&fakes.events.calendar());
+        assert_eq!(
+            (moved[0].start.date, moved[0].start.minute),
+            (day("2026-12-10"), 14 * 60),
+            "{scope:?}"
+        );
+        undo.run();
+        assert_eq!(fakes.events.calendar(), before, "{scope:?}");
+    }
+}
+
+#[test]
+fn a_phones_strip_knows_which_days_have_something_on() {
+    let fakes = Fakes::new();
+    fakes.add(Event::new("a", "Standup", timed("2026-12-09T09:00:00Z", "2026-12-09T09:30:00Z")));
+    let shown = shown(
+        &fakes.events.calendar(),
+        &TodoList::new(),
+        &[],
+        View::Day,
+        day("2026-12-11"),
+        &environment(),
+    );
+    assert_eq!((shown.busy, shown.items.len()), (vec![day("2026-12-09")], 0));
+}
+
+/// What `drag.js` reads is on the page: without it nothing can be picked up.
+#[test]
+fn a_block_says_what_the_page_script_needs() {
+    let fakes = Fakes::new();
+    fakes.add(Event::new(
+        "late",
+        "Load out",
+        timed("2026-12-11T23:00:00Z", "2026-12-12T01:00:00Z"),
+    ));
+    let html = render(&fakes, View::Week, vec![]);
+    for needed in [
+        "id=\"calendar-surface\"",
+        "data-scroller=",
+        "data-head=",
+        "data-page=",
+        "data-column=",
+        "data-day=\"2026-12-11\"",
+        "data-pattern=\"new\"",
+        "data-key=\"late\"",
+        // The evening of one day, and the night of the next.
+        "data-start=\"1380\"",
+        "data-end=\"1500\"",
+        "data-start=\"-60\"",
+        "data-end=\"60\"",
+    ] {
+        assert!(html.contains(needed), "{needed}: {html}");
+    }
+    let month = render(&fakes, View::Month, vec![]);
+    assert!(month.contains("data-bar=") && month.contains("data-cell="), "{month}");
+}
+
+#[test]
+fn a_full_day_of_the_month_counts_what_it_leaves_out() {
+    let fakes = Fakes::new();
+    for hour in 10..15 {
+        let (from, to) = (format!("2026-12-16T{hour}:00:00Z"), format!("2026-12-16T{hour}:30:00Z"));
+        fakes.add(Event::new(&from, "Take", timed(&from, &to)));
+    }
+    let html = render(&fakes, View::Month, vec![]);
+    assert!(html.contains("2 more on Dec 16"), "{html}");
 }

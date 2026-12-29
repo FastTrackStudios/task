@@ -60,6 +60,9 @@ pub struct Draft {
     pub end: DateTime,
     /// The rule it repeats by, as [`REPEATS`] writes it where it can.
     pub repeat: Option<String>,
+    /// Whether the day it ends was picked, and not worked out from the time:
+    /// a picked day stays when the time is set after it.
+    is_end_day_picked: bool,
 }
 
 fn later(at: DateTime, seconds: i64) -> DateTime {
@@ -118,6 +121,7 @@ impl Draft {
             start,
             end,
             repeat,
+            is_end_day_picked: false,
         }
     }
 
@@ -134,6 +138,7 @@ impl Draft {
         if date < self.start.date {
             return;
         }
+        self.is_end_day_picked = true;
         self.end.date = date;
         if !self.all_day && self.end < self.start {
             self.end = later(self.start, SHORTEST);
@@ -142,15 +147,17 @@ impl Draft {
 
     /// Move the time it ends. For an event no longer than a day the time
     /// alone says the day: 01:00, for one that starts at 22:00, is tomorrow.
+    /// A day that was picked stays, where the time leaves it after the start.
     pub fn set_end_time(&mut self, time: TimeOfDay) {
-        let date = if self.end > later(self.start, DAY) {
-            self.end.date
-        } else if time >= self.start.time {
-            self.start.date
-        } else {
-            days_later(self.start.date, 1)
-        };
-        self.end = DateTime::new(date, time).max(self.start);
+        let on_its_day = DateTime::new(self.end.date, time);
+        let keeps_day = self.is_end_day_picked || self.end > later(self.start, DAY);
+        if keeps_day && on_its_day >= self.start {
+            self.end = on_its_day;
+            return;
+        }
+        self.is_end_day_picked = false;
+        let days = i64::from(time < self.start.time);
+        self.end = DateTime::new(days_later(self.start.date, days), time).max(self.start);
     }
 
     /// Turn all day on or off. The times are kept, so off again is as before.
@@ -237,7 +244,19 @@ impl Draft {
             start: times.start,
             end: times.end,
             repeat: kept(&self.repeat, &was.repeat, &now.repeat),
+            is_end_day_picked: times.is_end_day_picked,
         }
+    }
+
+    /// These fields with a title, for an event that was left before it had
+    /// one: what was typed as its place, or first in its notes, names it.
+    fn named(mut self) -> Draft {
+        if self.title.trim().is_empty() {
+            let (place, notes) = (self.place.trim(), self.notes.trim());
+            let words = if place.is_empty() { notes.lines().next().unwrap_or_default() } else { place };
+            self.title = words.to_string();
+        }
+        self
     }
 }
 
@@ -452,10 +471,26 @@ fn scopes_from(series: &event::Event, date: Date, zones: &impl Zones) -> Vec<Sco
     }
 }
 
+/// The stored event that stands for the meeting of `series` on `date`.
+fn own_meeting<'a>(calendar: &'a Calendar, series: &EventId, date: Date) -> Option<&'a event::Event> {
+    calendar
+        .overrides_of(series)
+        .into_iter()
+        .find(|own| own.of.as_ref().is_some_and(|of| of.occurrence == date))
+}
+
 /// What `id` opens in `calendar`, as it is now, for someone in `zone`; none
 /// when it is gone: deleted, skipped, or removed on the outside calendar.
 pub fn find(calendar: &Calendar, id: &EventId, date: Option<Date>, zone: &Zone, zones: &impl Zones) -> Option<Opened> {
-    let Some(stored) = calendar.get(id) else {
+    let named = calendar.get(id);
+    // One meeting that shows without its series: another calendar can invite
+    // to just the one, and then the series is not here at all.
+    if !named.is_some_and(is_laid_out)
+        && let Some(own) = date.and_then(|date| own_meeting(calendar, id, date))
+    {
+        return own.tombstone.is_none().then(|| Opened::alone(own));
+    }
+    let Some(stored) = named else {
         // A meeting as it is laid out: `series@2026-12-11`, stored nowhere.
         let (series, date) = id.0.rsplit_once('@')?;
         let series = calendar.get(&EventId(series.to_string()))?;
@@ -478,11 +513,7 @@ pub fn find(calendar: &Calendar, id: &EventId, date: Option<Date>, zone: &Zone, 
 /// The meeting of `series` on `date`: the event of its own that stands for
 /// it, or the one the rule lays out.
 fn meeting(calendar: &Calendar, series: &event::Event, date: Date, zone: &Zone, zones: &impl Zones) -> Option<Opened> {
-    let own = calendar
-        .overrides_of(&series.id)
-        .into_iter()
-        .find(|own| own.of.as_ref().is_some_and(|of| of.occurrence == date));
-    if let Some(own) = own {
+    if let Some(own) = own_meeting(calendar, &series.id, date) {
         return own.tombstone.is_none().then(|| Opened::meeting(series, date, own.clone(), zones));
     }
     // Wide enough for that date in any zone.
@@ -556,13 +587,21 @@ impl Opened {
 
     /// Which meetings `change` can be for: none when there is nothing to
     /// save, one when there is nothing to ask. One meeting has no repeat of
-    /// its own, so a new repeat is never for just this one.
+    /// its own, so a new repeat is for all of them or from this one on, which
+    /// is not the same even on the last.
     pub fn scopes_of(&self, change: &Change) -> Vec<Scope> {
         if change.is_empty() {
             return Vec::new();
         }
-        let of_series = |scope: &Scope| change.recurrence.is_none() || *scope != Scope::This;
-        self.scopes.iter().copied().filter(of_series).collect()
+        if change.recurrence.is_none() {
+            return self.scopes.clone();
+        }
+        let first = self.series.as_ref().map(When::start_date);
+        if first.zip(self.occurrence).is_some_and(|(first, date)| first < date) {
+            vec![Scope::ThisAndFollowing, Scope::All]
+        } else {
+            vec![Scope::All]
+        }
     }
 
     /// What saving the fields `now` sends, for `scope`: none when they say
@@ -630,58 +669,69 @@ impl PartialEq for EventStore {
     }
 }
 
+/// The words of one field.
+#[derive(Clone, Copy, PartialEq)]
+struct Words {
+    text: Signal<String>,
+    /// How often they were replaced from elsewhere. The field is keyed by it,
+    /// so it is made again with the new ones, and the others keep the hand
+    /// that is typing in them.
+    epoch: Signal<u32>,
+}
+
+impl Words {
+    fn become_these(&mut self, wanted: &str) {
+        if *self.text.peek() != wanted {
+            self.text.set(wanted.to_string());
+            self.epoch += 1;
+        }
+    }
+}
+
+fn use_words(first: &str) -> Words {
+    Words {
+        text: use_signal(|| first.to_string()),
+        epoch: use_signal(|| 0),
+    }
+}
+
 /// The fields as signals, the words apart from the rest: typing redraws
 /// nothing, and nothing is written back into a field that is typed in (on a
 /// phone that lands a frame late and eats the next letter).
 #[derive(Clone, Copy, PartialEq)]
 struct Fields {
-    title: Signal<String>,
-    place: Signal<String>,
-    notes: Signal<String>,
+    title: Words,
+    place: Words,
+    notes: Words,
     /// Everything but the words, which it holds as they were at the start.
     rest: Signal<Draft>,
-    /// How often the words were replaced from elsewhere. The word fields are
-    /// keyed by it, so they are made again with the new ones.
-    epoch: Signal<u32>,
 }
 
 impl Fields {
     fn now(&self) -> Draft {
         Draft {
-            title: self.title.peek().clone(),
-            place: self.place.peek().clone(),
-            notes: self.notes.peek().clone(),
+            title: self.title.text.peek().clone(),
+            place: self.place.text.peek().clone(),
+            notes: self.notes.text.peek().clone(),
             ..self.rest.peek().clone()
         }
     }
 
     fn follow(&mut self, was: &Draft, now: &Draft) {
         let next = self.now().follow(was, now);
-        let mut replaced = false;
-        for (words, wanted) in [
-            (&mut self.title, &next.title),
-            (&mut self.place, &next.place),
-            (&mut self.notes, &next.notes),
-        ] {
-            if *words.peek() != *wanted {
-                words.set(wanted.clone());
-                replaced = true;
-            }
-        }
-        if replaced {
-            self.epoch += 1;
-        }
+        self.title.become_these(&next.title);
+        self.place.become_these(&next.place);
+        self.notes.become_these(&next.notes);
         set_if_changed(&mut self.rest, next);
     }
 }
 
 fn use_fields(first: &Draft) -> Fields {
     Fields {
-        title: use_signal(|| first.title.clone()),
-        place: use_signal(|| first.place.clone()),
-        notes: use_signal(|| first.notes.clone()),
+        title: use_words(&first.title),
+        place: use_words(&first.place),
+        notes: use_words(&first.notes),
         rest: use_signal(|| first.clone()),
-        epoch: use_signal(|| 0),
     }
 }
 
@@ -726,7 +776,7 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
     });
     let fields = use_fields(&first);
     let mut asking = use_signal(|| None::<Asked>);
-    let blank = use_memo(move || fields.title.read().trim().is_empty());
+    let blank = use_memo(move || fields.title.text.read().trim().is_empty());
 
     // Once: a second tap while the sheet is on its way out does nothing.
     let mut closed = use_signal(|| false);
@@ -746,6 +796,14 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
                 let Editing::Existing { id, date } = &editing else { return };
                 let zone = environment.zone();
                 let Some(now) = find(&calendar, id, *date, &zone, &environment) else {
+                    // Said, or the fields go from under the hands of whoever
+                    // is typing in them. What this one did itself has a toast.
+                    let title = stored.peek().as_ref().map(|was| was.event.title.clone());
+                    if let Some(title) = title
+                        && !*closed.peek()
+                    {
+                        toasts.show("Event is gone", Some(&title), None);
+                    }
                     close.call(());
                     return;
                 };
@@ -797,6 +855,24 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
             }
         })
     };
+    // Left some other way (the browser's own Back): what changed is saved
+    // here too, unless it has to be asked which meetings it is for.
+    use_drop({
+        let (store, environment) = (store.clone(), environment.clone());
+        move || {
+            if *closed.peek() {
+                return;
+            }
+            let Some(opened) = stored.peek().clone() else { return };
+            let (zone, now) = (environment.zone(), fields.now());
+            let scopes = opened.scopes_of(&opened.change(&now, &zone, &environment));
+            if let [only] = scopes.as_slice()
+                && let Some(action) = opened.edit(&now, *only, &environment.new_id(), &zone, &environment)
+            {
+                let _ = store.0.execute(action);
+            }
+        }
+    });
     // Closed by the X, Escape or a tap beside it. A new event is not written
     // by that, but what was typed can still be had.
     let dismiss = {
@@ -808,7 +884,7 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
             }
             let now = fields.now();
             if now != *first
-                && let Some(event) = now.event(&environment.new_id(), &environment.zone(), &environment)
+                && let Some(event) = now.named().event(&environment.new_id(), &environment.zone(), &environment)
             {
                 let (events, title) = (store.0.clone(), event.title.clone());
                 let undo = Undo::new(move || {
@@ -851,6 +927,27 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
             remove.call(*only);
         }
     });
+    // Back from the question to the fields. The question had the keyboard, and
+    // Escape is only heard where that is.
+    let mut panel = use_signal(|| None::<Rc<MountedData>>);
+    let unask = use_callback(move |()| {
+        asking.set(None);
+        let at = panel.peek().clone();
+        if let Some(at) = at {
+            spawn(async move {
+                let _ = at.set_focus(true).await;
+            });
+        }
+    });
+    // Escape, or a tap beside it: out of the question first, then of it all.
+    let step_out = use_callback(move |()| {
+        let is_asking = asking.peek().is_some();
+        if is_asking {
+            unask.call(());
+        } else {
+            dismiss.call(());
+        }
+    });
     let is_new = matches!(editing, Editing::New { .. });
     let done = use_callback(move |()| {
         if is_new {
@@ -868,10 +965,10 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
     rsx! {
         div {
             class: "fixed inset-0 z-50 bg-black/55 supports-[backdrop-filter]:backdrop-blur-[2px]",
-            onclick: move |_| dismiss.call(()),
+            onclick: move |_| step_out.call(()),
         }
         // What the keyboard leaves of the screen; the sheet stands at its foot.
-        div { class: "pointer-events-none fixed inset-x-0 top-[var(--vv-top,0px)] z-50 flex h-[var(--vv-h,100dvh)] flex-col justify-end pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] md:inset-x-auto md:inset-y-0 md:right-0 md:h-auto md:w-[24rem] md:pt-0",
+        div { class: "pointer-events-none fixed inset-x-0 top-[var(--vv-top,0px)] z-50 flex h-[var(--vv-h,100dvh)] flex-col justify-end pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] md:inset-x-auto md:right-0 md:w-[24rem] md:pt-0",
             div {
                 class: "pointer-events-auto relative flex max-h-full min-h-0 flex-col overflow-hidden rounded-t-[30px] bg-popover text-foreground shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:h-full md:rounded-none md:rounded-l-[24px]",
                 role: "dialog",
@@ -881,6 +978,7 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
                 tabindex: "-1",
                 // So Escape is heard here; a new event's title takes it instead.
                 onmounted: move |mounted: Event<MountedData>| {
+                    panel.set(Some(mounted.data()));
                     if !is_new {
                         spawn(async move {
                             let _ = mounted.data().set_focus(true).await;
@@ -892,12 +990,7 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
                     // The calendar's own keys are not for what is typed here.
                     event.stop_propagation();
                     if event.key() == Key::Named(NamedKey::Escape) {
-                        let back = asking.peek().is_some();
-                        if back {
-                            asking.set(None);
-                        } else {
-                            dismiss.call(());
-                        }
+                        step_out.call(());
                     }
                 },
                 div { class: "mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-foreground/20 md:hidden" }
@@ -913,20 +1006,20 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
                     }
                     Rows { fields, opened, on_delete: ask_remove }
                 }
-                if let Some(asked) = asking() {
+                if let Some(Asked { deleting, scopes }) = asking() {
                     Question {
-                        deleting: asked.deleting,
-                        scopes: asked.scopes,
+                        deleting,
+                        scopes,
                         on_choose: move |scope: Scope| {
                             asking.set(None);
-                            if asked.deleting {
+                            if deleting {
                                 remove.call(scope);
                             } else {
                                 save.call(scope);
                             }
                         },
                         on_discard: close,
-                        on_back: move |()| asking.set(None),
+                        on_back: unask,
                     }
                 }
             }
@@ -937,8 +1030,8 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
 /// The title, as the sheet's heading, with the button that ends it.
 #[component]
 fn TitleRow(fields: Fields, is_new: bool, disabled: bool, on_done: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
-    let mut title = fields.title;
-    let epoch = *fields.epoch.read();
+    let mut title = fields.title.text;
+    let epoch = *fields.title.epoch.read();
     let words = title.peek().clone();
     rsx! {
         div { class: HEADER,
@@ -985,9 +1078,9 @@ fn TitleRow(fields: Fields, is_new: bool, disabled: bool, on_done: EventHandler<
 /// Everything under the title: when, colour, place and notes, and Delete.
 #[component]
 fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> Element {
-    let (mut rest, mut place, mut notes) = (fields.rest, fields.place, fields.notes);
+    let (mut rest, mut place, mut notes) = (fields.rest, fields.place.text, fields.notes.text);
     let draft = rest.read().clone();
-    let epoch = *fields.epoch.read();
+    let (place_epoch, notes_epoch) = (*fields.place.epoch.read(), *fields.notes.epoch.read());
     let (place_words, notes_words) = (place.peek().clone(), notes.peek().clone());
     let environment = use_environment();
     let own_rule = opened
@@ -1030,7 +1123,7 @@ fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> 
                 ColorRow { picked: draft.color, on_pick: move |color: Color| rest.with_mut(|draft| draft.color = color) }
             }
             SheetGroup {
-                for epoch in [epoch] {
+                for epoch in [place_epoch] {
                     input {
                         key: "{epoch}",
                         r#type: "text",
@@ -1041,7 +1134,7 @@ fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> 
                         oninput: move |event| place.set(event.value()),
                     }
                 }
-                for epoch in [epoch] {
+                for epoch in [notes_epoch] {
                     textarea {
                         key: "{epoch}",
                         class: "block min-h-24 w-full resize-none bg-transparent px-4 py-3.5 text-[16px] leading-6 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground",
@@ -1400,6 +1493,21 @@ mod tests {
     }
 
     #[test]
+    fn a_day_that_was_picked_stays_when_the_time_is_set() {
+        let mut draft = drafted(timed("2026-12-11T10:00:00Z", "2026-12-11T11:00:00Z"));
+        draft.set_end_date(day("2026-12-12"));
+        for time in ["01:00", "12:00", "09:00"] {
+            draft.set_end_time(clock(time));
+            assert_eq!(draft.end, DateTime::new(day("2026-12-12"), clock(time)));
+        }
+        draft.set_end_date(day("2026-12-11"));
+        draft.set_end_time(clock("01:00"));
+        assert_eq!(draft.end, on("2026-12-12 01:00"), "on the day picked it would end before it starts");
+        draft.set_end_time(clock("11:00"));
+        assert_eq!(draft.end, on("2026-12-11 11:00"), "and then the time says the day again");
+    }
+
+    #[test]
     fn all_day_covers_its_last_day() {
         let trip = When::AllDay {
             first: day("2026-12-11"),
@@ -1505,6 +1613,24 @@ mod tests {
         assert_eq!((made.id.0.as_str(), made.title.as_str()), ("id", "Dinner with Ana"));
         assert_eq!((made.color, made.recurrence), (Color::Danger, Some(Recurrence::new("FREQ=WEEKLY"))));
         assert_eq!(made.when, timed("2026-12-11T18:00:00Z", "2026-12-11T19:00:00Z"));
+    }
+
+    #[test]
+    fn an_event_left_without_a_title_is_named_by_what_was_typed() {
+        let bare = drafted(timed("2026-12-11T18:00:00Z", "2026-12-11T19:00:00Z"));
+        let title = |title: &str, place: &str, notes: &str| {
+            let draft = Draft {
+                title: title.into(),
+                place: place.into(),
+                notes: notes.into(),
+                ..bare.clone()
+            };
+            draft.named().title
+        };
+        assert_eq!(title("Dinner", "Home", "Wine"), "Dinner");
+        assert_eq!(title(" ", " Home ", "Wine"), "Home");
+        assert_eq!(title("", "", "\nWine\nBread"), "Wine");
+        assert_eq!(title("", " ", " "), "", "nothing was typed, so nothing is kept");
     }
 
     #[test]
@@ -1628,6 +1754,15 @@ mod tests {
             [Scope::ThisAndFollowing, Scope::All],
             "one meeting has no repeat of its own"
         );
+        for (date, wanted) in [
+            ("2026-12-04", vec![Scope::All]),
+            ("2026-12-18", vec![Scope::ThisAndFollowing, Scope::All]),
+        ] {
+            let opened = open(&calendar, "standup", Some(date)).expect("a meeting");
+            let mut draft = draft_of(&opened);
+            draft.repeat = Some("FREQ=DAILY".into());
+            assert_eq!(opened.scopes_of(&change_of(&opened, &draft)), wanted, "a new repeat from {date}");
+        }
     }
 
     #[test]
@@ -1776,6 +1911,12 @@ mod tests {
         let opened = open(&calendar, "left", Some("2026-12-11")).expect("an event");
         assert!(!opened.can_repeat());
         assert_eq!(opened.scopes, [Scope::This]);
+        assert_eq!(
+            open(&calendar, "nowhere", Some("2026-12-11")),
+            Some(opened.clone()),
+            "the calendar opens a meeting by its series"
+        );
+        assert_eq!(open(&calendar, "nowhere", Some("2026-12-18")), None);
         let mut draft = draft_of(&opened);
         draft.title = "Picked up".into();
         let saved = save(&calendar, &opened, &draft, Scope::This);

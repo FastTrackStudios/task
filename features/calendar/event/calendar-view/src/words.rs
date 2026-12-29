@@ -83,14 +83,14 @@ pub fn range_title(view: View, anchor: Date) -> String {
     }
 }
 
-/// Where something was put: "Fri Dec 11, 2 PM", or the day alone when it has
-/// no time.
-pub fn placed_words(start: Moment, all_day: bool) -> String {
+/// Where something was put: "Fri Dec 11, 2 – 3 PM", or the day alone when it
+/// takes all of it.
+pub fn placed_words(start: Moment, end: Moment, all_day: bool) -> String {
     let day = format!("{} {}", weekday_short(start.date.weekday()), date_short(start.date));
     if all_day {
         day
     } else {
-        format!("{day}, {}", clock12(start.minute))
+        format!("{day}, {}", time_range(start.minute, end.minute))
     }
 }
 
@@ -134,8 +134,8 @@ mod tests {
     #[test]
     fn where_something_was_put_is_a_day_and_a_time() {
         let at = Moment::new(day("2026-12-11"), 14 * 60);
-        assert_eq!(placed_words(at, false), "Fri Dec 11, 2 PM");
-        assert_eq!(placed_words(at, true), "Fri Dec 11");
+        assert_eq!(placed_words(at, at.plus_minutes(90), false), "Fri Dec 11, 2 – 3:30 PM");
+        assert_eq!(placed_words(at, at, true), "Fri Dec 11");
         assert_eq!(weekday_letter(at.date.weekday()), "F");
     }
 }

@@ -493,19 +493,6 @@ pub fn drop_on(todo: &Todo, from: Column, to: Column, today: Date) -> Vec<Move> 
     }
 }
 
-/// The board: each column with its to-dos, in the list's own order.
-pub fn columns<'a>(visible: &[&'a Todo], timers: &TimerLog) -> Vec<(Column, Vec<&'a Todo>)> {
-    let mut out: Vec<(Column, Vec<&Todo>)> = COLUMNS.iter().map(|column| (*column, Vec::new())).collect();
-    for todo in visible {
-        let moving = timers.in_progress(&For::Todo(todo.id.0.clone()));
-        let column = column_of(todo, moving);
-        if let Some((_, cards)) = out.iter_mut().find(|(have, _)| *have == column) {
-            cards.push(*todo);
-        }
-    }
-    out
-}
-
 // ── Gestures ────────────────────────────────────────────────────────
 
 /// How far (CSS px) a press travels before it becomes a drag.
@@ -1213,18 +1200,10 @@ mod tests {
             description: String::new(),
             on: For::Todo("a".into()),
         }]);
-        let all = [&working, &waiting, &idle];
-        let board = columns(&all, &log);
-        let ids = |column: Column| {
-            board
-                .iter()
-                .find(|(have, _)| *have == column)
-                .map(|(_, cards)| cards.iter().map(|todo| todo.id.0.clone()).collect::<Vec<_>>())
-                .unwrap_or_default()
-        };
+        let column = |todo: &Todo| column_of(todo, log.in_progress(&For::Todo(todo.id.0.clone())));
         assert_eq!(
-            (ids(Column::InProgress), ids(Column::Waiting), ids(Column::Open)),
-            (vec!["a".to_string()], vec!["b".to_string()], vec!["c".to_string()])
+            [column(&working), column(&waiting), column(&idle)],
+            [Column::InProgress, Column::Waiting, Column::Open]
         );
         assert_eq!(Column::Open.step(-1), None);
         assert_eq!(Column::Open.step(1), Some(Column::InProgress));

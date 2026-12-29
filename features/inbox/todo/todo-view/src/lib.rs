@@ -247,6 +247,7 @@ struct Look {
 fn note_of(shown: &Shown, narrowed: bool) -> String {
     let count = match shown.count {
         _ if narrowed => String::new(),
+        0 => String::new(),
         1 => "1 to-do".to_string(),
         many => format!("{many} to-dos"),
     };
@@ -438,11 +439,16 @@ pub fn TodoView(
 
     if let Some(id) = open() {
         return rsx! {
-            TodoDetail {
-                services,
-                id,
-                on_close: move |()| open.set(None),
-                on_open: move |id| open.set(Some(id)),
+            // In a list for its key: a subtask opened from here is another
+            // screen, with nothing left of its parent's fields.
+            for id in [id] {
+                TodoDetail {
+                    key: "{id}",
+                    services: services.clone(),
+                    id,
+                    on_close: move |()| open.set(None),
+                    on_open: move |id| open.set(Some(id)),
+                }
             }
         };
     }
@@ -519,7 +525,7 @@ pub fn TodoView(
                 }
             }
             // Keyed, so a menu that asks for another starts that one afresh.
-            for at in menu().into_iter() {
+            for at in menu() {
                 RowMenu {
                     key: "{at.id} {at.page:?}",
                     services: services.clone(),

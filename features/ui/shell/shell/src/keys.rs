@@ -143,7 +143,16 @@ pub(crate) fn script() -> String {
         .filter(|binding| binding.anywhere)
         .map(|binding| binding.keys)
         .collect();
-    format!("const own = {own:?};\nconst anywhere = {anywhere:?};\n{}", include_str!("keys.js"))
+    let pairs: Vec<&str> = BINDINGS
+        .iter()
+        .map(|binding| binding.keys)
+        .filter(|keys| keys.contains(' '))
+        .collect();
+    let wait = WAIT * 1000;
+    format!(
+        "const own = {own:?};\nconst anywhere = {anywhere:?};\nconst pairs = {pairs:?};\nconst wait = {wait};\n{}",
+        include_str!("keys.js")
+    )
 }
 
 /// The table as a list: each thing once, with every way to it.
@@ -299,5 +308,6 @@ mod tests {
         assert!(script.starts_with("const own = [\"c\", \"q\", \"mod+k\""), "{script}");
         assert!(script.contains("\"mod+\\\\\""), "a backslash is escaped");
         assert!(script.contains("const anywhere = [\"mod+k\", \"mod+shift+f\"];"));
+        assert!(script.contains("const pairs = [\"g t\", \"g i\"") && script.contains("const wait = 2000;"));
     }
 }

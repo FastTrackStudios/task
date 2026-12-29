@@ -6,7 +6,7 @@
 
 use event::{Calendar, Change, EventAction, EventId, Scope};
 use time::{Date, Duration, When, Zone, Zones};
-use todo::{Placed, TodoAction, TodoId};
+use todo::{Placed, TodoAction, TodoId, TodoList};
 
 use crate::item::{Item, Moment, Source};
 
@@ -160,6 +160,13 @@ pub fn gap_event(start: u16, end: u16, now: Option<u16>) -> (i64, i64) {
     (from, (from + NEW_LENGTH).min(end))
 }
 
+/// The day a new event is for when nobody pointed at one: today when it is
+/// in view, else the day the page is on.
+pub fn new_day(view: View, anchor: Date, today: Date) -> Date {
+    let (first, last) = days_of(view, anchor);
+    if (first..=last).contains(&today) { today } else { anchor }
+}
+
 // ── Keys ────────────────────────────────────────────────────────────
 
 /// What one of the calendar's own keys does.
@@ -256,6 +263,40 @@ pub fn move_action(item: &Item, range: (Moment, Moment), scope: Scope, new_id: &
     }
 }
 
+/// Everything a move or a resize takes. A meeting that was changed before is
+/// an event of its own beside its series and keeps its time when the series
+/// moves, so it is told as well: else the one that was carried would be the
+/// one that stays where it was.
+pub fn moves(
+    item: &Item,
+    range: (Moment, Moment),
+    scope: Scope,
+    new_id: &str,
+    calendar: &Calendar,
+    zone: &Zone,
+    zones: &impl Zones,
+) -> Vec<EditOf> {
+    let mut edits: Vec<EditOf> = move_action(item, range, scope, new_id, zone, zones).into_iter().collect();
+    let own = EventId(item.key.clone());
+    if needs_scope(item)
+        && scope != Scope::This
+        && calendar.get(&own).is_some()
+        && let Some(when) = when_of(item, range, zone, zones)
+    {
+        edits.push(EditOf::Event(EventAction::Edit {
+            id: own,
+            scope: Scope::All,
+            occurrence: None,
+            change: Change {
+                when: Some(when),
+                ..Change::default()
+            },
+            new_id: None,
+        }));
+    }
+    edits
+}
+
 /// The action that deletes an item (or some meetings of it).
 pub fn delete_action(item: &Item, scope: Scope) -> Option<EditOf> {
     match &item.source {
@@ -296,6 +337,15 @@ pub fn place_todo(id: &str, day: Date, start: i64, end: i64, zone: &Zone, zones:
             start: at(day, start).instant(zone, zones)?,
             length: Duration::minutes((end - start).max(SNAP)),
         }),
+    })
+}
+
+/// What takes placing a to-do back: the place it had before, or none.
+pub fn place_back(before: &TodoList, action: &TodoAction) -> Option<TodoAction> {
+    let TodoAction::Place { id, .. } = action else { return None };
+    Some(TodoAction::Place {
+        id: id.clone(),
+        placed: before.get(id)?.placed.clone(),
     })
 }
 
@@ -412,6 +462,12 @@ mod tests {
         assert_eq!(new_start(now.date, now), 11 * 60);
         assert_eq!(new_start(now.date, Moment::new(now.date, 23 * 60 + 30)), 23 * 60);
         assert_eq!(new_start(day("2026-12-12"), now), 9 * 60);
+        assert_eq!(
+            new_day(View::Week, day("2026-12-07"), now.date),
+            now.date,
+            "today, while it is in view"
+        );
+        assert_eq!(new_day(View::Week, day("2026-12-14"), now.date), day("2026-12-14"));
         let when = timed_when(now.date, 23 * 60, DAY, &Zone::utc(), &FixedZones);
         assert!(matches!(when, Some(When::Timed { start, end }) if end.instant.0 - start.instant.0 == 3600));
     }
@@ -424,6 +480,35 @@ mod tests {
         assert_eq!(gap_event(600, 660, Some(640)), (645, 660));
         assert_eq!(gap_event(600, 660, Some(655)), (600, 660), "too little is left of it");
         assert_eq!(gap_event(600, 840, Some(500)), (600, 660));
+    }
+
+    #[test]
+    fn a_meeting_with_a_time_of_its_own_goes_along_when_its_series_moves() {
+        let range = (Moment::new(day("2026-12-11"), 600), Moment::new(day("2026-12-11"), 660));
+        let mut moved = meeting();
+        moved.key = "standup@2026-12-11".into();
+        let of = |scope: Scope, calendar: &Calendar| moves(&moved, range, scope, "x", calendar, &Zone::utc(), &FixedZones).len();
+        let when = timed_when(day("2026-12-11"), 540, 600, &Zone::utc(), &FixedZones).expect("a time");
+        let own = Calendar::from_events([event::Event::new("standup@2026-12-11", "Standup", when)]);
+        assert_eq!((of(Scope::All, &own), of(Scope::This, &own)), (2, 1));
+        assert_eq!(
+            of(Scope::All, &Calendar::new()),
+            1,
+            "one its rule lays out has nothing of its own to tell"
+        );
+    }
+
+    #[test]
+    fn placing_is_taken_back_to_the_place_before() {
+        let to_do = todo::Todo::new("t", "Master the single", time::Instant(0));
+        let before = TodoList::from_todos([to_do]);
+        let placing = place_todo("t", day("2026-12-11"), 600, 630, &Zone::utc(), &FixedZones).expect("a place");
+        assert!(matches!(
+            place_back(&before, &placing),
+            Some(TodoAction::Place { placed: None, .. })
+        ));
+        let after = before.apply(&placing).expect("placed");
+        assert_eq!(place_back(&after, &placing), Some(placing.clone()));
     }
 
     #[test]

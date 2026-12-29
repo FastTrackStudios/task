@@ -155,17 +155,10 @@ impl Look {
     /// Look at `live`, which had `answered` or not at the look before.
     fn at(live: &Live, answered: bool, age: Duration) -> Look {
         let online = live.online();
-        // With no time to wait it only asks.
-        #[cfg(not(target_arch = "wasm32"))]
-        let synced = live.wait_synced(Duration::ZERO);
-        // A page has nothing to ask that with: what the node sends when it
-        // answers is there by the next look.
-        #[cfg(target_arch = "wasm32")]
-        let synced = answered && online;
         Look {
             online,
             answered: answered || online,
-            synced,
+            synced: live.synced(),
             age,
         }
     }

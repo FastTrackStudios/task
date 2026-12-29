@@ -405,7 +405,10 @@ mod tests {
             (todo.title, todo.project)
         };
         assert_eq!(titled("Buy +milk tomorrow"), ("Buy +milk".into(), None));
-        assert_eq!(titled("Paint the door +house"), ("Paint the door".into(), Some(ProjectId("house".into()))));
+        assert_eq!(
+            titled("Paint the door +house"),
+            ("Paint the door".into(), Some(ProjectId("house".into())))
+        );
         let form = EventForm::new(&said("Lunch +Ana tomorrow"), friday().zoned_now().local());
         assert_eq!(form.title, "Lunch +Ana");
     }

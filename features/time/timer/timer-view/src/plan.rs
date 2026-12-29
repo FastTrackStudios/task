@@ -100,6 +100,17 @@ pub fn days_window(first: Date, last: Date, zone: &Zone, zones: &impl Zones) -> 
     }
 }
 
+/// Seconds logged on `day` by the timers that have stopped: what the frame
+/// shows of today beside the running clock.
+pub fn logged_on(log: &TimerLog, day: Date, now: Instant, zone: &Zone, zones: &impl Zones) -> i64 {
+    let day = days_window(day, day, zone, zones);
+    log.iter()
+        .filter(|entry| !entry.is_running())
+        .filter_map(|entry| entry.interval(now).clipped_to(&day))
+        .map(|part| part.length().as_seconds())
+        .sum()
+}
+
 /// The Monday of `day`'s week, as the calendar has it.
 pub fn week_start(day: Date) -> Date {
     day.plus_days(-i64::from(day.weekday().number())).unwrap_or(day)

@@ -9,36 +9,67 @@
 //! every event whose id was not a UUID; an id here is a plain string, and
 //! [`item`] says why that cannot recur.
 //!
+//! **Dragging** is the page's: `drag.js` moves a copy under the pointer and
+//! sends one [`drag::Gesture`] when it is let go, so nothing here is drawn
+//! again while a finger moves. This file turns the gesture into an action.
+//!
 //! **Other apps' items.** The app hands in [`AppItem`]s (Season's meals);
 //! they draw read-only, are never moved or deleted from here, and a tap
 //! calls `on_open_app` with the item, whose `link` the app opens. Events the
 //! store holds with a read-only [`event::AppLink`] are treated the same way.
 //!
 //! **Handed in:** [`CalendarServices`], `app_items`, `on_open_app`, and
-//! `kit::KitProvider` above it. The stores live in a hook outside reactive
+//! `kit::KitProvider` above it; and by an app that has them, the timer and a
+//! way to a to-do's own page. The stores live in a hook outside reactive
 //! state; the signals are what is drawn.
 
+mod dialog;
+pub mod drag;
+pub mod editor;
 pub mod grid;
 pub mod item;
+mod look;
+mod month;
 pub mod plan;
+mod planner;
+mod time_grid;
+mod toolbar;
+pub mod tracked;
+pub mod words;
 
 use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
-use event::{Calendar, EventsRef, Scope, Window};
+use event::{Calendar, EventId, Events as _, EventsRef, Scope, Window};
 use kit::{
-    environment::{Environment, use_environment},
-    format::{clock12, duration_short, month_long, weekday_short},
+    device::use_device,
+    environment::{Environment, use_environment, use_minute},
     signals::{same_handle, set_if_changed, use_feed},
-    toast::use_toasts,
+    toast::{Undo, use_toasts},
 };
-use lucide_dioxus::{ChevronLeft, ChevronRight};
-use time::Date;
-use todo::{TodoList, TodosRef};
+use time::{Date, When};
+use timer::TimerLog;
+use todo::{Todo, TodoList, Todos as _, TodosRef};
 
-use grid::{Slot, blocks, chips, month_weeks, plan_day};
+use dialog::{PlacedTodo, ScopeChoice};
+use drag::{Gesture, SURFACE, use_gestures};
+use editor::{Editing, EventEditor};
+use grid::week_of;
 pub use item::{AppItem, Item, Moment, Source};
-use plan::{EditOf, Grab, SCOPES, View, days_of, delete_action, dropped, minute_at, move_action, needs_scope, place_todo, step};
+use month::Month;
+use plan::{
+    Command, EditOf, Grab, NEW_LENGTH, View, days_of, delete_action, dropped, key_command, moves, needs_scope, new_day, new_start,
+    place_back, place_todo, shifted, step, take_back, timed_when,
+};
+use planner::Planner;
+use time_grid::TimeGrid;
+use toolbar::{DeskBar, PhoneBar};
+pub use tracked::Tracked;
+use tracked::{FollowTimers, spans};
+use words::placed_words;
+
+/// The word the device store keeps the chosen view by.
+const VIEW_KEY: &str = "task.schedule.view";
 
 /// What the calendar reads and writes, handed in by the app.
 #[derive(Clone)]
@@ -53,20 +84,44 @@ impl PartialEq for CalendarServices {
     }
 }
 
+/// An open to-do with nowhere in time yet, to be carried onto the grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToPlace {
+    pub id: String,
+    pub title: String,
+    /// How long it is thought to take, and so how long it is on the grid.
+    pub minutes: u32,
+    /// It was due before today.
+    pub late: bool,
+}
+
 /// Everything drawn for the window on screen.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
     pub items: Vec<Item>,
-    /// Open to-dos with nowhere in time yet: dragged onto the grid to place.
-    pub tray: Vec<(String, String)>,
+    /// The to-dos to place, the longest overdue first.
+    pub tray: Vec<ToPlace>,
+    /// The days of the week in view with something on them.
+    pub busy: Vec<Date>,
+}
+
+/// How long a to-do is on the grid when it is put there: its estimate where
+/// it has one, within what can be seen and still fits a day's work.
+fn length_of(todo: &Todo) -> u32 {
+    let minutes = todo.estimate.unwrap_or(item::DEFAULT_PLACED).as_seconds() / 60;
+    u32::try_from(minutes.clamp(plan::SNAP, 8 * 60)).unwrap_or(30)
 }
 
 /// Compute what to draw for `view` on `anchor`.
 pub fn shown(calendar: &Calendar, todos: &TodoList, app_items: &[AppItem], view: View, anchor: Date, environment: &Environment) -> Shown {
-    let zone = environment.zone();
+    let (zone, today) = (environment.zone(), environment.today());
     let (first, last) = days_of(view, anchor);
-    let start = Moment::new(first, 0).instant(&zone, environment).map(|at| at.instant);
-    let end = Moment::new(last.plus_days(1).unwrap_or(last), 0)
+    // A phone's strip shows the week around the day, and what is on in it.
+    let week = week_of(anchor);
+    let from = week.first().copied().unwrap_or(first).min(first);
+    let until = week.last().copied().unwrap_or(last).max(last);
+    let start = Moment::new(from, 0).instant(&zone, environment).map(|at| at.instant);
+    let end = Moment::new(until.plus_days(1).unwrap_or(until), 0)
         .instant(&zone, environment)
         .map(|at| at.instant);
     let mut items = Vec::new();
@@ -86,14 +141,23 @@ pub fn shown(calendar: &Calendar, todos: &TodoList, app_items: &[AppItem], view:
             .filter_map(|todo| item::from_todo(todo, &zone, environment)),
     );
     items.extend(app_items.iter().filter_map(|app| app.item(&zone, environment)));
+    let busy = week.into_iter().filter(|day| items.iter().any(|item| item.on(*day))).collect();
     items.retain(|item| item.start.date <= last && item.last_day() >= first);
-    let mut tray: Vec<(String, String)> = todos
+    let mut waiting: Vec<&Todo> = todos
         .iter()
-        .filter(|todo| todo.is_open() && todo.placed.is_none() && todo.is_due_by(anchor))
-        .map(|todo| (todo.id.0.clone(), todo.title.clone()))
+        .filter(|todo| todo.is_open() && todo.placed.is_none() && todo.is_due_by(last))
         .collect();
-    tray.sort();
-    Shown { items, tray }
+    waiting.sort_by(|a, b| (a.due, &a.title, &a.id).cmp(&(b.due, &b.title, &b.id)));
+    let tray = waiting
+        .into_iter()
+        .map(|todo| ToPlace {
+            id: todo.id.0.clone(),
+            title: todo.title.clone(),
+            minutes: length_of(todo),
+            late: todo.due.is_some_and(|due| due < today),
+        })
+        .collect();
+    Shown { items, tray, busy }
 }
 
 #[derive(Default)]
@@ -102,29 +166,38 @@ struct Session {
     todos: TodoList,
 }
 
-/// What the pointer is holding.
-#[derive(Debug, Clone, PartialEq)]
-enum Held {
-    Item { key: String, grab: Grab },
-    Tray { todo: String },
-}
-
-/// A change waiting for the scope of a recurring edit to be chosen.
-#[derive(Debug, Clone, PartialEq)]
-enum Pending {
-    Move { item: Item, range: (Moment, Moment) },
-    Delete { item: Item },
-}
-
-fn tone(color: event::Color) -> &'static str {
-    match color {
-        event::Color::Neutral => "bg-slate-500/25 border-slate-400 text-slate-100",
-        event::Color::Primary => "bg-indigo-500/25 border-indigo-400 text-indigo-100",
-        event::Color::Success => "bg-emerald-500/25 border-emerald-400 text-emerald-100",
-        event::Color::Warning => "bg-amber-500/25 border-amber-400 text-amber-100",
-        event::Color::Danger => "bg-rose-500/25 border-rose-400 text-rose-100",
-        event::Color::Info => "bg-sky-500/25 border-sky-400 text-sky-100",
+/// Do `edits`, and say how to take them back. The way back is written to the
+/// stores and nothing else, so it works after the calendar has been left.
+fn carry_out(services: &CalendarServices, edits: Vec<EditOf>) -> Result<Undo, String> {
+    let (calendar, todos) = (services.events.calendar(), services.todos.list());
+    let mut placed = Vec::new();
+    for edit in edits {
+        match edit {
+            EditOf::Event(action) => services.events.execute(action).map_err(|why| why.to_string())?,
+            EditOf::Todo(action) => {
+                placed.extend(place_back(&todos, &action));
+                services.todos.execute(action).map_err(|why| why.to_string())?;
+            }
+        }
     }
+    let events = take_back(&calendar, &services.events.calendar());
+    let services = services.clone();
+    Ok(Undo::new(move || {
+        for action in &events {
+            let _ = services.events.execute(action.clone());
+        }
+        for action in &placed {
+            let _ = services.todos.execute(action.clone());
+        }
+    }))
+}
+
+/// A move of a repeating event, waiting for which of its meetings are meant.
+/// It is drawn where it was let go meanwhile.
+#[derive(Debug, Clone, PartialEq)]
+struct Pending {
+    item: Item,
+    range: (Moment, Moment),
 }
 
 /// The calendar screen.
@@ -134,19 +207,18 @@ pub fn CalendarView(
     #[props(default)] app_items: Vec<AppItem>,
     on_open_app: EventHandler<AppItem>,
     #[props(default)] view: View,
+    /// The timer, for the time that was tracked beside the time planned.
+    #[props(default)]
+    timers: Option<Tracked>,
+    /// Goes to a to-do's own page, by its id.
+    #[props(default)]
+    on_open_todo: Option<EventHandler<String>>,
 ) -> Element {
-    use event::Events as _;
-    use todo::Todos as _;
     let environment = use_environment();
-    let device = kit::device::use_device();
+    let device = use_device();
     let mut toasts = use_toasts();
     let session = use_hook(|| Rc::new(RefCell::new(Session::default())));
-    let mut view = use_signal(|| {
-        device
-            .get("task.schedule.view")
-            .and_then(|key| View::from_key(&key))
-            .unwrap_or(view)
-    });
+    let mut view = use_signal(|| device.get(VIEW_KEY).and_then(|key| View::from_key(&key)).unwrap_or(view));
     let mut anchor = use_signal(|| environment.today());
     let first = use_hook(|| {
         let mut held = session.borrow_mut();
@@ -155,9 +227,11 @@ pub fn CalendarView(
         shown(&held.calendar, &held.todos, &app_items, view(), anchor(), &environment)
     });
     let mut drawn = use_signal(|| first.clone());
-    let mut held = use_signal(|| None::<Held>);
+    let mut editing = use_signal(|| None::<Editing>);
     let mut pending = use_signal(|| None::<Pending>);
     let mut opened = use_signal(|| None::<Item>);
+    let mut jump = use_signal(|| 0u32);
+    let log = use_signal(TimerLog::new);
     let apps = use_signal(|| app_items.clone());
     let mut apps_now = apps;
     if *apps.peek() != app_items {
@@ -185,6 +259,19 @@ pub fn CalendarView(
         let _ = apps();
         redraw.call(());
     });
+    // Read again from the stores at once, so what was just done is on screen
+    // in the same frame and not when the feed comes round.
+    let refresh = use_callback({
+        let (session, services) = (session.clone(), services.clone());
+        move |()| {
+            {
+                let mut held = session.borrow_mut();
+                held.calendar = services.events.calendar();
+                held.todos = services.todos.list();
+            }
+            redraw.call(());
+        }
+    });
     let (events_session, todos_session) = (session.clone(), session.clone());
     let (a, b) = (services.clone(), services.clone());
     use_feed(
@@ -202,428 +289,305 @@ pub fn CalendarView(
         },
     );
 
-    let run = {
-        let services = services.clone();
-        use_callback(move |edit: EditOf| {
-            let result = match edit {
-                EditOf::Event(action) => services.events.execute(action).map_err(|why| why.to_string()),
-                EditOf::Todo(action) => services.todos.execute(action).map_err(|why| why.to_string()),
-            };
-            if let Err(why) = result {
-                toasts.show("Could not change that", Some(&why), None);
-            }
-        })
-    };
-    let zone = environment.zone();
-    let apply_move = {
-        let (environment, zone) = (environment.clone(), zone.clone());
-        use_callback(move |(item, range, scope): (Item, (Moment, Moment), Scope)| {
-            let new_id = environment.new_id();
-            if let Some(edit) = move_action(&item, range, scope, &new_id, &zone, &environment) {
-                run.call(edit);
-            }
-        })
-    };
-    // The pointer let go over a day's column.
-    let released = {
-        let (environment, zone) = (environment.clone(), zone.clone());
-        use_callback(move |(day, y): (Date, f64)| {
-            let Some(grabbed) = held.peek().clone() else { return };
-            held.set(None);
-            let minute = minute_at(y);
-            match grabbed {
-                Held::Tray { todo } => {
-                    if let Some(action) = place_todo(&todo, day, minute, item::DEFAULT_PLACED, &zone, &environment) {
-                        run.call(EditOf::Todo(action));
-                    }
+    // The clock: it moves the now line, and left open over midnight on today
+    // the calendar goes on to the new one.
+    let minute = use_minute();
+    let mut known = use_signal(|| environment.today());
+    use_effect({
+        let environment = environment.clone();
+        move || {
+            let _ = minute();
+            let today = environment.today();
+            let before = *known.peek();
+            if today != before {
+                known.set(today);
+                if *anchor.peek() == before {
+                    anchor.set(today);
                 }
-                Held::Item { key, grab } => {
-                    let Some(found) = drawn.peek().items.iter().find(|item| item.key == key).cloned() else {
-                        return;
-                    };
-                    let range = dropped(&found, grab, day, minute);
-                    if range == (found.start, found.end) {
-                        opened.set(Some(found));
-                    } else if needs_scope(&found) {
-                        pending.set(Some(Pending::Move { item: found, range }));
-                    } else {
-                        apply_move.call((found, range, Scope::All));
-                    }
-                }
-            }
-        })
-    };
-    let open_item = use_callback(move |item: Item| match &item.source {
-        Source::App { .. } => {
-            let tapped = apps.peek().iter().find(|app| app.id == item.key).cloned();
-            if let Some(app) = tapped {
-                on_open_app.call(app);
-            } else if let Source::App { app, link } = &item.source {
-                on_open_app.call(AppItem {
-                    id: item.key.clone(),
-                    app: app.clone(),
-                    title: item.title.clone(),
-                    when: time::When::all_day(item.start.date),
-                    color: item.color,
-                    link: link.clone(),
-                });
+                redraw.call(());
             }
         }
-        _ => opened.set(Some(item)),
     });
 
-    let today = environment.today();
-    let anchored = anchor();
-    let now_minute = u16::try_from(environment.zoned_now().local().time.seconds_since_midnight() / 60).unwrap_or(0);
-    let title = match view() {
-        View::Month => format!("{} {}", month_long(anchored.month()), anchored.year()),
-        _ => format!("{} {}", weekday_short(anchored.weekday()), kit::format::date_short(anchored)),
+    // ── What is done to it ──
+    let carry = use_callback({
+        let services = services.clone();
+        move |(edits, title, detail): (Vec<EditOf>, &'static str, String)| {
+            if edits.is_empty() {
+                return;
+            }
+            match carry_out(&services, edits) {
+                Ok(undo) => toasts.show(title, Some(&detail), Some(undo)),
+                Err(why) => toasts.show("Could not change that", Some(&why), None),
+            }
+            refresh.call(());
+        }
+    });
+    let apply_move = use_callback({
+        let (session, environment) = (session.clone(), environment.clone());
+        move |(item, range, scope): (Item, (Moment, Moment), Scope)| {
+            let edits = moves(
+                &item,
+                range,
+                scope,
+                &environment.new_id(),
+                &session.borrow().calendar,
+                &environment.zone(),
+                &environment,
+            );
+            let to = placed_words(range.0, range.1, item.all_day);
+            carry.call((edits, "Moved", format!("{}, {to}", item.title)));
+        }
+    });
+    let put = use_callback(move |(item, range): (Item, (Moment, Moment))| {
+        if range == (item.start, item.end) {
+            return;
+        }
+        if needs_scope(&item) {
+            pending.set(Some(Pending { item, range }));
+        } else {
+            apply_move.call((item, range, Scope::All));
+        }
+    });
+    let on_screen = move |id: &str| drawn.peek().items.iter().find(|item| item.key == id).cloned();
+    let begin = use_callback({
+        let environment = environment.clone();
+        move |(day, start, end): (Date, i64, i64)| {
+            if let Some(when) = timed_when(day, start, end, &environment.zone(), &environment) {
+                editing.set(Some(Editing::New {
+                    when,
+                    title: String::new(),
+                }));
+            }
+        }
+    });
+    let place = use_callback({
+        let environment = environment.clone();
+        move |(id, day, start, end): (String, Date, i64, i64)| {
+            let title = drawn.peek().tray.iter().find(|todo| todo.id == id).map(|todo| todo.title.clone());
+            let action = place_todo(&id, day, start, end, &environment.zone(), &environment);
+            if let (Some(title), Some(action)) = (title, action) {
+                let from = Moment::new(day, 0).plus_minutes(start);
+                let to = placed_words(from, from.plus_minutes(end - start), false);
+                carry.call((vec![EditOf::Todo(action)], "Placed", format!("{title}, {to}")));
+            }
+        }
+    });
+    let command = use_callback({
+        let environment = environment.clone();
+        move |asked: Command| match asked {
+            Command::Today => {
+                anchor.set(environment.today());
+                jump += 1;
+                redraw.call(());
+            }
+            Command::See(chosen) => {
+                device.set(VIEW_KEY, chosen.key());
+                view.set(chosen);
+                redraw.call(());
+            }
+            Command::Page(by) => {
+                let to = step(*view.peek(), *anchor.peek(), by);
+                anchor.set(to);
+                redraw.call(());
+            }
+            Command::New => {
+                let now = Moment::now(&environment);
+                let day = new_day(*view.peek(), *anchor.peek(), now.date);
+                let start = new_start(day, now);
+                begin.call((day, start, start + NEW_LENGTH));
+            }
+        }
+    });
+    let go_to = use_callback(move |day: Date| {
+        anchor.set(day);
+        redraw.call(());
+    });
+    let see_day = use_callback(move |day: Date| {
+        anchor.set(day);
+        view.set(View::Day);
+        redraw.call(());
+    });
+    let gesture = use_callback(move |gesture: Gesture| match gesture {
+        Gesture::Move { id, day, start, end } => {
+            if let Some(item) = on_screen(&id) {
+                let range = dropped(&item, Grab::Move, day, start, end);
+                put.call((item, range));
+            }
+        }
+        Gesture::Start { id, day, start, end } => {
+            if let Some(item) = on_screen(&id) {
+                let range = dropped(&item, Grab::Start, day, start, end);
+                put.call((item, range));
+            }
+        }
+        Gesture::End { id, day, start, end } => {
+            if let Some(item) = on_screen(&id) {
+                let range = dropped(&item, Grab::End, day, start, end);
+                put.call((item, range));
+            }
+        }
+        Gesture::Day { id, from, day } => {
+            if let Some(item) = on_screen(&id) {
+                let range = shifted(&item, from, day);
+                put.call((item, range));
+            }
+        }
+        Gesture::New { day, start, end } => begin.call((day, start, end)),
+        Gesture::Todo { id, day, start, end } => place.call((id, day, start, end)),
+        Gesture::Page { by, week } => {
+            let paged = if week { View::Week } else { *view.peek() };
+            let to = step(paged, *anchor.peek(), by);
+            go_to.call(to);
+        }
+        Gesture::Key { key } => {
+            if let Some(asked) = key_command(&key) {
+                command.call(asked);
+            }
+        }
+    });
+    use_gestures(gesture);
+
+    let open_item = use_callback(move |item: Item| match &item.source {
+        Source::App { app, link } => {
+            let tapped = apps.peek().iter().find(|app| app.id == item.key).cloned();
+            on_open_app.call(tapped.unwrap_or_else(|| AppItem {
+                id: item.key.clone(),
+                app: app.clone(),
+                title: item.title.clone(),
+                when: When::all_day(item.start.date),
+                color: item.color,
+                link: link.clone(),
+            }));
+        }
+        Source::Todo => opened.set(Some(item)),
+        Source::Event { series, occurrence } => editing.set(Some(Editing::Existing {
+            id: EventId(series.clone().unwrap_or_else(|| item.key.clone())),
+            date: *occurrence,
+        })),
+    });
+    let open_todo = use_callback(move |id: String| {
+        if let Some(open) = on_open_todo {
+            open.call(id);
+        }
+    });
+
+    // ── What is drawn ──
+    let _ = minute();
+    let now = Moment::now(&environment);
+    let (viewed, anchored) = (view(), anchor());
+    let Shown { mut items, tray, busy } = drawn.read().clone();
+    if let Some(waiting) = &*pending.read()
+        && let Some(item) = items.iter_mut().find(|item| item.key == waiting.item.key)
+    {
+        (item.start, item.end) = waiting.range;
+    }
+    if let Some(Editing::New { when, .. }) = &*editing.read() {
+        items.extend(item::draft(when, &environment.zone(), &environment));
+    }
+    let days = if viewed == View::Week { week_of(anchored) } else { vec![anchored] };
+    let tracked = match (viewed, days.first(), days.last()) {
+        (View::Day | View::Week, Some(first), Some(last)) => {
+            spans(&log.read(), *first, *last, environment.now(), &environment.zone(), &environment)
+        }
+        _ => Vec::new(),
     };
-    let shown_now = drawn.read().clone();
-    let reading = Reading {
-        items: shown_now.items.clone(),
-        zone_today: today,
-    };
+    let start_of = move |day: Date| new_start(day, now);
     rsx! {
-        div { class: "mx-auto flex w-full max-w-6xl flex-col gap-3 px-4 pt-5 pb-8 sm:px-8", "data-view": "{view().key()}",
-            div { class: "flex flex-wrap items-center gap-2",
-                h1 { class: "text-xl font-semibold", "{title}" }
-                span { class: "flex-1" }
-                button { class: "rounded-md border border-border p-1", "aria-label": "Previous", onclick: move |_| { anchor.set(step(view(), anchor(), -1)); redraw.call(()); }, ChevronLeft { size: 16 } }
-                button { class: "rounded-md border border-border px-2 py-1 text-xs", onclick: move |_| { anchor.set(environment.today()); redraw.call(()); }, "Today" }
-                button { class: "rounded-md border border-border p-1", "aria-label": "Next", onclick: move |_| { anchor.set(step(view(), anchor(), 1)); redraw.call(()); }, ChevronRight { size: 16 } }
-                for option in View::ALL {
-                    button {
-                        key: "{option.key()}",
-                        class: if view() == option { "rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs text-primary" } else { "rounded-full border border-border px-3 py-1 text-xs text-muted-foreground" },
-                        onclick: {
-                            let device = device.clone();
-                            move |_| {
-                                device.set("task.schedule.view", option.key());
-                                view.set(option);
-                                redraw.call(());
-                            }
-                        },
-                        "{option.label()}"
-                    }
+        if let Some(timers) = timers {
+            FollowTimers { timers, log }
+        }
+        // On a phone it is the screen, under the tab bar: a grid that scrolls
+        // by itself needs an edge to scroll within.
+        div {
+            id: SURFACE,
+            "data-view": "{viewed.key()}",
+            class: "fixed inset-0 flex select-none flex-col overflow-hidden bg-background pt-[max(0.75rem,env(safe-area-inset-top,0px))] [-webkit-touch-callout:none] md:static md:h-full md:pt-0",
+            PhoneBar { view: viewed, anchor: anchored, today: now.date, busy, on_command: command, on_day: go_to }
+            DeskBar { view: viewed, anchor: anchored, on_command: command }
+            div { "data-page": "true", class: "flex min-h-0 flex-1 flex-col",
+                match viewed {
+                    View::Planner => rsx! {
+                        Planner {
+                            items,
+                            day: anchored,
+                            now,
+                            on_open: open_item,
+                            on_gap: move |(start, end): (i64, i64)| begin.call((anchored, start, end)),
+                            on_new: move |()| command.call(Command::New),
+                        }
+                    },
+                    View::Day | View::Week => rsx! {
+                        TimeGrid {
+                            items,
+                            days,
+                            tray,
+                            spans: tracked,
+                            now,
+                            jump,
+                            on_open: open_item,
+                            on_open_todo: open_todo,
+                            on_day: see_day,
+                            on_new_day: move |day: Date| {
+                                editing
+                                    .set(
+                                        Some(Editing::New {
+                                            when: When::all_day(day),
+                                            title: String::new(),
+                                        }),
+                                    );
+                            },
+                        }
+                    },
+                    View::Month => rsx! {
+                        Month {
+                            items,
+                            anchor: anchored,
+                            today: now.date,
+                            on_open: open_item,
+                            on_day: see_day,
+                            on_new: move |day: Date| begin.call((day, start_of(day), start_of(day) + NEW_LENGTH)),
+                        }
+                    },
                 }
             }
-            match view() {
-                View::Planner => rsx! { Planner { reading: reading.clone(), day: anchored, now: (anchored == today).then_some(now_minute), on_open: open_item } },
-                View::Day => rsx! {
-                    TimeGrid { reading: reading.clone(), days: vec![anchored], tray: shown_now.tray.clone(), now: (anchored == today).then_some(now_minute), held, on_release: released, on_open: open_item }
-                },
-                View::Week => rsx! {
-                    TimeGrid { reading: reading.clone(), days: week_of(anchored), tray: shown_now.tray.clone(), now: week_of(anchored).contains(&today).then_some(now_minute), held, on_release: released, on_open: open_item }
-                },
-                View::Month => rsx! {
-                    Month {
-                        reading: reading.clone(),
-                        anchor: anchored,
-                        on_open: open_item,
-                        on_day: move |day: Date| { anchor.set(day); view.set(View::Day); redraw.call(()); },
-                    }
+        }
+        if let Some(open) = editing() {
+            EventEditor {
+                services: services.clone(),
+                editing: open,
+                on_close: move |()| {
+                    editing.set(None);
+                    refresh.call(());
                 },
             }
-            if let Some(item) = opened() {
-                Editor {
-                    item: item.clone(),
-                    on_close: move |()| opened.set(None),
-                    on_delete: move |()| {
+        }
+        if let Some(waiting) = pending() {
+            ScopeChoice {
+                on_close: move |()| pending.set(None),
+                on_choose: move |scope: Scope| {
+                    pending.set(None);
+                    apply_move.call((waiting.item.clone(), waiting.range, scope));
+                },
+            }
+        }
+        if let Some(item) = opened() {
+            PlacedTodo {
+                item: item.clone(),
+                can_open: on_open_todo.is_some(),
+                on_open: {
+                    let id = item.key.clone();
+                    move |()| open_todo.call(id.clone())
+                },
+                on_take_out: {
+                    let item = item.clone();
+                    move |()| {
                         opened.set(None);
-                        if needs_scope(&item) {
-                            pending.set(Some(Pending::Delete { item: item.clone() }));
-                        } else if let Some(edit) = delete_action(&item, Scope::All) {
-                            run.call(edit);
-                        }
-                    },
-                }
-            }
-            if let Some(waiting) = pending() {
-                ScopeChoice {
-                    deleting: matches!(waiting, Pending::Delete { .. }),
-                    on_close: move |()| pending.set(None),
-                    on_choose: move |scope: Scope| {
-                        pending.set(None);
-                        match waiting.clone() {
-                            Pending::Move { item, range } => apply_move.call((item, range, scope)),
-                            Pending::Delete { item } => {
-                                if let Some(edit) = delete_action(&item, scope) {
-                                    run.call(edit);
-                                }
-                            }
-                        }
-                    },
-                }
-            }
-        }
-    }
-}
-
-/// The items on screen, and today, for the views to read.
-#[derive(Debug, Clone, PartialEq)]
-struct Reading {
-    items: Vec<Item>,
-    zone_today: Date,
-}
-
-impl Reading {
-    fn find(&self, key: &str) -> Option<&Item> {
-        self.items.iter().find(|item| item.key == key)
-    }
-}
-
-fn week_of(anchor: Date) -> Vec<Date> {
-    let first = grid::week_start(anchor);
-    (0..7).filter_map(|offset| first.plus_days(offset)).collect()
-}
-
-#[component]
-fn Planner(reading: Reading, day: Date, now: Option<u16>, on_open: EventHandler<Item>) -> Element {
-    let plan = plan_day(day, now, &reading.items);
-    rsx! {
-        div { class: "flex flex-col gap-1",
-            p { class: "text-sm text-muted-foreground", "{duration_short(u32::try_from(plan.planned).unwrap_or(0))} planned · {duration_short(plan.free)} free" }
-            for title in plan.all_day.clone() {
-                div { key: "{title}", class: "rounded-lg bg-muted px-3 py-1 text-sm", "{title}" }
-            }
-            if plan.all_day.is_empty() && !plan.timeline.iter().any(|slot| matches!(slot, Slot::Item { .. })) {
-                p { class: "py-16 text-center text-[15px] text-muted-foreground", "Nothing planned. A clear day." }
-            }
-            for (at , slot) in plan.timeline.clone().into_iter().enumerate() {
-                match slot {
-                    Slot::Item { key, start, end } => {
-                        let item = reading.find(&key).cloned();
-                        let across = grid::DayPlan::now_within(now, start, end);
-                        rsx! {
-                            if let Some(item) = item {
-                                button {
-                                    key: "{at}-{key}",
-                                    class: "relative flex items-center gap-3 rounded-lg border-l-4 px-3 py-2 text-left {tone(item.color)}",
-                                    onclick: {
-                                        let item = item.clone();
-                                        move |_| on_open.call(item.clone())
-                                    },
-                                    span { class: "w-24 text-xs", "{clock12(start)} - {clock12(end)}" }
-                                    span { class: "flex-1 text-[15px]", "{item.title}" }
-                                    if item.is_read_only() {
-                                        span { class: "text-xs opacity-70", "read-only" }
-                                    }
-                                    // Now, inside this item: a rose bar along its bottom edge, as far
-                                    // along as the item is. (A line across the block read as a
-                                    // strikethrough of its title.)
-                                    if let Some(fraction) = across {
-                                        span { class: "pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-rose-400", title: "Now", style: "width: {fraction * 100.0}%" }
-                                    }
-                                }
-                            }
-                        }
+                        let edits = delete_action(&item, Scope::All).into_iter().collect();
+                        carry.call((edits, "Taken out of the calendar", item.title.clone()));
                     }
-                    Slot::Free { start, end } => rsx! {
-                        div { key: "{at}-free", class: "px-3 py-1 text-xs text-muted-foreground", "{clock12(start)} - {clock12(end)} · {duration_short(u32::from(end - start))} free" }
-                    },
-                    Slot::Now(at_minute) => rsx! {
-                        div { key: "{at}-now", class: "flex items-center gap-2 text-xs text-rose-400",
-                            span { class: "h-px flex-1 bg-rose-400" }
-                            "Now {clock12(at_minute)}"
-                        }
-                    },
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn TimeGrid(
-    reading: Reading,
-    days: Vec<Date>,
-    tray: Vec<(String, String)>,
-    now: Option<u16>,
-    held: Signal<Option<Held>>,
-    on_release: EventHandler<(Date, f64)>,
-    on_open: EventHandler<Item>,
-) -> Element {
-    let dragging = held.read().is_some();
-    let first = days.first().copied().unwrap_or(reading.zone_today);
-    let bars = chips(
-        first,
-        u8::try_from(days.len()).unwrap_or(1),
-        &reading.items.iter().filter(|item| item.all_day).cloned().collect::<Vec<_>>(),
-    );
-    rsx! {
-        div { class: "flex flex-col gap-2",
-            if !bars.is_empty() {
-                div { class: "flex flex-col gap-1",
-                    for bar in bars {
-                        if let Some(item) = reading.find(&bar.key).cloned() {
-                            button {
-                                key: "{bar.key}",
-                                class: "truncate rounded border-l-4 px-2 py-0.5 text-left text-xs {tone(item.color)}",
-                                style: "margin-left: calc({bar.start_col} * 100% / {days.len()}); width: calc({bar.span} * 100% / {days.len()})",
-                                onclick: { let item = item.clone(); move |_| on_open.call(item.clone()) },
-                                "{item.title}"
-                            }
-                        }
-                    }
-                }
-            }
-            if !tray.is_empty() {
-                div { class: "flex flex-wrap items-center gap-2 text-xs",
-                    span { class: "text-muted-foreground", "To place" }
-                    for (id , title) in tray.clone() {
-                        span {
-                            key: "{id}",
-                            class: "cursor-grab rounded-full border border-border px-2 py-0.5",
-                            onmousedown: move |_| held.set(Some(Held::Tray { todo: id.clone() })),
-                            "{title}"
-                        }
-                    }
-                }
-            }
-            div { class: "flex overflow-x-auto rounded-xl border border-border", onmouseleave: move |_| held.set(None),
-                div { class: "w-12 shrink-0 text-right text-[10px] text-muted-foreground",
-                    div { class: "h-6" }
-                    for hour in 0..24u16 {
-                        div { key: "{hour}", style: "height: 60px", "{clock12(hour * 60)}" }
-                    }
-                }
-                for day in days.clone() {
-                    div { key: "{day}", class: "min-w-32 flex-1 border-l border-border",
-                        div { class: "h-6 text-center text-xs text-muted-foreground", "{weekday_short(day.weekday())} {day.day()}" }
-                        div {
-                            class: "relative",
-                            style: "height: 1440px",
-                            "data-day": "{day}",
-                            onmouseup: move |event| on_release.call((day, event.element_coordinates().y)),
-                            for hour in 1..24u16 {
-                                div { key: "{hour}", class: "absolute inset-x-0 border-t border-border/40", style: "top: {hour * 60}px" }
-                            }
-                            for block in blocks(day, &reading.items) {
-                                if let Some(item) = reading.find(&block.key).cloned() {
-                                    div {
-                                        key: "{block.key}",
-                                        class: "absolute overflow-hidden rounded border-l-4 px-1 text-xs {tone(item.color)}",
-                                        class: if dragging { "pointer-events-none" } else { "cursor-grab" },
-                                        style: "top: {block.top}px; height: {block.height}px; left: calc({block.column} * 100% / {block.cluster}); width: calc(100% / {block.cluster})",
-                                        onmousedown: {
-                                            let (key, editable) = (item.key.clone(), plan::can_edit(&item));
-                                            move |event| {
-                                                if editable {
-                                                    held.set(Some(Held::Item { key: key.clone(), grab: Grab::Move { offset: event.element_coordinates().y.round() as i64 } }));
-                                                }
-                                            }
-                                        },
-                                        onclick: { let item = item.clone(); move |_| if item.is_read_only() { on_open.call(item.clone()) } },
-                                        span { class: "block truncate", "{item.title}" }
-                                        if plan::can_edit(&item) {
-                                            span {
-                                                class: "absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize",
-                                                "aria-label": "Resize",
-                                                onmousedown: {
-                                                    let key = item.key.clone();
-                                                    move |event| {
-                                                        event.stop_propagation();
-                                                        held.set(Some(Held::Item { key: key.clone(), grab: Grab::Resize }));
-                                                    }
-                                                },
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if let Some(minute) = now {
-                                if day == reading.zone_today {
-                                    div { class: "absolute inset-x-0 h-px bg-rose-400", style: "top: {minute}px" }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn Month(reading: Reading, anchor: Date, on_open: EventHandler<Item>, on_day: EventHandler<Date>) -> Element {
-    rsx! {
-        div { class: "flex flex-col rounded-xl border border-border",
-            for week in month_weeks(anchor) {
-                div { key: "{week}", class: "relative grid grid-cols-7 border-b border-border last:border-b-0", style: "min-height: 6.5rem",
-                    for offset in 0..7i64 {
-                        if let Some(day) = week.plus_days(offset) {
-                            button {
-                                key: "{day}",
-                                class: if day.month() == anchor.month() { "border-l border-border p-1 text-left text-xs first:border-l-0" } else { "border-l border-border p-1 text-left text-xs text-muted-foreground/50 first:border-l-0" },
-                                onclick: move |_| on_day.call(day),
-                                span { class: if day == reading.zone_today { "rounded-full bg-primary px-1.5 text-primary-foreground" } else { "" }, "{day.day()}" }
-                            }
-                        }
-                    }
-                    div { class: "pointer-events-none absolute inset-x-0 top-6 flex flex-col gap-0.5",
-                        for bar in chips(week, 7, &reading.items) {
-                            if let Some(item) = reading.find(&bar.key).cloned() {
-                                button {
-                                    key: "{bar.key}",
-                                    class: "pointer-events-auto absolute truncate rounded px-1 text-left text-[11px] {tone(item.color)}",
-                                    style: "top: calc({bar.track} * 1.1rem); left: calc({bar.start_col} * 100% / 7); width: calc({bar.span} * 100% / 7)",
-                                    onclick: { let item = item.clone(); move |_| on_open.call(item.clone()) },
-                                    "{item.title}"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn Editor(item: Item, on_close: EventHandler<()>, on_delete: EventHandler<()>) -> Element {
-    let span = if item.all_day {
-        "All day".to_string()
-    } else {
-        format!("{} - {}", clock12(item.start.minute), clock12(item.end.minute))
-    };
-    let what = match &item.source {
-        Source::Todo => "A to-do in time",
-        Source::Event { series: Some(_), .. } => "Repeats",
-        _ => "",
-    };
-    rsx! {
-        Dialog { title: item.title.clone(), on_close,
-            p { class: "text-sm text-muted-foreground", "{kit::format::date_short(item.start.date)} · {span}" }
-            if !what.is_empty() {
-                p { class: "text-sm text-muted-foreground", "{what}" }
-            }
-            button { class: "mt-3 text-sm text-rose-400", onclick: move |_| on_delete.call(()), if item.source == Source::Todo { "Take out of the calendar" } else { "Delete" } }
-        }
-    }
-}
-
-#[component]
-fn ScopeChoice(deleting: bool, on_close: EventHandler<()>, on_choose: EventHandler<Scope>) -> Element {
-    let title = if deleting { "Delete which events?" } else { "Change which events?" };
-    rsx! {
-        Dialog { title: title.to_string(), on_close,
-            div { class: "flex flex-col gap-2",
-                for (scope , label) in SCOPES {
-                    button { key: "{label}", class: "rounded-lg border border-border px-3 py-2 text-left text-sm", onclick: move |_| on_choose.call(scope), "{label}" }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn Dialog(title: String, on_close: EventHandler<()>, children: Element) -> Element {
-    rsx! {
-        div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4", onclick: move |_| on_close.call(()),
-            div { class: "w-full max-w-sm rounded-2xl bg-popover p-4 text-foreground shadow-xl", onclick: move |event| event.stop_propagation(),
-                h2 { class: "pb-2 text-[17px] font-semibold", "{title}" }
-                {children}
+                },
+                on_close: move |()| opened.set(None),
             }
         }
     }

@@ -150,7 +150,7 @@ impl Names {
 
     /// The names that answer what is being typed.
     fn offers(&self, asked: Option<Asking>) -> Vec<Offer> {
-        let among = |asked: &str, names: &[String]| {
+        let among = |asked: &str, names: &[String]| -> Vec<Offer> {
             let names = landing::answers(asked, names);
             names.into_iter().map(|name| Offer { name, new: false }).collect()
         };
@@ -262,7 +262,7 @@ pub fn Composer(
     };
     let clear = {
         let device = device.clone();
-        move |_| words.write(&device, String::new())
+        move |_: MouseEvent| words.write(&device, String::new())
     };
     let process = {
         let device = device.clone();
@@ -619,7 +619,7 @@ fn Bar(
             words.write(&device, words_now);
         })
     };
-    let notes = move |_| {
+    let notes = move |_: MouseEvent| {
         let line = words.text.peek().trim_end().to_string();
         words.write(&device, format!("{line}\n"));
     };

@@ -14,7 +14,7 @@ use kit::{
 use reminder::{ReminderAction, ReminderId, ReminderList, Reminders as _};
 use shell::{Account, Place, Running, SettingsView, Shell, nudges::Nudges};
 use timer::{TimerAction, TimerLog, Timers as _};
-use timer_view::{TimerServices, TimerView};
+use timer_view::{Mode, TimerServices, TimerView, plan};
 use today_view::{TodayServices, TodayView};
 use todo::TodoId;
 use todo_view::{TodoDetail, TodoServices, TodoView};
@@ -45,6 +45,8 @@ pub enum Route {
         CalendarPage {},
         #[route("/timer")]
         TimerPage {},
+        #[route("/timer/now")]
+        TimerNowPage {},
         #[route("/settings")]
         SettingsPage {},
         #[route("/auth/callback")]
@@ -73,7 +75,7 @@ pub fn place_of(route: &Route) -> Place {
         Route::InboxPage {} => Place::Inbox,
         Route::TodosPage {} | Route::TodoPage { .. } => Place::Todos,
         Route::CalendarPage {} => Place::Calendar,
-        Route::TimerPage {} => Place::Timer,
+        Route::TimerPage {} | Route::TimerNowPage {} => Place::Timer,
         Route::SettingsPage {} => Place::Settings,
     }
 }
@@ -135,6 +137,11 @@ fn FrameFor(connected: Connected) -> Element {
         })
     });
     let clock = environment.clone();
+    let logged = use_memo(move || {
+        let _ = minute();
+        plan::logged_on(&timers.read(), clock.today(), clock.now(), &clock.zone(), &clock)
+    });
+    let clock = environment.clone();
     let lines = use_memo(move || {
         let _ = minute();
         nudges::nudges(&reminders.read(), &captures.read(), &timers.read(), clock.now(), clock.today())
@@ -152,8 +159,11 @@ fn FrameFor(connected: Connected) -> Element {
     };
     let stop = {
         let (services, environment) = (connected.services.clone(), environment.clone());
+        let mut toasts = use_toasts();
         move |()| {
-            let _ = services.timers.execute(TimerAction::Stop { at: environment.now() });
+            if let Err(why) = services.timers.execute(TimerAction::Stop { at: environment.now() }) {
+                toasts.show("Could not stop the timer", Some(&why.to_string()), None);
+            }
         }
     };
     let put_away = {
@@ -173,13 +183,19 @@ fn FrameFor(connected: Connected) -> Element {
         }
     };
 
-    let online = controller.status.read().online;
+    let (online, connecting, sign_in_ended) = {
+        let status = controller.status.read();
+        (status.online, status.connecting, status.sign_in_ended)
+    };
     rsx! {
         Shell {
             current: place_of(&route),
             inbox_waiting: waiting(),
             running: running(),
+            logged_today: logged(),
             online,
+            connecting,
+            sign_in_ended,
             on_go: move |place| {
                 navigator.push(route_of(place));
             },
@@ -193,7 +209,7 @@ fn FrameFor(connected: Connected) -> Element {
             shell::Composer {
                 services: connected.inbox(),
                 on_timer: move |()| {
-                    navigator.push(Route::TimerPage {});
+                    navigator.push(Route::TimerNowPage {});
                 },
                 on_close: move |()| composing.set(false),
             }
@@ -213,6 +229,9 @@ fn TodayPage() -> Element {
             },
             on_open: move |id: String| {
                 navigator.push(Route::TodoPage { id });
+            },
+            on_open_todos: move |()| {
+                navigator.push(Route::TodosPage {});
             },
             on_open_calendar: move |()| {
                 navigator.push(Route::CalendarPage {});
@@ -316,11 +335,44 @@ fn CalendarPage() -> Element {
     }
 }
 
+fn timer_services(connected: Connected) -> TimerServices {
+    let s = connected.services;
+    TimerServices {
+        timers: s.timers,
+        todos: s.todos,
+        projects: s.projects,
+    }
+}
+
 #[component]
 fn TimerPage() -> Element {
-    let s = connected().services;
+    let navigator = use_navigator();
     rsx! {
-        TimerView { services: TimerServices { timers: s.timers, todos: s.todos, projects: s.projects } }
+        TimerView {
+            services: timer_services(connected()),
+            on_mode: move |mode: Mode| {
+                if mode == Mode::Focus {
+                    navigator.push(Route::TimerNowPage {});
+                }
+            },
+        }
+    }
+}
+
+/// The clock alone, for the work at hand.
+#[component]
+fn TimerNowPage() -> Element {
+    let navigator = use_navigator();
+    rsx! {
+        TimerView {
+            services: timer_services(connected()),
+            mode: Mode::Focus,
+            on_mode: move |mode: Mode| {
+                if mode == Mode::Timer {
+                    navigator.push(Route::TimerPage {});
+                }
+            },
+        }
     }
 }
 
@@ -342,6 +394,8 @@ fn SettingsPage() -> Element {
     rsx! {
         SettingsView {
             account,
+            connecting: status.connecting,
+            version: env!("CARGO_PKG_VERSION"),
             on_sign_in: move |node: String| {
                 spawn(controller.sign_in(node));
             },
