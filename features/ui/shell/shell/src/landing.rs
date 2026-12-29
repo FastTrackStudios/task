@@ -12,7 +12,7 @@ use event::{Event, EventAction};
 use kit::format::{clock12, date_short, duration_short, weekday_short};
 use people::Creator;
 use project::{App, ProjectAction, ProjectId};
-use time::{Date, DateTime, Duration, Instant, TimeOfDay, When, Zone, Zoned, Zones};
+use time::{Date, DateTime, Duration, TimeOfDay, When, Zone, Zoned, Zones};
 use todo::{Todo, TodoAction};
 
 /// How long an event is when only its start was said.
@@ -497,7 +497,7 @@ fn next_hour(now: DateTime) -> Option<DateTime> {
 
 #[cfg(test)]
 mod tests {
-    use time::{FixedZones, Offset};
+    use time::{FixedZones, Instant, Offset};
 
     use super::*;
 
@@ -605,12 +605,12 @@ mod tests {
     #[test]
     fn a_project_nobody_has_is_offered_as_new_and_a_known_one_is_not() {
         let making = making();
-        let unknown = read("buy strings [[Album]]", now(), &making().projects);
+        let unknown = read("buy strings [[Album]]", now(), &making.projects);
         assert_eq!(unknown.new_project(&making.projects), Some("Album"));
         assert!(unknown.make_project(&ProjectId("p1".into()), &making).is_some());
         let slip = read("dinner with Ana +Sam", now(), &making.projects);
         assert_eq!((slip.new_project(&making.projects), slip.kind()), (None, Kind::Inbox));
-        let known = read("buy strings [[spring concert]]", now(), &making().projects);
+        let known = read("buy strings [[spring concert]]", now(), &making.projects);
         assert_eq!(known.new_project(&making.projects), None);
         assert_eq!(known.todo("t1", &making, &FixedZones).project, Some(ProjectId("spring".into())));
     }

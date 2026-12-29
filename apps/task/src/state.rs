@@ -364,6 +364,9 @@ impl Controller {
                     (look.online(), look.loaded())
                 }
             };
+            // Read once is read: a document opened later (a project's) is not
+            // the whole app arriving again.
+            let loaded = if *self.loaded.peek() == Loaded::Ready { Loaded::Ready } else { loaded };
             let connecting = live.is_some() && online.is_none();
             let said = (self.status.peek().online, self.status.peek().connecting);
             if said != (online, connecting) {

@@ -201,6 +201,11 @@ pub(crate) fn TimerWidget(
 
 /// A box to name what you are doing, and Start. No name is fine: it can be
 /// given one while it runs.
+///
+/// Typing does not redraw it: on a tablet each letter goes out to the app and
+/// back, and writing it back would drop the ones typed meanwhile. Nor is it
+/// emptied by Start: it goes away once the clock runs, and if the clock could
+/// not start the words are still there.
 #[component]
 fn StartField(
     placeholder: String,
@@ -210,18 +215,14 @@ fn StartField(
     #[props(default)] on_leave: Option<EventHandler<()>>,
 ) -> Element {
     let mut what = use_signal(String::new);
-    let mut start = move || {
-        let said = what.peek().trim().to_string();
-        what.set(String::new());
-        on_start.call(said);
-    };
+    let start = move || on_start.call(what.peek().trim().to_string());
     rsx! {
         div { class: "flex items-center gap-1",
             input {
                 class: "{FIELD} {class}",
                 placeholder: "{placeholder}",
                 "aria-label": "{placeholder}",
-                value: "{what}",
+                value: "{what.peek()}",
                 onmounted: move |field: Event<MountedData>| async move {
                     if focused {
                         let _ = field.data().set_focus(true).await;

@@ -6,7 +6,7 @@
 
 use dioxus::prelude::*;
 use kit::environment::use_environment;
-use lucide_dioxus::{Ban, CalendarDays, CircleCheck, Folder, FolderPlus, Hourglass, Play, RotateCcw, Square, Trash2, UserRound, X};
+use lucide_dioxus::{Ban, CalendarDays, CircleCheck, Folder, FolderPlus, Hourglass, Play, RotateCcw, Square, Trash, UserRound, X};
 use people::Person;
 use project::ProjectId;
 use time::Date;
@@ -249,7 +249,7 @@ pub(crate) fn RowMenu(
                     }
                     Line {
                         label: "Delete",
-                        icon: rsx! { Trash2 { size: 17 } },
+                        icon: rsx! { Trash { size: 17 } },
                         loud: true,
                         on_pick: move |()| pick.call(Act::Delete),
                     }

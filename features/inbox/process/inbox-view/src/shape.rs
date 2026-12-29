@@ -5,13 +5,16 @@
 use std::collections::BTreeSet;
 
 use capture::Capture;
-use capture_parser::Draft;
+use capture_parser::{Draft, PieceKind};
 use event::{Event, Recurrence};
-use kit::{Environment, format::duration_short};
+use kit::{
+    Environment,
+    format::{date_short, duration_short, weekday_short},
+};
 use people::{Creator, Person};
 use process::Outcome;
 use project::ProjectId;
-use time::{Date, DateTime, Duration, Rule, TimeOfDay, Weekday, When, Zone, Zones};
+use time::{Date, DateTime, Duration, Instant, Rule, TimeOfDay, Weekday, When, Zone, Zones};
 use todo::{Placed, Todo};
 
 /// Context names offered as one-tap chips: the person's own (from the
@@ -44,6 +47,9 @@ pub struct Said {
     pub length: Option<Duration>,
     /// The lines after the first.
     pub notes: String,
+    /// What the first line says that only a to-do has room for (`#gear`,
+    /// `@clinic`, `!high`), as typed and not in the title.
+    pub marks: String,
     /// Everything the first line said, for a to-do (its tags, contexts,
     /// project, priority and repeat).
     pub draft: Draft,
@@ -64,11 +70,11 @@ pub fn reading(capture: &Capture, environment: &Environment, known: &[(ProjectId
     let (line, rest) = words.split_once('\n').unwrap_or((words, ""));
     let line = line.trim();
     let draft = capture_parser::parse_known(line, written, known);
-    let title = if draft.title == "Untitled task" && !line.is_empty() {
+    let (title, marks) = if draft.title == "Untitled task" && !line.is_empty() {
         // Nothing but marks and a date: the words themselves, then.
-        line.chars().take(120).collect()
+        (line.chars().take(120).collect(), String::new())
     } else {
-        draft.title.clone()
+        (draft.title.clone(), marks(line, &draft))
     };
     Said {
         title,
@@ -76,7 +82,36 @@ pub fn reading(capture: &Capture, environment: &Environment, known: &[(ProjectId
         at: draft.at,
         length: draft.length.or(draft.estimate),
         notes: rest.trim().to_string(),
+        marks,
         draft,
+    }
+}
+
+/// The tags, contexts, projects and priority of `line`, as typed.
+fn marks(line: &str, draft: &Draft) -> String {
+    draft
+        .pieces
+        .iter()
+        .filter(|piece| {
+            matches!(
+                piece.kind,
+                PieceKind::Tag | PieceKind::Context | PieceKind::Project | PieceKind::Priority
+            )
+        })
+        .filter_map(|piece| line.get(piece.from..piece.to))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The project a capture is, under the name its first line gives it.
+pub fn project_of(words: &str, id: String, now: Instant) -> Outcome {
+    let (name, _) = crate::deck::split_title_body(words);
+    Outcome::Project {
+        id: ProjectId(id),
+        name,
+        // Projects count in milliseconds, instants in seconds.
+        created: now.0.saturating_mul(1000),
     }
 }
 
@@ -114,6 +149,15 @@ fn slot(todo: &Todo, at: Option<TimeOfDay>, zone: &Zone, zones: &impl Zones) -> 
     })
 }
 
+/// A day as a person says it: "Today", "Tomorrow", else "Wed Dec 30".
+pub fn day_words(day: Date, today: Date) -> String {
+    match day.days_after(today) {
+        0 => "Today".to_string(),
+        1 => "Tomorrow".to_string(),
+        _ => format!("{} {}", weekday_short(day.weekday()), date_short(day)),
+    }
+}
+
 /// "Today", "Tomorrow", "Weekend" and "Next week" as dates: the coming
 /// Saturday is today, on a Saturday.
 pub fn due_choices(today: Date) -> [(&'static str, Date); 4] {
@@ -143,15 +187,14 @@ pub fn lengths(usual: &[(&str, i64)], said: Option<i64>) -> Vec<(String, i64)> {
     chips
 }
 
-/// How many lines a title takes in its box, for a browser that does not size
-/// a box by what is in it: about a phone's line of the title's letters, at
-/// most four.
-pub fn title_rows(title: &str) -> usize {
-    title
-        .lines()
-        .map(|line| line.chars().count().div_ceil(34).max(1))
+/// How many lines `text` takes in its box, for a browser that does not size
+/// a box by what is in it: `letters` is about what fits in one line of a
+/// phone, `most` where the box begins to scroll.
+pub fn rows(text: &str, letters: usize, most: usize) -> usize {
+    text.split('\n')
+        .map(|line| line.chars().count().div_ceil(letters).max(1))
         .sum::<usize>()
-        .clamp(1, 4)
+        .min(most)
 }
 
 /// The form the card shows for a to-do, filled from the draft.
@@ -281,7 +324,9 @@ impl EventForm {
     pub fn new(said: &Said, now: DateTime) -> EventForm {
         let next_hour = ((now.time.seconds_since_midnight() / 3600 + 1) * 60).min(23 * 60);
         EventForm {
-            title: said.title.clone(),
+            // An event has no tags and no contexts: "@clinic" stays in the
+            // title, or it would be gone.
+            title: format!("{} {}", said.title, said.marks).trim_end().to_string(),
             date: said.day.unwrap_or(now.date),
             all_day: said.day.is_some() && said.at.is_none(),
             start: said.at.map_or(next_hour, |at| at.seconds_since_midnight() / 60),
@@ -348,7 +393,7 @@ pub fn created_on(capture: &Capture, zone: &Zone, zones: &impl Zones) -> String 
 
 #[cfg(test)]
 mod tests {
-    use time::{FixedZones, Instant};
+    use time::FixedZones;
 
     use super::*;
 
@@ -432,9 +477,33 @@ mod tests {
 
     #[test]
     fn a_long_title_gets_more_lines() {
-        assert_eq!((title_rows(""), title_rows("Call mum")), (1, 1));
-        assert_eq!(title_rows(&"word ".repeat(12)), 2);
-        assert_eq!(title_rows(&"word ".repeat(300)), 4);
+        let rows = |text: &str| rows(text, 28, 4);
+        assert_eq!((rows(""), rows("Call mum")), (1, 1));
+        assert_eq!(rows(&"word ".repeat(10)), 2);
+        assert_eq!(rows(&"word ".repeat(300)), 4);
+        assert_eq!(rows("one\ntwo\n"), 3, "the line being begun counts");
+    }
+
+    #[test]
+    fn a_day_is_said_the_way_a_person_says_it() {
+        let words = |on: &str| day_words(day(on), day("2026-12-11"));
+        assert_eq!(
+            [words("2026-12-11"), words("2026-12-12"), words("2026-12-30"), words("2026-12-09")],
+            ["Today", "Tomorrow", "Wed Dec 30", "Wed Dec 9"].map(String::from)
+        );
+    }
+
+    #[test]
+    fn a_project_is_called_by_its_first_line_and_made_in_milliseconds() {
+        let made = project_of("Renovate the studio\nstart with the floor", "p1".into(), Instant(1_797_000_000));
+        assert_eq!(
+            made,
+            Outcome::Project {
+                id: ProjectId("p1".into()),
+                name: "Renovate the studio".into(),
+                created: 1_797_000_000_000,
+            }
+        );
     }
 
     #[test]
@@ -485,14 +554,14 @@ mod tests {
         assert!(shape.waiting(day("2026-12-11")).is_none(), "who is needed");
         shape.who = "  ".into();
         assert!(!shape.can_wait(), "and the form says so before it is tried");
-        shape.who = "Sam".into();
+        shape.who = "Ana".into();
         assert!(shape.can_wait());
         assert!(matches!(shape.waiting(day("2026-12-11")), Some(Outcome::Waiting { asked_on, .. }) if asked_on == day("2026-12-11")));
     }
 
     #[test]
     fn an_event_form_starts_at_the_next_hour_and_builds_a_timed_event() {
-        let form = EventForm::new(&said("Dentist #health"), friday().zoned_now().local());
+        let form = EventForm::new(&said("Dentist"), friday().zoned_now().local());
         assert_eq!((form.title.as_str(), form.start, form.all_day), ("Dentist", 10 * 60, false));
         let event = form.event("e1", &Zone::utc(), &FixedZones).expect("an event");
         let When::Timed { start, end } = event.when else { panic!("timed") };
@@ -509,6 +578,13 @@ mod tests {
     fn an_event_keeps_the_day_the_place_and_the_rest_of_the_words() {
         let mut form = EventForm::new(&said("Dentist tomorrow\nbring the letter"), friday().zoned_now().local());
         assert_eq!((form.title.as_str(), form.date, form.all_day), ("Dentist", day("2026-12-12"), true));
+        let marked = EventForm::new(&said("Dentist tomorrow @clinic #health"), friday().zoned_now().local());
+        assert_eq!(marked.title, "Dentist @clinic #health", "what an event has no room for is not lost");
+        assert_eq!(
+            EventForm::new(&said("#idea"), friday().zoned_now().local()).title,
+            "#idea",
+            "and not said twice"
+        );
         form.place = " Mill Road 3 ".into();
         let event = form.event("e1", &Zone::utc(), &FixedZones).expect("an event");
         assert_eq!((event.place.as_str(), event.notes.as_str()), ("Mill Road 3", "bring the letter"));

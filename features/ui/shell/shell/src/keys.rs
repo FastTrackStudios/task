@@ -121,8 +121,10 @@ pub fn read(press: &Press, begun: Option<&Begun>, now: Instant) -> Meaning {
     };
     let busy = press.field || press.dialog;
     let bound = |keys: &str| BINDINGS.iter().find(|binding| binding.keys == keys && (binding.anywhere || !busy));
-    if let Some(first) = begun.filter(|begun| (0..=WAIT).contains(&(now.0 - begun.at.0))) {
-        return bound(&format!("{} {chord}", first.first)).map_or(Meaning::Nothing, |binding| Meaning::Do(binding.does));
+    if let Some(first) = begun.filter(|begun| (0..=WAIT).contains(&(now.0 - begun.at.0)))
+        && let Some(binding) = bound(&format!("{} {chord}", first.first))
+    {
+        return Meaning::Do(binding.does);
     }
     if let Some(binding) = bound(&chord) {
         return Meaning::Do(binding.does);
@@ -247,6 +249,8 @@ mod tests {
             assert_eq!(after_g(key, 1), Meaning::Do(KeyAction::Go(place)), "g then {key}");
         }
         assert_eq!(after_g("x", 1), Meaning::Nothing);
+        assert_eq!(after_g("q", 1), Meaning::Do(KeyAction::Capture), "no pair: q by itself");
+        assert!(matches!(after_g("g", 1), Meaning::Wait(_)), "g again begins again");
         assert_eq!(read(&plain("t"), None, NOW), Meaning::Nothing, "a screen's own");
     }
 

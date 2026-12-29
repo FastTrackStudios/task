@@ -2,11 +2,13 @@
 // (`true`), a swipe left while it is up puts it away (`false`). Only the edge,
 // because the screens have sideways swipes of their own (the calendar's days,
 // a card in the inbox). Measured here, so a finger that moves costs the app
-// one message and not one for every pixel.
+// one message and not one for every pixel. A frame mounted again (another
+// sign-in) takes over from the one before it.
+if (window.__taskDrawer) window.__taskDrawer.abort();
+const mounted = new AbortController();
+window.__taskDrawer = mounted;
 const EDGE = 28;
 const FAR = 70;
-const old = window.__taskDrawer || [];
-for (const [name, act] of old) window.removeEventListener(name, act);
 let from = null;
 const start = (event) => {
   const touch = event.touches[0];
@@ -28,7 +30,6 @@ const move = (event) => {
     dioxus.send(open);
   }
 };
-const listeners = [['touchstart', start], ['touchmove', move]];
-for (const [name, act] of listeners) window.addEventListener(name, act, { passive: true });
-window.__taskDrawer = listeners;
-await new Promise(() => {});
+window.addEventListener('touchstart', start, { passive: true, signal: mounted.signal });
+window.addEventListener('touchmove', move, { passive: true, signal: mounted.signal });
+await new Promise((gone) => mounted.signal.addEventListener('abort', gone));

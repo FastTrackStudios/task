@@ -53,12 +53,12 @@ impl Fakes {
             events: self.events.clone(),
             timers: self.timers.clone(),
             projects: self.projects.clone(),
-            me: Creator::new("me", "Cody"),
+            me: Creator::new("user:me", "Me"),
         }
     }
 
     fn capture(&self, id: &str, words: &str, created: &str) -> Capture {
-        let mut capture = Capture::new(id, words, Source::Ui, at(created), Creator::new("me", "Cody"));
+        let mut capture = Capture::new(id, words, Source::Ui, at(created), Creator::new("user:me", "Me"));
         capture.status = Status::Open;
         self.captures
             .execute(CaptureAction::Add { capture: capture.clone() })
@@ -166,8 +166,8 @@ fn nothing_is_not_said_before_the_first_sync() {
 #[test]
 fn a_person_named_in_the_words_stays_in_them() {
     let fakes = Fakes::new();
-    fakes.capture("a", "Ask @casey about the amp", "2026-12-11T14:07:00Z");
-    assert!(render(&fakes, None).contains("Ask @casey about the amp"));
+    fakes.capture("a", "Ask @ana about the amp", "2026-12-11T14:07:00Z");
+    assert!(render(&fakes, None).contains("Ask @ana about the amp"));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn waiting_names_the_person_and_the_day_asked() {
     fakes.capture("c1", "Quote for the roof", "2026-12-10T10:00:00Z");
     let outcome = Outcome::Waiting {
         todo: Todo::new("t1", "Quote for the roof", at(NOW)),
-        person: Person::named("Sam").expect("a name"),
+        person: Person::named("Ana").expect("a name"),
         asked_on: today(),
     };
     run::decide(&fakes.services(), &fakes.card("c1"), &outcome, today()).expect("decided");
@@ -235,10 +235,10 @@ fn waiting_names_the_person_and_the_day_asked() {
 #[test]
 fn do_it_now_starts_the_clock_and_finishing_stops_it() {
     let fakes = Fakes::new();
-    fakes.capture("c1", "Reply to Sam", "2026-12-10T10:00:00Z");
+    fakes.capture("c1", "Reply to Ana", "2026-12-10T10:00:00Z");
     let services = fakes.services();
     let outcome = Outcome::DoNow {
-        todo: Todo::new("t1", "Reply to Sam", at(NOW)),
+        todo: Todo::new("t1", "Reply to Ana", at(NOW)),
         entry: timer::EntryId("e1".into()),
         at: at(NOW),
     };
@@ -269,7 +269,7 @@ fn do_it_now_starts_the_clock_and_finishing_stops_it() {
 fn done_now_is_done_when_the_clock_went_on_to_something_else() {
     use timer::Timers as _;
     let fakes = Fakes::new();
-    fakes.capture("c1", "Reply to Sam", "2026-12-10T10:00:00Z");
+    fakes.capture("c1", "Reply to Ana", "2026-12-10T10:00:00Z");
     fakes.capture("c2", "Order strings", "2026-12-10T11:00:00Z");
     let services = fakes.services();
     for (id, todo, entry, from) in [("c1", "t1", "e1", NOW), ("c2", "t2", "e2", "2026-12-11T17:20:00Z")] {
@@ -355,7 +355,7 @@ fn a_decision_on_words_never_stored_is_undone_into_the_inbox() {
     for outcome in [Outcome::Later { response: Response::Good }, Outcome::Done, Outcome::Delete] {
         let fakes = Fakes::new();
         let services = fakes.services();
-        let fresh = Capture::new("n1", "Idea for the intro", Source::Ui, at(NOW), Creator::new("me", "Cody"));
+        let fresh = Capture::new("n1", "Idea for the intro", Source::Ui, at(NOW), Creator::new("user:me", "Me"));
         let card = Card {
             capture: fresh.clone(),
             stored: false,
@@ -392,7 +392,7 @@ fn a_suggestion_can_be_kept_or_dismissed() {
 #[test]
 fn closing_a_fresh_capture_undecided_files_it_open() {
     let fakes = Fakes::new();
-    let fresh = Capture::new("n1", "Idea for the intro", Source::Ui, at(NOW), Creator::new("me", "Cody"));
+    let fresh = Capture::new("n1", "Idea for the intro", Source::Ui, at(NOW), Creator::new("user:me", "Me"));
     run::close_undecided(
         &fakes.services(),
         &Card {

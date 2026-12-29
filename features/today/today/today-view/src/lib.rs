@@ -179,13 +179,13 @@ pub fn TodayView(
 
     let now = drawn.read().clone();
     let to_process = now.to_process();
+    let loading = loaded == Loaded::Loading;
     if now.is_bare() {
-        let waiting_for_copies = loaded == Loaded::Loading;
         return rsx! {
             div { class: "mx-auto flex w-full max-w-3xl flex-col pt-1 pb-8 md:pt-6", "data-testid": "today",
                 TodayHeader { date: now.date }
                 div { class: "px-4",
-                    if waiting_for_copies {
+                    if loading {
                         LoadingState { rows: 3 }
                     } else {
                         p { class: "py-24 text-center text-[15px] text-muted-foreground", "Nothing due. Enjoy it." }
@@ -227,7 +227,7 @@ pub fn TodayView(
                     }
                 }
                 div { class: "flex w-full min-w-0 flex-col gap-6 lg:col-start-1",
-                    Queue { rows: now.queue, overdue: now.overdue, on_done: done, on_open, on_more: on_open_todos }
+                    Queue { rows: now.queue, overdue: now.overdue, loading, on_done: done, on_open, on_more: on_open_todos }
                     if !now.waiting.is_empty() {
                         Waiting { rows: now.waiting, on_open }
                     }
@@ -446,11 +446,16 @@ fn ToProcess(count: usize, on_open: EventHandler<()>) -> Element {
 fn Queue(
     rows: Vec<Row>,
     overdue: usize,
+    /// The to-dos may only not have arrived, though something else has.
+    loading: bool,
     on_done: EventHandler<String>,
     on_open: EventHandler<String>,
     on_more: Option<EventHandler<()>>,
 ) -> Element {
     let mut all = use_signal(|| false);
+    if rows.is_empty() && loading {
+        return rsx! { LoadingState { rows: 3 } };
+    }
     if rows.is_empty() {
         return rsx! {
             p { class: "py-8 text-center text-[15px] text-muted-foreground", "Nothing due. Enjoy it." }

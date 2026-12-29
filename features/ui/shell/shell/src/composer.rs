@@ -26,8 +26,8 @@ use kit::{
     toast::{Undo, use_toasts},
 };
 use lucide_dioxus::{
-    AlignLeft, ArrowRight, ArrowUp, AtSign, CalendarDays, Check, Clock, Eraser, Flag, Folder, FolderPlus, Hash, Hourglass, Repeat, Tag,
-    Timer, X,
+    ArrowRight, ArrowUp, AtSign, CalendarDays, Check, Clock, Eraser, Flag, Folder, FolderPlus, Hash, Hourglass, Repeat, Tag,
+    TextAlignStart, Timer, X,
 };
 use people::Creator;
 use project::{ProjectId, Projects as _};
@@ -647,7 +647,7 @@ fn Bar(
                     }
                 }
                 if !said.notes && !blank {
-                    button { r#type: "button", class: QUICK, onclick: notes, AlignLeft { size: 15 } "Notes" }
+                    button { r#type: "button", class: QUICK, onclick: notes, TextAlignStart { size: 15 } "Notes" }
                 }
                 if kind == Kind::Inbox {
                     button {

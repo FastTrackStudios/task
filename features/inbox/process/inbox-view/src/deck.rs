@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 
 use capture::{Capture, CaptureId, CaptureList, Source, Status};
-use kit::format::age;
+use capture_parser::{Draft, parse_known};
+use kit::format::{age, clock12, date_short, weekday_short};
 use people::Creator;
 use process::{Outcome, Plan, Write};
 use time::{Date, Instant, Zone, Zones};
@@ -235,7 +236,8 @@ pub fn split_title_body(words: &str) -> (String, String) {
 
 /// A line read for its marks: the words with `#tags` and `@contexts` lifted
 /// out (they are drawn as badges), and the marks themselves, each once, in
-/// the order written. Punctuation after a mark stays in the text.
+/// the order written. Punctuation after a mark goes to the word before it,
+/// so the sentence still ends: "Buy milk @errands." reads "Buy milk."
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lifted {
     pub text: String,
@@ -245,7 +247,7 @@ pub struct Lifted {
 
 /// Read `line` for its marks. An `@name` is a context only when it is one of
 /// `contexts` (the ones the to-dos use, and the usual few); any other is a
-/// person, and stays where the sentence needs it: "Ask @casey about the
+/// person, and stays where the sentence needs it: "Ask @ana about the
 /// amp" (`process.capture.people`).
 pub fn lift_marks(line: &str, contexts: &[String]) -> Lifted {
     let mut lifted = Lifted::default();
@@ -273,24 +275,48 @@ pub fn lift_marks(line: &str, contexts: &[String]) -> Lifted {
             kept.push(word.to_string());
             continue;
         }
-        if !tail.is_empty() {
-            kept.push(tail.to_string());
+        if let Some(before) = kept.last_mut().filter(|word| word.ends_with(char::is_alphanumeric)) {
+            before.push_str(tail);
         }
     }
     lifted.text = kept.join(" ");
     lifted
 }
 
+/// Whether `creator` is the person whose inbox this is. Task holds one
+/// person's things, so every `user:` is them, under whatever name the place
+/// it was typed knew them by (the signed-in app, the CLI on a laptop, the
+/// app before signing in). An assistant is a `bot:`.
+pub fn is_mine(creator: &Creator, me: &Creator) -> bool {
+    creator
+        .key
+        .as_ref()
+        .is_some_and(|key| key.starts_with("user:") || Some(key) == me.key.as_ref())
+}
+
 /// Who a capture came from, the way a row says it: nothing for one from
 /// before creators were written, "from you", or "from Atlas".
 pub fn from_label(creator: &Creator, me: &Creator) -> Option<String> {
-    if creator.is_nobody() {
-        return None;
-    }
-    if creator.key.is_some() && creator.key == me.key {
+    if is_mine(creator, me) {
         return Some("from you".to_string());
     }
     creator.name.as_ref().map(|name| format!("from {name}"))
+}
+
+/// The day the words name, and the time: "today", "tomorrow 3 PM",
+/// "Fri 12:30 PM", "Jan 20". Said a while ago, "tomorrow" is a day by now.
+fn when_said(draft: &Draft, today: Date) -> Option<String> {
+    let due = draft.due?;
+    let day = match due.days_after(today) {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        2..=6 => weekday_short(due.weekday()).to_string(),
+        _ => date_short(due),
+    };
+    Some(match draft.at {
+        Some(at) => format!("{day} {}", clock12(u16::from(at.hour()) * 60 + u16::from(at.minute()))),
+        None => day,
+    })
 }
 
 /// One row of the list, as plain data (so the list re-renders only when a
@@ -307,6 +333,27 @@ pub struct Row {
     pub from: Option<String>,
     pub tags: Vec<String>,
     pub contexts: Vec<String>,
+    /// All of the above in one line, for a phone: how old it is, then
+    /// whatever else there is to say.
+    pub facts: String,
+}
+
+impl Row {
+    /// The line of facts: "3h · Fri 12:30 PM · #garden · about the quote".
+    /// That a thought is your own goes without saying.
+    fn facts(&self, mine: bool, when: Option<String>) -> String {
+        let suggested = (self.kind == CaptureKind::Suggested).then(|| "suggested".to_string());
+        let from = self.from.clone().filter(|_| !mine);
+        let rest = Some(self.rest.clone()).filter(|rest| !rest.is_empty());
+        [Some(self.age.clone()), suggested, from, when]
+            .into_iter()
+            .flatten()
+            .chain(self.tags.iter().map(|tag| format!("#{tag}")))
+            .chain(self.contexts.iter().map(|context| format!("@{context}")))
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
 }
 
 /// Everything a row needs to be read from a capture.
@@ -337,7 +384,11 @@ pub fn row<Z: Zones>(at: usize, capture: &Capture, reading: &Reading<'_, Z>) -> 
             contexts.push(context);
         }
     }
-    Row {
+    let wall = |at: Instant| reading.zones.zoned(reading.zone, at).map(|at| at.local());
+    let when = wall(capture.created)
+        .zip(wall(reading.now))
+        .and_then(|(written, now)| when_said(&parse_known(&line, written, &[]), now.date));
+    let mut row = Row {
         id: capture.id.clone(),
         at,
         kind: CaptureKind::of(capture),
@@ -348,7 +399,10 @@ pub fn row<Z: Zones>(at: usize, capture: &Capture, reading: &Reading<'_, Z>) -> 
         from: from_label(&capture.creator, reading.me),
         tags,
         contexts,
-    }
+        facts: String::new(),
+    };
+    row.facts = row.facts(is_mine(&capture.creator, reading.me), when);
+    row
 }
 
 /// What processing a capture did: the deck says so in a toast and offers
@@ -645,17 +699,24 @@ mod tests {
     fn marks_are_lifted_out_of_the_words() {
         let contexts = ["@errands".to_string()];
         let lifted = lift_marks("Return the books #chore @Errands, then #chore again", &contexts);
-        assert_eq!(lifted.text, "Return the books , then again");
+        assert_eq!(lifted.text, "Return the books, then again");
         assert_eq!(lifted.tags, ["chore"]);
         assert_eq!(lifted.contexts, ["Errands"]);
         assert_eq!(lift_marks("issue #12 and a@b.com", &contexts).tags, Vec::<String>::new());
+        let home = ["@home".to_string()];
+        assert_eq!(
+            lift_marks("Descale the espresso machine #chore @home.", &home).text,
+            "Descale the espresso machine."
+        );
+        assert_eq!(lift_marks("Milk, @home, then", &home).text, "Milk, then", "one comma is enough");
+        assert_eq!(lift_marks("#idea.", &home).text, "", "nothing for it to end");
     }
 
     #[test]
     fn a_person_stays_in_the_sentence() {
         let contexts = ["@errands".to_string()];
-        let lifted = lift_marks("Ask @casey about the amp @errands", &contexts);
-        assert_eq!(lifted.text, "Ask @casey about the amp");
+        let lifted = lift_marks("Ask @ana about the amp @errands", &contexts);
+        assert_eq!(lifted.text, "Ask @ana about the amp");
         assert_eq!(lifted.contexts, ["errands"]);
     }
 
@@ -670,7 +731,7 @@ mod tests {
 
     #[test]
     fn a_row_says_age_and_author() {
-        let me = Creator::new("me", "Cody");
+        let me = Creator::new("user:me", "Me");
         let zone = Zone::utc();
         let contexts = ["@calls".to_string()];
         let reading = Reading {
@@ -680,21 +741,66 @@ mod tests {
             zones: &FixedZones,
             contexts: &contexts,
         };
-        let mut mine = capture("m", "Call Sam #phone\nabout the quote @calls", "2026-10-15T09:00:00Z");
+        let mut mine = capture("m", "Call Ana #phone\nabout the quote @calls", "2026-10-15T09:00:00Z");
         mine.creator = me.clone();
         let one = row(0, &mine, &reading);
         assert_eq!((one.age.as_str(), one.from.as_deref()), ("3h", Some("from you")));
-        assert_eq!((one.title.as_str(), one.rest.as_str()), ("Call Sam", "about the quote"));
+        assert_eq!((one.title.as_str(), one.rest.as_str()), ("Call Ana", "about the quote"));
         assert_eq!(
             (one.tags.as_slice(), one.contexts.as_slice()),
             (["phone".to_string()].as_slice(), ["calls".to_string()].as_slice())
         );
-        mine.creator = Creator::new("atlas", "Atlas");
-        assert_eq!(row(0, &mine, &reading).from.as_deref(), Some("from Atlas"));
+        assert_eq!(one.facts, "3h · #phone · @calls · about the quote", "that it is mine goes without saying");
+        mine.creator = Creator::new("user:ana", "ana");
+        assert_eq!(
+            row(0, &mine, &reading).from.as_deref(),
+            Some("from you"),
+            "typed on a laptop that knows me by another name"
+        );
+        mine.creator = Creator::new("bot:atlas", "Atlas");
+        let theirs = row(0, &mine, &reading);
+        assert_eq!(theirs.from.as_deref(), Some("from Atlas"));
+        assert!(theirs.facts.starts_with("3h · from Atlas · "), "{}", theirs.facts);
         mine.creator = Creator::nobody();
         assert_eq!(row(0, &mine, &reading).from, None, "from before creators were written");
         mine.words = "#idea @calls".into();
         assert_eq!(row(0, &mine, &reading).title, "#idea @calls", "a row is never blank");
+    }
+
+    #[test]
+    fn a_row_says_the_day_its_words_name_as_it_is_now() {
+        let me = Creator::new("user:me", "Me");
+        let zone = Zone::utc();
+        // A Thursday.
+        let reading = Reading {
+            me: &me,
+            now: at("2026-10-15T12:00:00Z"),
+            zone: &zone,
+            zones: &FixedZones,
+            contexts: &[],
+        };
+        let facts = |words: &str, created: &str| row(0, &capture("c", words, created), &reading).facts;
+        assert_eq!(facts("lunch friday at 12:30", "2026-10-15T09:00:00Z"), "3h · tomorrow 12:30 PM");
+        assert_eq!(facts("call the drummer tomorrow", "2026-10-14T13:00:00Z"), "23h · today");
+        assert_eq!(facts("pack the car sunday", "2026-10-15T12:00:00Z"), "now · Sun");
+        assert_eq!(facts("the green one", "2026-10-15T12:00:00Z"), "now");
+    }
+
+    #[test]
+    fn a_suggestion_says_so_in_its_facts() {
+        let me = Creator::new("user:me", "Me");
+        let zone = Zone::utc();
+        let reading = Reading {
+            me: &me,
+            now: at("2026-10-15T12:00:00Z"),
+            zone: &zone,
+            zones: &FixedZones,
+            contexts: &[],
+        };
+        let mut idea = capture("c", "Renew the domain", "2026-10-15T11:00:00Z");
+        idea.status = Status::Suggested;
+        idea.creator = Creator::new("bot:atlas", "Atlas");
+        assert_eq!(row(0, &idea, &reading).facts, "1h · suggested · from Atlas");
     }
 
     #[test]

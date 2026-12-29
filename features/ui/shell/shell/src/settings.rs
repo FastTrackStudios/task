@@ -137,7 +137,9 @@ fn AccountSection(
                             spellcheck: "false",
                             placeholder: "https://drive.fasttrackstudio.app",
                             "aria-label": "Drive node",
-                            value: "{node}",
+                            // Typing does not redraw it, so no letter typed on a
+                            // phone is written over by the one before.
+                            value: "{node.peek()}",
                             disabled: busy,
                             oninput: move |event| node.set(event.value()),
                             onkeydown: move |event: KeyboardEvent| {

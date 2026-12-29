@@ -124,6 +124,12 @@ fn an_empty_day_says_so_once_the_copies_are_read() {
     let loading = fakes.render(Loaded::Loading);
     assert!(!loading.contains("Nothing due"), "nobody knows yet: {loading}");
     assert!(loading.contains("animate-pulse"));
+    fakes.event("a", "Standup", "09:30", "09:45");
+    let first_come = fakes.render(Loaded::Loading);
+    assert!(
+        first_come.contains("Standup") && !first_come.contains("Nothing due"),
+        "the events came before the to-dos: {first_come}"
+    );
 }
 
 #[test]

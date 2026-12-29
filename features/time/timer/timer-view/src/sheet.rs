@@ -13,7 +13,7 @@ use kit::{
     format::date_short,
     sheet::{SheetClose, SheetGroup, SheetRow, SheetSearch},
 };
-use lucide_dioxus::{Check, ChevronRight, Trash2};
+use lucide_dioxus::{Check, ChevronRight, Trash};
 use time::{Date, Interval};
 use timer::{Entry, For, TimerAction};
 
@@ -433,7 +433,7 @@ fn EntrySheet(
                                 hands.delete(&id);
                                 on_close.call(());
                             },
-                            Trash2 { size: 17 }
+                            Trash { size: 17 }
                             "Delete entry"
                         }
                     }

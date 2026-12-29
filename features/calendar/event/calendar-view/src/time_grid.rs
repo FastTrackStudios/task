@@ -174,9 +174,10 @@ fn WholeDays(bars: Vec<Item>, days: Vec<Date>, on_open: EventHandler<Item>, on_n
             Some((bar, item))
         })
         .collect();
+    let empty = shown.is_empty();
     rsx! {
         // With nothing on it, it is only somewhere to double-click: a desk's.
-        div { class: if shown.is_empty() { "hidden border-t border-border/40 md:flex" } else { "flex border-t border-border/40" },
+        div { class: if empty { "hidden border-t border-border/40 md:flex" } else { "flex border-t border-border/40" },
             div { class: "flex w-[var(--rail)] shrink-0 items-start justify-end pr-1.5 pt-1 text-[10px] text-muted-foreground",
                 if tracks > ROWS {
                     button {

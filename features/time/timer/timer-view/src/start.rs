@@ -10,7 +10,7 @@ use kit::{
     environment::use_environment,
     format::fmt_hms,
 };
-use lucide_dioxus::{Check, CircleCheck, Folder, History, Maximize2, Play};
+use lucide_dioxus::{Check, CircleCheck, Folder, Maximize2, Play, RotateCcwClock};
 use timer::{EntryId, For, Timers as _};
 
 use crate::{
@@ -201,7 +201,7 @@ fn icon_of(on: &For) -> Element {
             CircleCheck { size: 18 }
         },
         For::Event(_) | For::None => rsx! {
-            History { size: 18 }
+            RotateCcwClock { size: 18 }
         },
     }
 }
