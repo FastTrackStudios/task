@@ -243,7 +243,8 @@ fn a_project_not_heard_of_yet_has_no_raw_id_for_a_heading() {
         project: Some(ProjectId("0f3a-77".into())),
         ..todo("Comp vocals", None)
     };
-    let sections = sections(&list([filed]), &TimerLog::new(), day(TODAY), &[]);
+    let todos = list([filed]);
+    let sections = sections(&todos, &TimerLog::new(), day(TODAY), &[]);
     assert_eq!(sections.anytime[0].0.as_deref(), Some("Unnamed project"));
 }
 

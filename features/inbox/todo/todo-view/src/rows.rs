@@ -82,7 +82,10 @@ pub fn shown(list: &TodoList, log: &TimerLog, names: &[(ProjectId, String)], fil
     let row = |todo: &Todo, depth: u8| row_of(todo, depth, list, log, names, today);
 
     let kept = TodoList::from_todos(visible.shown.iter().map(|todo| (*todo).clone()));
-    let sections = today::sections(&kept, log, today, names);
+    let mut sections = today::sections(&kept, log, today, names);
+    // The whole list says which project is being worked on, also when a
+    // filter hides the to-do its clock runs on.
+    today::sort_queue(&mut sections.today, list, log);
     let family = |todos: &[&Todo]| -> Vec<RowData> {
         arrange_families(todos.to_vec(), |todo| todo.id.clone(), |todo| todo.parent.clone())
             .into_iter()
@@ -129,6 +132,33 @@ mod tests {
 
     fn day(text: &str) -> Date {
         text.parse().expect("a date")
+    }
+
+    #[test]
+    fn the_page_and_today_agree_when_a_filter_hides_the_todo_being_timed() {
+        let mix = Some(ProjectId("mix".into()));
+        let mut timed = Todo::new("timed", "Comp vocals", Instant(0));
+        timed.project = mix.clone();
+        timed.status = Status::Done;
+        let mut same = Todo::new("same", "Bounce stems", Instant(0));
+        same.project = mix;
+        same.due = Some(day("2026-12-11"));
+        let mut older = Todo::new("older", "Master review", Instant(0));
+        older.due = Some(day("2026-12-01"));
+        let list = TodoList::from_todos([timed, same, older]);
+        let log = TimerLog::new()
+            .apply(&timer::TimerAction::Start {
+                id: timer::EntryId("e".into()),
+                at: Instant(0),
+                description: String::new(),
+                on: For::Todo("timed".into()),
+            })
+            .expect("started");
+        let out = shown(&list, &log, &[], &Filters::default(), day("2026-12-11"), &Here::default());
+        let page: Vec<&str> = out.groups[0].rows.iter().map(|row| row.id.as_str()).collect();
+        let queue = today::queue(&list, &log, day("2026-12-11"));
+        assert_eq!(page, queue.iter().map(|todo| todo.id.0.as_str()).collect::<Vec<_>>());
+        assert_eq!(page, ["same", "older"]);
     }
 
     #[test]
