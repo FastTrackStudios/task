@@ -105,6 +105,10 @@ pub struct Entry {
     /// for what older versions wrote).
     #[serde(default)]
     pub clocked: Option<Clocked>,
+    /// The project it was in, said on the entry itself once the to-do or
+    /// event that said so is gone.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 impl Entry {
@@ -137,6 +141,8 @@ pub struct EntryChange {
     /// `Some(None)` reopens it (and is refused while another runs).
     #[serde(default)]
     pub end: Option<Option<Instant>>,
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 /// Everything a person (or a program) does to the timer.
@@ -291,19 +297,7 @@ impl TimerLog {
         let mut entries = self.entries.clone();
         for (id, theirs) in &other.entries {
             let kept = match entries.get(id) {
-                Some(mine)
-                    if (mine.end.is_some(), mine.end, &mine.description, &mine.on, mine.start, mine.clocked)
-                        >= (
-                            theirs.end.is_some(),
-                            theirs.end,
-                            &theirs.description,
-                            &theirs.on,
-                            theirs.start,
-                            theirs.clocked,
-                        ) =>
-                {
-                    mine.clone()
-                }
+                Some(mine) if further_along(mine) >= further_along(theirs) => mine.clone(),
                 _ => theirs.clone(),
             };
             entries.insert(id.clone(), kept);
@@ -401,6 +395,7 @@ impl TimerLog {
                         description: description.clone(),
                         on: on.clone(),
                         clocked: None,
+                        project: None,
                     },
                 );
             }
@@ -452,6 +447,7 @@ impl TimerLog {
                 description: description.into(),
                 on: on.clone(),
                 clocked: Some(clocked),
+                project: None,
             },
         );
     }
@@ -500,6 +496,7 @@ impl TimerLog {
             description: change.description.clone().unwrap_or_else(|| was.description.clone()),
             on: change.on.clone().unwrap_or_else(|| was.on.clone()),
             clocked: was.clocked,
+            project: change.project.clone().or_else(|| was.project.clone()),
         };
         if entry.end.is_some_and(|end| end < entry.start) {
             return Err(TimerError::EndsBeforeStart);
@@ -534,6 +531,20 @@ impl TimerLog {
             clocked => clocked,
         }
     }
+}
+
+/// How far along an entry is, to choose between two devices' versions of it.
+fn further_along(entry: &Entry) -> impl Ord {
+    let Entry {
+        end,
+        description,
+        on,
+        start,
+        clocked,
+        project,
+        ..
+    } = entry;
+    (end.is_some(), *end, description, on, *start, *clocked, project)
 }
 
 /// The timer, kept somewhere (a Loro document carried by Drive; or a fake).

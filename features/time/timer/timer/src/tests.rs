@@ -177,6 +177,7 @@ fn three_open_entries_settle_into_a_chain() {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("b"),
@@ -185,6 +186,7 @@ fn three_open_entries_settle_into_a_chain() {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("c"),
@@ -193,6 +195,7 @@ fn three_open_entries_settle_into_a_chain() {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         },
     ]);
     let settled = log.settled();
@@ -211,6 +214,7 @@ fn an_action_settles_what_it_was_given() {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("b"),
@@ -219,6 +223,7 @@ fn an_action_settles_what_it_was_given() {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         },
     ]);
     let stopped = run(&log, stop(t(80)));
@@ -258,6 +263,7 @@ fn tracked_seconds_clamps_negative_spans() {
             description: String::new(),
             on: todo("t1"),
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("skewed"),
@@ -266,6 +272,7 @@ fn tracked_seconds_clamps_negative_spans() {
             description: String::new(),
             on: todo("t1"),
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("running"),
@@ -274,6 +281,7 @@ fn tracked_seconds_clamps_negative_spans() {
             description: String::new(),
             on: todo("t1"),
             clocked: None,
+            project: None,
         },
         Entry {
             id: id("other"),
@@ -282,6 +290,7 @@ fn tracked_seconds_clamps_negative_spans() {
             description: String::new(),
             on: todo("t2"),
             clocked: None,
+            project: None,
         },
     ]);
     assert_eq!(
@@ -509,6 +518,7 @@ fn an_action_is_json_a_person_or_a_program_can_send() {
         description: "mix".into(),
         on: todo("t1"),
         clocked: None,
+        project: None,
     };
     let json = serde_json::to_string(&entry).unwrap();
     assert!(json.contains("\"for\":\"todo:t1\""), "{json}");
@@ -730,9 +740,10 @@ fn a_running_entry_whose_start_was_moved_back_runs_on() {
 
 #[test]
 fn an_entry_an_older_version_wrote_reads_as_it_did() {
+    // Neither `clocked` nor `project`.
     let old = r#"{"id": "a", "start": 1800000000, "end": null, "description": "mix", "for": "todo:mix"}"#;
     let open: Entry = serde_json::from_str(old).unwrap();
-    assert_eq!(open.clocked, None);
+    assert_eq!((open.clocked, &open.project), (None, &None));
     let log = TimerLog::from_entries([open.clone()]);
     assert!(log.in_progress(&todo("mix")));
     // Still running, it is a clock like any other.

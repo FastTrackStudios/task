@@ -148,8 +148,12 @@ fn add(report: &mut Report, entry: &Entry, window: Interval, now: Instant, zone:
     let Some(inside) = Interval { start: entry.start, end }.clipped_to(&window) else {
         return;
     };
-    let project = directory.project_of(&entry.on);
-    let people = directory.people_of(&entry.on);
+    // What it was for says which project; once that is gone, the entry does.
+    let project = directory.project_of(&entry.on).or_else(|| entry.project.clone());
+    let people = project
+        .as_ref()
+        .and_then(|project| directory.project_people.get(project).cloned())
+        .unwrap_or_default();
     for (day, piece) in split_by_day(inside, zone, zones) {
         let time = piece.length();
         *report.by_day.entry(day).or_insert(Duration::seconds(0)) = report.on(day).plus(time);

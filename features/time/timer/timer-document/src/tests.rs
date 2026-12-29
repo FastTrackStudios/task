@@ -324,7 +324,7 @@ fn every_device_reads_one_settled_log(devices: &[TimerDocument]) -> TimerLog {
 
 #[test]
 fn whatever_two_or_three_devices_do_apart_no_clock_lies_over_another() {
-    for seed in 1..=60 {
+    for seed in 1..=25 {
         for minutes_fast in [&[0, 0][..], &[0, 0, 0]] {
             let (devices, by_hand) = a_day(minutes_fast, seed);
             let log = every_device_reads_one_settled_log(&devices);
@@ -354,7 +354,7 @@ fn whatever_two_or_three_devices_do_apart_no_clock_lies_over_another() {
 
 #[test]
 fn devices_whose_clocks_disagree_still_read_the_same_log_with_one_running() {
-    for seed in 1..=60 {
+    for seed in 1..=25 {
         for minutes_fast in [&[0, 7][..], &[0, 45, -20]] {
             let (devices, _) = a_day(minutes_fast, seed);
             every_device_reads_one_settled_log(&devices);

@@ -178,6 +178,7 @@ mod tests {
             description: String::new(),
             on: For::None,
             clocked: None,
+            project: None,
         }
     }
 

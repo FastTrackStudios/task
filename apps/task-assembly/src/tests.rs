@@ -364,7 +364,12 @@ fn completing_a_todo_from_the_command_line_stops_its_clock() {
         zone: time::Zone::utc(),
         creator: Creator::new("user:1", "Ana"),
     };
-    commands::execute(&(&services).into(), &env, commands::Command::Complete { id: "mix".into() }).expect("completed");
+    commands::execute(
+        &commands::Services::from(&services),
+        &env,
+        commands::Command::Complete { id: "mix".into() },
+    )
+    .expect("completed");
     assert_eq!(end_of(&services, "e1"), Some(at(1800)));
 }
 
@@ -384,4 +389,25 @@ fn a_todo_finished_offline_ends_the_clock_another_device_had_on_it() {
         assert!(device.services.timers.log().running().is_none());
         assert_eq!(end_of(&device.services, "e1"), Some(at(1800)), "when it was finished");
     }
+}
+
+#[test]
+fn deleting_a_finished_todo_keeps_its_time_in_its_project() {
+    let services = build_with_clock(Arc::new(MemoryDocuments::new()), FixedZones, at_half_past);
+    add(
+        &services,
+        Todo {
+            project: Some(ProjectId("album".into())),
+            ..Todo::new("mix", "Mix the bridge", at(0))
+        },
+    );
+    start_the_clock(&services, "e1", "mix");
+    services.todos.execute(complete("mix")).expect("completed");
+    services
+        .todos
+        .execute(TodoAction::Delete { id: TodoId("mix".into()) })
+        .expect("deleted");
+    let entry = services.timers.get(EntryId("e1".into())).expect("the time stays");
+    assert_eq!(entry.project.as_deref(), Some("album"));
+    assert_eq!((entry.start, entry.end), (at(0), Some(at(1800))));
 }

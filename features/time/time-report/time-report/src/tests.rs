@@ -162,6 +162,7 @@ fn negative_spans_count_as_nothing() {
         description: String::new(),
         on: For::None,
         clocked: None,
+        project: None,
     }];
     let log = TimerLog::from_entries(entries);
     let report = report(
@@ -210,4 +211,26 @@ fn totals_by_day_project_person_are_projections() {
         report,
         self::report(&log, year(), at("2026-12-12T00:00:00Z"), &Zone::utc(), &FixedZones, &directory())
     );
+}
+
+#[test]
+fn time_on_a_todo_that_was_deleted_still_counts_for_its_project() {
+    let spent = |project: Option<&str>| {
+        TimerLog::from_entries([timer::Entry {
+            id: EntryId("x".into()),
+            start: at("2026-12-11T09:00:00Z"),
+            end: Some(at("2026-12-11T14:00:00Z")),
+            description: "Mix the bridge".into(),
+            on: For::Todo("gone".into()),
+            clocked: None,
+            project: project.map(Into::into),
+        }])
+    };
+    let now = at("2026-12-12T00:00:00Z");
+    let report = |log: &TimerLog| report(log, year(), now, &Zone::utc(), &FixedZones, &directory());
+    assert_eq!(
+        report(&spent(Some("album"))).by_project.get(&Some("album".to_string())),
+        Some(&hours(5))
+    );
+    assert_eq!(report(&spent(None)).by_project.get(&None::<String>), Some(&hours(5)));
 }

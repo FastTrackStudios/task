@@ -8,10 +8,13 @@
 //! to-do that rolled on to its next date and one that was deleted are
 //! finished too. The timer keeps the moment, which is what ends the clock of
 //! a device that was offline. Opening the to-do again starts nothing.
+//!
+//! A to-do that is deleted leaves its project on the time spent on it: the
+//! report can't ask the to-do any more.
 
 use architect::Subscription;
 use time::Instant;
-use timer::{For, TimerAction, Timers, TimersRef};
+use timer::{EntryChange, For, TimerAction, Timers, TimersRef};
 use todo::{Todo, TodoAction, TodoError, TodoId, TodoList, Todos};
 
 /// To-dos whose clocks stop when they are finished.
@@ -29,10 +32,14 @@ impl<T: Todos> Todos for StopsClock<T> {
         }
         let before = self.todos.list();
         self.todos.execute(action)?;
+        let after = self.todos.list();
         let at = (self.now)();
-        for id in finished(&before, &self.todos.list()) {
+        for id in finished(&before, &after) {
             // Only refused when it names nothing, and this names a to-do.
             let _ = self.timers.execute(TimerAction::Finish { on: For::Todo(id.0), at });
+        }
+        for gone in before.iter().filter(|was| after.get(&was.id).is_none()) {
+            self.keep_project(gone);
         }
         Ok(())
     }
@@ -47,6 +54,24 @@ impl<T: Todos> Todos for StopsClock<T> {
 
     fn changes(&self) -> Subscription<TodoList> {
         self.todos.changes()
+    }
+}
+
+impl<T> StopsClock<T> {
+    /// Say on the time spent on a to-do that is gone which project it was in.
+    fn keep_project(&self, gone: &Todo) {
+        let Some(project) = &gone.project else { return };
+        let on = For::Todo(gone.id.0.clone());
+        let log = self.timers.log();
+        for entry in log.iter().filter(|entry| entry.on == on) {
+            let change = EntryChange {
+                project: Some(project.0.clone()),
+                ..EntryChange::default()
+            };
+            let id = entry.id.clone();
+            // Refused when the entry is gone too, and then there is nothing to say.
+            let _ = self.timers.execute(TimerAction::Edit { id, change });
+        }
     }
 }
 
