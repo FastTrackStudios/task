@@ -19,6 +19,9 @@ use time::{Instant, Offset, Zone};
 
 /// How long to wait for Drive before working from this device's copy.
 const CONNECT: Duration = Duration::from_secs(3);
+/// How long an import waits for Drive to say what is already there. It stops
+/// when Drive doesn't: it can't tell an old record from a new one then.
+const IMPORT_WAIT: Duration = Duration::from_secs(60);
 /// How long to wait for Drive to have what was written before exiting.
 const FLUSH: Duration = Duration::from_secs(5);
 
@@ -107,7 +110,7 @@ fn import(live: &task_assembly::Live, folder: &str, dry_run: bool, zone: Option<
         eprintln!("which zone were the old days in? --zone Europe/London (or set TASK_ZONE)");
         return ExitCode::from(2);
     };
-    match task_assembly::import::import_old_task(Path::new(folder), &live.services, &zone, dry_run) {
+    match task_assembly::import::import_into_live(Path::new(folder), live, &zone, dry_run, IMPORT_WAIT) {
         Ok(report) if json => {
             println!("{}", serde_json::to_string_pretty(&report).expect("a report is JSON"));
             ExitCode::SUCCESS

@@ -1,15 +1,23 @@
 //! The importer's own fixture folder, imported into services kept in memory.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use capture::Captures;
+use drive_documents::{
+    DriveDocuments,
+    fake::{FakeNode, settle},
+};
 use event::Events;
-use project::Projects;
-use todo::Todos;
+use project::{App, ProjectAction, Projects};
+use todo::{TodoAction, Todos};
 
 use old_task::Kind;
 
 use super::*;
+use crate::Live;
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../features/import/old-task/old-task-folder/tests/fixtures/org")
@@ -86,4 +94,79 @@ fn a_zone_nobody_knows_and_a_folder_that_is_not_an_org_are_refused_before_anythi
         Err(ImportError::Folder(FolderError::NoOrgData(_)))
     ));
     assert!(services.todos.list().is_empty());
+}
+
+/// A computer of `org`, connected to `node` once the node is pumped.
+fn computer(node: &FakeNode, org: &str) -> Live {
+    // One folder for the whole process: the other tests' too.
+    let dir = std::env::temp_dir().join(format!("task-assembly-tests-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temp folder can be made");
+    drive_documents::keep_copies_in(&dir);
+    let (_, transport) = node.device();
+    let drive = DriveDocuments::connect_via(org, transport, None);
+    let services = crate::build(Arc::new(drive.clone()));
+    Live { services, drive }
+}
+
+const LONG_ENOUGH: Duration = Duration::from_secs(5);
+
+#[test]
+fn a_second_computer_that_has_not_heard_from_the_node_imports_nothing_and_says_so() {
+    let node = FakeNode::new();
+    let desktop = computer(&node, "import-offline");
+    // Never pumped: the node doesn't answer.
+    let refused = import_into_live(&fixture(), &desktop, "Europe/London", false, Duration::from_millis(20));
+    assert!(matches!(refused, Err(ImportError::NotCaughtUp(_))));
+    assert!(desktop.services.todos.list().is_empty());
+    assert!(desktop.services.projects.portfolio().is_empty());
+
+    let rehearsal = import_into_live(&fixture(), &desktop, "Europe/London", true, Duration::from_millis(20)).expect("rehearsed");
+    assert!(rehearsal.unsure);
+    assert!(rehearsal.to_string().contains("did not answer"), "{rehearsal}");
+}
+
+#[test]
+fn importing_again_on_a_second_computer_keeps_what_was_changed_since_on_the_first() {
+    let node = FakeNode::new();
+    let laptop = computer(&node, "import-twice");
+    settle(&node, &[&laptop.drive]);
+    let first = import_into_live(&fixture(), &laptop, "Europe/London", false, LONG_ENOUGH).expect("imported");
+    assert!(!first.unsure);
+    settle(&node, &[&laptop.drive]);
+
+    // The person goes on: a project gets another name, a to-do is finished.
+    let album = laptop.services.projects.portfolio().list()[0].core.id.clone();
+    let renamed = ProjectAction::Rename {
+        id: album.clone(),
+        name: "The record".into(),
+    };
+    laptop.services.projects.execute(App::Task, renamed).expect("renamed");
+    let open = laptop.services.todos.list();
+    let tune = open
+        .iter()
+        .find(|todo| todo.title == "Tune the chorus")
+        .expect("imported")
+        .id
+        .clone();
+    let finish = TodoAction::Complete {
+        id: tune.clone(),
+        on: "2026-12-29".parse().expect("a date"),
+    };
+    laptop.services.todos.execute(finish).expect("finished");
+
+    let desktop = computer(&node, "import-twice");
+    settle(&node, &[&laptop.drive, &desktop.drive]);
+    let second = import_into_live(&fixture(), &desktop, "Europe/London", false, LONG_ENOUGH).expect("imported again");
+    settle(&node, &[&laptop.drive, &desktop.drive]);
+    for kind in Kind::ALL {
+        assert_eq!(second.of(kind).imported, 0, "{} was written again", kind.name());
+    }
+    for each in [&laptop, &desktop] {
+        assert_eq!(
+            each.services.projects.get(album.clone()).expect("the project").core.name,
+            "The record"
+        );
+        let todo = each.services.todos.get(tune.clone()).expect("the to-do");
+        assert_eq!(todo.status, todo::Status::Done);
+    }
 }

@@ -186,8 +186,9 @@ impl Live {
         self.drive.set_token(token);
     }
 
-    /// Wait for this device's copies to be read and the node to have
-    /// answered for each: before reading, in a program that runs once.
+    /// Wait for this device's copies to be read, and for the node to have
+    /// said which documents there are and answered for each: before reading,
+    /// in a program that runs once.
     /// `false` if `timeout` passed first (offline).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_synced(&self, timeout: Duration) -> bool {
