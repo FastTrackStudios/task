@@ -20,7 +20,7 @@ mod remote;
 mod transport;
 mod url;
 
-pub use driver::{AccountReport, SyncError, SyncOutcome, sync_account, sync_calendar};
+pub use driver::{AccountReport, Kept, SyncError, SyncOutcome, sync_account, sync_calendar};
 pub use remote::HttpRemote;
 pub use transport::ReqwestTransport;
 

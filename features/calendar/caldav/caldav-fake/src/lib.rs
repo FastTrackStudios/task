@@ -21,10 +21,14 @@
 //! Knobs for what real servers vary in: [`MemoryServer::without_sync_collection`]
 //! (a server that can't list changes by token, as many can't),
 //! [`MemoryServer::requiring`] (answers 401 without the credentials),
-//! [`MemoryServer::forget_sync_tokens`] (every token handed out is now too old).
+//! [`MemoryServer::forget_sync_tokens`] (every token handed out is now too old),
+//! [`MemoryServer::with_weak_etags`] (versions a write can't be tied to),
+//! [`MemoryServer::rewriting`] (keeps something else than what it was sent, and
+//! says so by giving no ETag), [`MemoryServer::break_item`] (a resource it
+//! can't give).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -67,8 +71,26 @@ struct State {
     calendars: BTreeMap<String, Calendar>,
     required: Option<Credentials>,
     sync_collection: bool,
+    weak_etags: bool,
+    /// Text that is kept as another.
+    rewritten: Option<(String, String)>,
+    /// Paths of resources it answers 500 for.
+    broken: BTreeSet<String>,
     /// Every request that came over HTTP, in order.
     seen: Vec<Request>,
+}
+
+impl State {
+    /// Whether a request asks for the text of a broken resource: by its path,
+    /// or by naming it in a `calendar-multiget`.
+    fn is_broken(&self, request: &Request) -> bool {
+        let body = String::from_utf8_lossy(&request.body);
+        self.broken.iter().any(|href| match request.method.as_str() {
+            "GET" => request.url.ends_with(href.as_str()),
+            "REPORT" => body.contains(href.as_str()),
+            _ => false,
+        })
+    }
 }
 
 struct Inner<Z> {
@@ -128,6 +150,9 @@ impl<Z: Zones> MemoryServer<Z> {
                     calendars: BTreeMap::from([("work".to_string(), work)]),
                     required: None,
                     sync_collection: true,
+                    weak_etags: false,
+                    rewritten: None,
+                    broken: BTreeSet::new(),
                     seen: Vec::new(),
                 }),
             }),
@@ -164,6 +189,32 @@ impl<Z: Zones> MemoryServer<Z> {
     pub fn requiring(self, credentials: Credentials) -> Self {
         self.state().required = Some(credentials);
         self
+    }
+
+    /// A server whose ETags are weak (`W/"v1"`), so no `If-Match` ever
+    /// matches one. Over HTTP only: the [`Remote`] face has no such trouble.
+    pub fn with_weak_etags(self) -> Self {
+        self.state().weak_etags = true;
+        self
+    }
+
+    /// A server that keeps `from` as `to` in what it is sent, and gives no
+    /// ETag for it (RFC 4791, 5.3.4).
+    pub fn rewriting(self, from: &str, to: &str) -> Self {
+        self.state().rewritten = Some((from.to_string(), to.to_string()));
+        self
+    }
+
+    /// Answer 500 over HTTP to anything that asks for this resource's text,
+    /// or stop doing that.
+    pub fn break_item(&self, slug: &str, name: &str, broken: bool) {
+        let href = self.item_href(slug, name);
+        let mut state = self.state();
+        if broken {
+            state.broken.insert(href);
+        } else {
+            state.broken.remove(&href);
+        }
     }
 
     /// Every sync token handed out so far is too old from now on.
@@ -257,7 +308,8 @@ impl<Z: Zones> MemoryServer<Z> {
 /// Keep text in a calendar: its new version, and whether it is new.
 fn store(state: &mut State, slug: &str, name: &str, ics: &str) -> Option<(Meta, bool)> {
     state.versions += 1;
-    let etag = format!("\"v{}\"", state.versions);
+    let weak = if state.weak_etags { "W/" } else { "" };
+    let etag = format!("{weak}\"v{}\"", state.versions);
     let calendar = state.calendars.get_mut(slug)?;
     calendar.generation += 1;
     let created = calendar
@@ -431,7 +483,11 @@ impl<Z: Zones> Store for MemoryServer<Z> {
         if clash {
             return Err(WriteError::Forbidden("no-uid-conflict: another resource has this UID".into()));
         }
-        store(&mut state, calendar, name, ics).ok_or(WriteError::NotFound)
+        let kept = match &state.rewritten {
+            Some((from, to)) => ics.replace(from.as_str(), to),
+            None => ics.to_string(),
+        };
+        store(&mut state, calendar, name, &kept).ok_or(WriteError::NotFound)
     }
 
     fn delete(&self, calendar: &str, name: &str, if_match: Option<&str>) -> Result<(), WriteError> {
@@ -578,9 +634,17 @@ impl<Z: Zones + Send + Sync + 'static> Remote for MemoryServer<Z> {
             None => Precondition::Absent,
         };
         let (meta, _) = self.put(&slug, &name, &text, &precondition).map_err(from_write)?;
+        let href = self.item_href(&slug, &name);
+        let rewrites = self.state().rewritten.is_some();
+        let kept = if rewrites {
+            self.fetch(calendar, href.clone()).await?
+        } else {
+            None
+        };
         Ok(Stored {
-            href: self.item_href(&slug, &name),
+            href,
             etag: meta.etag,
+            kept,
         })
     }
 
@@ -614,7 +678,17 @@ impl<Z: Zones + Send + Sync> Transport for Http<Z> {
                 return Ok(Response::new(401).with_header("WWW-Authenticate", "Basic realm=\"fake\""));
             }
         }
-        Ok(handle(&self.server, &self.server.inner.session, &request))
+        if self.server.state().is_broken(&request) {
+            return Ok(Response::new(500));
+        }
+        if request.header("If-Match").is_some_and(|wanted| wanted.starts_with("W/")) {
+            return Ok(Response::new(412));
+        }
+        let mut response = handle(&self.server, &self.server.inner.session, &request);
+        if request.method == "PUT" && self.server.state().rewritten.is_some() {
+            response.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("ETag"));
+        }
+        Ok(response)
     }
 }
 

@@ -328,6 +328,8 @@ pub fn it_keeps_accounts<A: Accounts>(new: impl Fn() -> A) {
         caldav::Synced {
             etag: "\"e1\"".into(),
             fingerprint: "00ff".into(),
+            id: Some(event::EventId("u1".into())),
+            parts: [("series".to_string(), "a1 b2".to_string())].into(),
         },
     );
     changed.calendars.insert(state.href.clone(), state);
