@@ -2,7 +2,9 @@
 //! `reminder_conformance::suite!(<make an empty one>)` in a test (the Loro
 //! document carried by Drive, the fake in memory), so no implementation can
 //! drift from [`ReminderList::apply`]: raising is idempotent, a dismissal
-//! stays, a refusal changes nothing.
+//! stays, one taken back is gone, a refusal changes nothing.
+
+use std::collections::BTreeSet;
 
 use futures_util::{FutureExt, StreamExt};
 use reminder::{About, Reminder, ReminderAction, ReminderError, ReminderId, ReminderList, Reminders};
@@ -48,8 +50,23 @@ pub fn it_keeps_what_the_rule_decides<S: Reminders>(new: impl Fn() -> S) {
         ReminderAction::Dismiss { id: id("a"), at: t(300) },
         ReminderAction::Dismiss { id: id("a"), at: t(400) },
         raise("a", 100),
-        ReminderAction::Prune { before: t(350) },
-        ReminderAction::Prune { before: t(10_000) },
+        ReminderAction::Prune {
+            before: t(350),
+            keep: BTreeSet::from([id("a")]),
+        },
+        ReminderAction::Prune {
+            before: t(350),
+            keep: BTreeSet::new(),
+        },
+        ReminderAction::DismissShown {
+            reminder: reminder("c", 500),
+            at: t(510),
+        },
+        raise("c", 500),
+        ReminderAction::Withdraw { id: id("c") },
+        raise("d", 600),
+        ReminderAction::Withdraw { id: id("d") },
+        ReminderAction::Withdraw { id: id("d") },
     ];
     let mut expected = ReminderList::new();
     for action in steps {
@@ -59,6 +76,12 @@ pub fn it_keeps_what_the_rule_decides<S: Reminders>(new: impl Fn() -> S) {
     }
     assert_eq!(store.get(id("a")), None, "a dismissed one was forgotten");
     assert_eq!(store.get(id("b")).map(|reminder| reminder.title), Some("b starts".into()));
+    assert_eq!(
+        store.get(id("c")).and_then(|reminder| reminder.seen),
+        Some(t(510)),
+        "dismissed before anybody raised it, it stays dismissed"
+    );
+    assert_eq!(store.get(id("d")), None, "one nobody has seen was taken back");
 }
 
 /// What the rule refuses is refused with the rule's error, and nothing changes.
@@ -72,7 +95,11 @@ pub fn it_refuses_what_the_rule_refuses<S: Reminders>(new: impl Fn() -> S) {
     let before = store.list();
     let mut seen = reminder("b", 20);
     seen.seen = Some(t(21));
-    for action in [raise("", 5), ReminderAction::Raise { reminder: seen }] {
+    let nameless = ReminderAction::DismissShown {
+        reminder: reminder("", 5),
+        at: t(6),
+    };
+    for action in [raise("", 5), ReminderAction::Raise { reminder: seen }, nameless] {
         assert!(store.execute(action).is_err());
     }
     assert_eq!(store.list(), before, "a refusal changes nothing");

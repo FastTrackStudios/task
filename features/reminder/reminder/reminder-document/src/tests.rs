@@ -8,6 +8,8 @@ use time::Instant;
 
 use super::ReminderDocument;
 
+mod random_days;
+
 reminder_conformance::suite!(|| ReminderDocument::new(Document::local()));
 
 fn id(text: &str) -> ReminderId {
@@ -119,4 +121,41 @@ fn a_raise_that_had_not_heard_of_the_dismissal_does_not_bring_the_reminder_back(
     for device in &devices {
         assert!(device.list().unseen().is_empty(), "it stays dismissed");
     }
+}
+
+#[test]
+fn dismissed_on_the_phone_before_the_peer_raised_it_it_stays_dismissed_when_they_meet() {
+    let (devices, mut network) = devices(3);
+    let (phone, laptop, peer) = (&devices[0], &devices[1], &devices[2]);
+    // The phone worked it out itself and it was dismissed there; the peer, not
+    // having heard, writes the same one.
+    phone
+        .execute(ReminderAction::DismissShown {
+            reminder: reminder("event:band:1", 400),
+            at: at(410),
+        })
+        .expect("dismissed");
+    peer.execute(raise("event:band:1", 420)).expect("raised");
+    network.send();
+    network.deliver(Weather::STORMY);
+    meet(&mut network);
+    for device in [phone, laptop, peer] {
+        assert_eq!(device.list().len(), 1, "one reminder, whoever made it");
+        assert!(device.list().unseen().is_empty(), "and it is dismissed");
+    }
+}
+
+#[test]
+fn one_taken_back_on_the_peer_is_gone_on_the_phone() {
+    let (devices, mut network) = devices(2);
+    let (phone, peer) = (&devices[0], &devices[1]);
+    peer.execute(raise("event:band:1", 400)).expect("raised");
+    network.send();
+    meet(&mut network);
+    assert_eq!(phone.list().unseen().len(), 1);
+    peer.execute(ReminderAction::Withdraw { id: id("event:band:1") })
+        .expect("withdrawn");
+    network.send();
+    meet(&mut network);
+    assert!(phone.list().is_empty());
 }

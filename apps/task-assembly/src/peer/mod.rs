@@ -2,8 +2,8 @@
 //!
 //! [`connect`] opens Task's live services over Drive (with the IANA zone
 //! database, so a weekly event keeps its hour across a change of clocks) and
-//! the two documents only the peer reads: the outside calendar accounts and
-//! the reminders. [`peer`] makes the routes and the three loops that run for
+//! the document only the peer reads: the outside calendar accounts. [`peer`]
+//! makes the routes and the three loops that run for
 //! as long as the program does: the issuer's keys kept fresh, the outside
 //! calendars synced, the reminder clock. It only names and wires; what each
 //! does is in `peer-server`.
@@ -13,7 +13,7 @@ use sync::CaldavSyncer;
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
-use crate::{Live, Options, Services, live_with_zones, reminders};
+use crate::{Live, Options, Services, live_with_zones};
 use architect::Traced;
 use architect_mcp::Server;
 use axum::Router;
@@ -27,14 +27,14 @@ use peer_config::{Command, Config};
 use peer_server::{
     admin::{AdminError, Setting, needs_accounts, run as run_admin, system_random},
     auth::Authenticator,
-    clock::{Clock, SystemClock, Watched, every, tick},
+    clock::{Clock, SystemClock, Watched, every, ready, tick},
     files::{FileError, SharedSecrets},
     keys::{HttpFetch, KeyCache, keep_fresh},
     router::{Parts, router},
     sync::{Syncer, describe, round, run},
 };
 use people::Creator;
-use reminder::{RemindersRef, Rules};
+use reminder::Rules;
 use time::{Duration as Span, Instant, Zone, Zones};
 use zone_database::ZoneDatabase;
 
@@ -56,7 +56,6 @@ pub struct Connection {
     pub live: Live,
     pub services: Services,
     pub accounts: AccountsRef,
-    pub reminders: RemindersRef,
 }
 
 /// Connect to the node `config` names. Returns at once, with this computer's
@@ -83,10 +82,13 @@ pub fn connect(config: &Config, token: Option<String>) -> Result<Connection, Sta
     Ok(Connection {
         services: live.services.clone(),
         accounts: Arc::new(Traced(AccountDocument::new(source.open(caldav_document::NAME)))),
-        reminders: reminders(&*source),
         live,
     })
 }
+
+/// How often the reminder clock asks, before its first look, whether Drive's
+/// node has answered for every document.
+const CAUGHT_UP_POLL: Duration = Duration::from_millis(250);
 
 /// A loop that runs for as long as the program does.
 pub type Background = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -230,30 +232,37 @@ pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError
         timer_limit: Span(config.reminders.timer_limit_hours * 3600),
     };
     let watching = connection.services.clone();
-    let reminders = connection.reminders.clone();
     let look = move || {
         let watched = Watched {
             captures: &watching.captures,
+            todos: &watching.todos,
             events: &watching.events,
             timers: &watching.timers,
-            reminders: &reminders,
+            reminders: &watching.reminders,
         };
         let done = tick(&watched, now(), &zone, &ZoneDatabase, &rules);
-        if done.raised + done.pruned > 0 || !done.refused.is_empty() {
+        if done.raised + done.withdrawn + done.pruned > 0 || !done.refused.is_empty() {
             tracing::info!(
                 reminders.raised = done.raised,
+                reminders.withdrawn = done.withdrawn,
                 reminders.pruned = done.pruned,
                 reminders.refused = done.refused.len(),
                 "the reminder clock wrote"
             );
         }
     };
+    let live = connection.live.clone();
+    let look_every = Duration::from_secs(config.reminders.check_every_seconds);
+    let reminder_clock = async move {
+        ready(CAUGHT_UP_POLL, move || live.wait_synced(Duration::ZERO)).await;
+        every(look_every, look).await;
+    };
     Ok(Peer {
         router,
         background: vec![
             Box::pin(keep_fresh(keys, fetch, Some(config.issuer_keys_file()))),
             Box::pin(run(syncer, clock, Duration::from_secs(config.sync.every_seconds))),
-            Box::pin(every(Duration::from_secs(config.reminders.check_every_seconds), look)),
+            Box::pin(reminder_clock),
         ],
     })
 }

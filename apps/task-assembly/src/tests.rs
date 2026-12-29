@@ -11,6 +11,7 @@ use event::{Event, EventAction, Events};
 use futures_util::{FutureExt, StreamExt};
 use people::Creator;
 use project::{App, ProjectAction, ProjectId, Projects};
+use reminder::{About, Reminder, ReminderAction, ReminderId, Reminders};
 use time::{Date, Instant};
 use timer::{EntryId, For, TimerAction, Timers};
 use todo::{Todo, TodoAction, TodoId, Todos};
@@ -238,4 +239,33 @@ fn a_dinner_planned_in_season_on_one_device_is_on_the_others_calendar() {
 fn the_in_memory_calendar_has_no_other_apps_items() {
     let services = in_memory();
     assert!(services.app_items.between(day("2026-01-01"), day("2026-12-31")).is_empty());
+}
+
+#[test]
+fn a_reminder_dismissed_on_the_phone_is_dismissed_on_the_laptop_with_no_peer() {
+    let (node, phone, laptop) = two_devices("reminders");
+    settle_both(&node, &phone, &laptop);
+    // Both work the same one out for themselves; nobody has written it.
+    let reminder = Reminder {
+        id: ReminderId(format!("event:band:{}", at(600).0)),
+        about: About::Event {
+            event: "band".into(),
+            starts: at(600),
+        },
+        title: "Band practice".into(),
+        due: at(600),
+        raised: at(0),
+        seen: None,
+    };
+    phone
+        .services
+        .reminders
+        .execute(ReminderAction::DismissShown {
+            reminder: reminder.clone(),
+            at: at(5),
+        })
+        .expect("dismissed");
+    settle_both(&node, &phone, &laptop);
+    let there = laptop.services.reminders.get(reminder.id).expect("the dismissal arrived");
+    assert!(there.is_seen());
 }

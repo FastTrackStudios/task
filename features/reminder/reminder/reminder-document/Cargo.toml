@@ -18,3 +18,9 @@ architect.workspace = true
 reminder-conformance.workspace = true
 time.workspace = true
 futures-util.workspace = true
+# What reminders are about, for the test over random days.
+capture.workspace = true
+event.workspace = true
+people.workspace = true
+timer.workspace = true
+todo.workspace = true

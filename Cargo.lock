@@ -4716,6 +4716,8 @@ dependencies = [
  "time 26.12.3",
  "timer",
  "timer-fake",
+ "todo",
+ "todo-fake",
  "tokio",
  "tower",
  "tower-http",
@@ -5378,6 +5380,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time 26.12.3",
  "timer",
+ "todo",
 ]
 
 [[package]]
@@ -5394,11 +5397,16 @@ name = "reminder-document"
 version = "26.12.3"
 dependencies = [
  "architect",
+ "capture",
  "document-items",
+ "event",
  "futures-util",
+ "people",
  "reminder",
  "reminder-conformance",
  "time 26.12.3",
+ "timer",
+ "todo",
 ]
 
 [[package]]

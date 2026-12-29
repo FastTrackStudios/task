@@ -1,8 +1,8 @@
 //! Task's services, built.
 //!
-//! [`Services`] holds the five services (captures, to-dos, events, projects,
-//! timers) a front end needs, and what other apps have scheduled (Season's
-//! meals, read-only from `<org>/season:home`). Each is a Loro document implementation over a
+//! [`Services`] holds the services (captures, to-dos, events, projects,
+//! timers, reminders) a front end needs, and what other apps have scheduled
+//! (Season's meals, read-only from `<org>/season:home`). Each is a Loro document implementation over a
 //! [`DocumentSource`], wrapped in [`Traced`] here and nowhere else, so every
 //! call has a span.
 //!
@@ -18,8 +18,7 @@
 //! - [`build_with_zones`] and [`live_with_zones`]: the same, with a time zone
 //!   database for the calendar (the plain ones know UTC and fixed offsets).
 //! - [`Live::source`]: the documents themselves, so another assembly can open
-//!   `task:caldav` or `task:reminder` through the same connection.
-//! - [`reminders`]: the reminders document, for a screen that shows them.
+//!   `task:caldav` through the same connection.
 //! - `From<&Services>` for `commands::Services`: what a command runs on.
 //!
 //! The one piece of glue is [`Projects`'s source](ProjectDocumentSource):
@@ -54,8 +53,8 @@ use timer_document::TimerDocument;
 use todo::TodosRef;
 use todo_document::TodoDocument;
 
-/// The five services, and what other apps have scheduled. Cheap to clone:
-/// every clone is the same services.
+/// The services, and what other apps have scheduled. Cheap to clone: every
+/// clone is the same services.
 #[derive(Clone)]
 pub struct Services {
     pub captures: CapturesRef,
@@ -63,12 +62,16 @@ pub struct Services {
     pub events: EventsRef,
     pub projects: ProjectsRef,
     pub timers: TimersRef,
+    /// What came due and what a person dismissed, on any device. A screen
+    /// shows `reminder::standing` of it, which needs no peer to have written
+    /// anything.
+    pub reminders: RemindersRef,
     /// Other apps' items for the calendar (Season's meals), read-only.
     pub app_items: AppItemsRef,
 }
 
 impl Services {
-    /// The five as the sink a processed capture's writes go to.
+    /// The services as the sink a processed capture's writes go to.
     pub fn stores(&self) -> Stores {
         Stores {
             captures: self.captures.clone(),
@@ -93,8 +96,8 @@ impl From<&Services> for commands::Services {
 }
 
 /// Build the services over `source`: the documents are opened by name
-/// (`task:capture`, `task:todo`, `task:event`, `task:timer`) and each
-/// project's as `project:<id>`.
+/// (`task:capture`, `task:todo`, `task:event`, `task:timer`, `task:reminder`)
+/// and each project's as `project:<id>`.
 pub fn build(source: Arc<dyn DocumentSource>) -> Services {
     build_with_zones(source, FixedZones)
 }
@@ -109,14 +112,9 @@ pub fn build_with_zones(source: Arc<dyn DocumentSource>, zones: impl Zones + Sen
         events: Arc::new(Traced(EventDocument::with_zones(source.open(event_document::NAME), zones))),
         projects: Arc::new(Traced(ProjectDocuments::new(ProjectDocumentSource(source.clone())))),
         timers: Arc::new(Traced(TimerDocument::new(source.open(timer_document::NAME)))),
+        reminders: Arc::new(Traced(ReminderDocument::new(source.open(reminder_document::NAME)))),
         app_items: Arc::new(Traced(Season::new(source.open(season_items::NAME)))),
     }
-}
-
-/// The reminders the always-on peer writes (a later capture come due, an
-/// event about to start), as the document `task:reminder` of `source`.
-pub fn reminders(source: &dyn DocumentSource) -> RemindersRef {
-    Arc::new(Traced(ReminderDocument::new(source.open(reminder_document::NAME))))
 }
 
 /// The services over documents kept in memory.
