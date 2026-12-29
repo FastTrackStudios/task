@@ -76,10 +76,9 @@ fn start_on(start: &Zoned, date: Date, zones: &impl Zones) -> Zoned {
         })
 }
 
-/// The series' `when` as it falls on `date`: the same time on the wall, the
-/// same length.
-pub(crate) fn when_on(series: &Event, date: Date, zones: &impl Zones) -> When {
-    match &series.when {
+/// `when` as it falls on `date`: the same time on the wall, the same length.
+pub(crate) fn placed_on(when: &When, date: Date, zones: &impl Zones) -> When {
+    match when {
         When::AllDay { days, .. } => When::AllDay { first: date, days: *days },
         When::Timed { start, end } => {
             let new_start = start_on(start, date, zones);
@@ -101,7 +100,7 @@ pub(crate) fn when_on(series: &Event, date: Date, zones: &impl Zones) -> When {
 pub(crate) fn meeting(series: &Event, date: Date, zones: &impl Zones) -> Event {
     Event {
         id: EventId::occurrence(&series.id, date),
-        when: when_on(series, date, zones),
+        when: placed_on(&series.when, date, zones),
         recurrence: None,
         except: BTreeSet::new(),
         of: Some(crate::Replaces {
@@ -143,7 +142,7 @@ impl Calendar {
             if event.tombstone.is_some() && !window.include_tombstoned {
                 continue;
             }
-            let Some(rule) = event.recurrence.as_ref().and_then(|recurrence| recurrence.rule()) else {
+            let Some(rule) = event.rule(zones) else {
                 // A one-off, an override, or a rule it can't read: once, as stored.
                 if event.interval(zones, &window.zone).overlaps(&wanted) {
                     let (series, occurrence) = match &event.of {

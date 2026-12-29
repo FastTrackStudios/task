@@ -6,15 +6,16 @@
 //!   [`Link`]s, an [`AppLink`] for an app's own event (Studio's service on
 //!   the 29th, Season's dinner), its [`Recurrence`], its [`Outside`] identity.
 //! - **Recurrence is kept as its raw rule**, beside the parsed form. A rule
-//!   Task can't expand (`BYSETPOS`) shows its event once and goes back out to
-//!   the outside calendar untouched.
+//!   Task can't expand (`FREQ=HOURLY`) shows its event once and goes back out
+//!   to the outside calendar untouched.
 //! - **A series, its exceptions and its overrides.** `except` is a set of
 //!   dates left out (a set, so two devices skipping different dates merge).
 //!   One meeting moved or changed is an event with `of` (the series and the
 //!   original date), which replaces that meeting wherever it is now.
 //! - [`EventAction`] and [`Calendar::apply`]: add, replace, delete, skip,
 //!   and **edit this one, this and following, or all** of a recurring event
-//!   ([`Scope`]).
+//!   ([`Scope`]). Moving a whole series moves the days of its rule, the
+//!   meetings left out and the ones changed on their own along with it.
 //! - [`Calendar::range`]: what shows between two instants, one-offs and
 //!   expanded series laid out together, sorted by instant. Ported from
 //!   Drive's `drive-spine` `calendar(from, to)` with its tests, then
@@ -43,6 +44,7 @@ use time::{Date, Duration, Instant, Interval, Rule, When, Zone, Zones};
 
 mod calendar;
 mod range;
+mod series;
 
 pub use calendar::{Change, EventAction, EventError, Scope, app_event};
 pub use range::{Shown, Window};

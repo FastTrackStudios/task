@@ -8,17 +8,24 @@
 //! Only an assembly depends on it.
 
 use jiff::{Timestamp, tz::TimeZone};
-use time::{Instant, Offset, Zone, Zones};
+use time::{Instant, Offset, Zone, Zones, iana_name};
 
-/// Every zone of the IANA database, and the fixed offsets.
+/// Every zone of the IANA database, the names Windows gives them (what an
+/// Outlook event is written in), and the fixed offsets.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ZoneDatabase;
 
 impl ZoneDatabase {
     /// Whether `zone` is a fixed offset or a name the database has.
     pub fn knows(&self, zone: &Zone) -> bool {
-        zone.fixed_offset().is_some() || TimeZone::get(zone.name()).is_ok()
+        zone.fixed_offset().is_some() || rules_of(zone).is_some()
     }
+}
+
+fn rules_of(zone: &Zone) -> Option<TimeZone> {
+    TimeZone::get(zone.name())
+        .ok()
+        .or_else(|| TimeZone::get(iana_name(zone.name())?).ok())
 }
 
 impl Zones for ZoneDatabase {
@@ -26,7 +33,7 @@ impl Zones for ZoneDatabase {
         if let Some(fixed) = zone.fixed_offset() {
             return Some(fixed);
         }
-        let zone = TimeZone::get(zone.name()).ok()?;
+        let zone = rules_of(zone)?;
         let at = Timestamp::from_second(at.0).ok()?;
         Some(Offset(zone.to_offset(at).seconds()))
     }

@@ -67,3 +67,19 @@ fn a_wall_clock_in_the_gap_and_in_the_repeat_is_resolved_the_way_the_trait_says(
         Some(Resolution::Single(_))
     ));
 }
+
+#[test]
+fn outlooks_zone_names_are_the_databases_own() {
+    let outlook = zone("W. Europe Standard Time");
+    assert_eq!(
+        ZoneDatabase.offset_at(&outlook, instant("2026-01-15T12:00:00Z")),
+        Some(Offset(3600))
+    );
+    assert_eq!(
+        ZoneDatabase.offset_at(&outlook, instant("2026-07-15T12:00:00Z")),
+        Some(Offset(7200))
+    );
+    for name in time::windows_zones() {
+        assert!(ZoneDatabase.knows(&zone(name)), "{name}");
+    }
+}

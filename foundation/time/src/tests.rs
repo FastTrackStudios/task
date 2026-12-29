@@ -293,17 +293,23 @@ fn rules_read_and_write() {
         "FREQ=MONTHLY;BYDAY=1SU,-1FR",
         "FREQ=MONTHLY;BYMONTHDAY=15;COUNT=6",
         "FREQ=DAILY",
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU",
+        "FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=25",
+        "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+        "FREQ=YEARLY;BYWEEKNO=20,-1;BYDAY=MO",
+        "FREQ=YEARLY;BYYEARDAY=1,-1;UNTIL=20270601T035959Z",
+        "FREQ=DAILY;UNTIL=20270601T190000",
     ] {
         assert_eq!(Rule::parse(text).unwrap().to_string(), text);
     }
     assert_eq!(Rule::weekly(&[Weekday::Sunday]).to_string(), "FREQ=WEEKLY;BYDAY=SU");
     assert_eq!(
         Rule::parse("RRULE:FREQ=WEEKLY;UNTIL=2027-06-01").unwrap().until,
-        Some(date("2027-06-01"))
+        Some(Until::Day(date("2027-06-01")))
     );
     assert_eq!(
         Rule::parse("FREQ=WEEKLY;UNTIL=20270601T235959Z").unwrap().until,
-        Some(date("2027-06-01"))
+        Some(Until::At(instant("2027-06-01T23:59:59Z")))
     );
     for bad in [
         "",
@@ -313,6 +319,17 @@ fn rules_read_and_write() {
         "FREQ=WEEKLY;BYDAY=1SU",
         "FREQ=DAILY;INTERVAL=0",
         "FREQ=WEEKLY;BYSETPOS=1",
+        "FREQ=DAILY;COUNT=0",
+        "FREQ=DAILY;BYHOUR=9,17",
+        "FREQ=MONTHLY;BYDAY=",
+        "FREQ=MONTHLY;BYDAY=+SU",
+        "FREQ=MONTHLY;BYMONTHDAY=0",
+        "FREQ=MONTHLY;BYMONTHDAY=32",
+        "FREQ=YEARLY;BYMONTH=13",
+        "FREQ=WEEKLY;BYWEEKNO=3",
+        "FREQ=WEEKLY;UNTIL=20270601T99",
+        "FREQ=WEEKLY;UNTIL=soon",
+        "RSCALE=HEBREW;FREQ=YEARLY",
     ] {
         assert!(Rule::parse(bad).is_err(), "{bad}");
     }
@@ -347,6 +364,239 @@ fn the_next_date_after_one_and_the_two_halves_of_a_split_rule() {
     );
     assert_eq!((first.count, second.count), (Some(5), Some(5)));
     let open = weekly.ending_before(start, date("2026-11-16"));
-    assert_eq!(open.until, Some(date("2026-11-15")));
+    assert_eq!(open.until, Some(Until::Day(date("2026-11-15"))));
     assert_eq!(open.dates(start, start, date("2027-01-01")).len(), 2);
+}
+
+/// 500 random rules, with the days python-dateutil gives for them (the
+/// reference every calendar library is held to): rule, start, from, to, days.
+const DATEUTIL: &str = include_str!("recur/dateutil.txt");
+
+#[test]
+fn every_rule_falls_on_the_days_dateutil_says() {
+    let mut checked = 0;
+    for line in DATEUTIL.lines() {
+        let mut parts = line.split('|');
+        let mut next = || parts.next().expect("five parts");
+        let (rule, start, from, to, days) = (next(), next(), next(), next(), next());
+        let want: Vec<&str> = days.split_whitespace().collect();
+        assert_eq!(dates(rule, start, from, to), want, "{line}");
+        // Written and read again, it is the same rule.
+        let read = Rule::parse(rule).unwrap();
+        assert_eq!(Rule::parse(&read.to_string()).unwrap(), read, "{rule}");
+        checked += 1;
+    }
+    assert!(checked >= 500, "{checked} rules");
+}
+
+#[test]
+fn the_first_date_after_agrees_with_the_days_of_the_range() {
+    for line in DATEUTIL.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        let rule = Rule::parse(parts[0]).unwrap();
+        let start = date(parts[1]);
+        let days: Vec<Date> = parts[4].split_whitespace().map(date).collect();
+        for pair in days.windows(2) {
+            assert_eq!(rule.next_after(start, pair[0]), Some(pair[1]), "{line}");
+            assert_eq!(rule.nth(start, rule.count_before(start, pair[1])), Some(pair[1]), "{line}");
+            assert!(rule.falls_on(start, pair[0]), "{line}");
+        }
+        // Split anywhere, the two halves have the days of the whole.
+        if let [first, .., middle, last] = days.as_slice() {
+            let (before, after) = (rule.ending_before(start, *middle), rule.starting_at(start, *middle));
+            let mut both = before.dates(start, *first, *last);
+            both.extend(after.dates(*middle, *first, *last));
+            // The later half counts its weeks and months from its own start,
+            // which is one of the rule's own periods, so nothing shifts.
+            assert_eq!(both, days, "{line}");
+        }
+    }
+}
+
+#[test]
+fn rules_real_calendars_send() {
+    // Google, a fortnight counted from Sunday: the 6th and the 8th are one week.
+    assert_eq!(
+        dates(
+            "FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,TU",
+            "2026-12-06",
+            "2026-12-01",
+            "2026-12-31"
+        ),
+        ["2026-12-06", "2026-12-08", "2026-12-20", "2026-12-22"]
+    );
+    // Outlook: Christmas, the last weekday of the month, the second Tuesday of March.
+    assert_eq!(
+        dates("FREQ=YEARLY;BYMONTHDAY=25;BYMONTH=12", "2026-12-25", "2026-01-01", "2028-12-31"),
+        ["2026-12-25", "2027-12-25", "2028-12-25"]
+    );
+    assert_eq!(
+        dates(
+            "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+            "2026-10-30",
+            "2026-10-01",
+            "2027-01-31"
+        ),
+        ["2026-10-30", "2026-11-30", "2026-12-31", "2027-01-29"]
+    );
+    assert_eq!(
+        dates("FREQ=YEARLY;BYDAY=2TU;BYMONTH=3", "2026-03-10", "2026-01-01", "2027-12-31"),
+        ["2026-03-10", "2027-03-09"]
+    );
+    // Friday the 13th.
+    assert_eq!(
+        dates("FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13", "2026-02-13", "2026-01-01", "2026-12-31"),
+        ["2026-02-13", "2026-03-13", "2026-11-13"]
+    );
+}
+
+#[test]
+fn a_series_ends_on_the_day_its_own_wall_says() {
+    let zones = new_york();
+    let evening = |day: &str, clock: &str| {
+        let start = zones.at_local(&ny(), wall(&alloc::format!("{day}T{clock}"))).unwrap();
+        When::timed(start.clone(), start.plus(Duration::hours(2))).unwrap()
+    };
+    // Google ends a series on May 31 at the last second of that day, in UTC.
+    let google = Rule::parse("FREQ=DAILY;UNTIL=20270601T035959Z").unwrap();
+    let at_seven = evening("2027-05-28", "19:00");
+    assert_eq!(google.read_for(&at_seven, &zones).until, Some(Until::Day(date("2027-05-31"))));
+    // Apple ends it at the last meeting's own start: that one still happens.
+    let apple = Rule::parse("FREQ=DAILY;UNTIL=20270531T230000Z").unwrap();
+    assert_eq!(apple.read_for(&at_seven, &zones).until, Some(Until::Day(date("2027-05-31"))));
+    // A second earlier, it doesn't.
+    let earlier = Rule::parse("FREQ=DAILY;UNTIL=20270531T225959Z").unwrap();
+    assert_eq!(earlier.read_for(&at_seven, &zones).until, Some(Until::Day(date("2027-05-30"))));
+    let floating = Rule::parse("FREQ=DAILY;UNTIL=20270531T000000").unwrap();
+    assert_eq!(floating.read_for(&at_seven, &zones).until, Some(Until::Day(date("2027-05-30"))));
+
+    // Written out, a day becomes the moment of the last meeting on it.
+    let ours = Rule::parse("FREQ=DAILY;UNTIL=20270531").unwrap();
+    assert_eq!(ours.written_for(&at_seven, &zones), apple);
+    assert_eq!(ours.written_for(&at_seven, &zones).read_for(&at_seven, &zones), ours);
+    let all_day = When::AllDay {
+        first: date("2027-05-28"),
+        days: 1,
+    };
+    assert_eq!(ours.written_for(&all_day, &zones), ours);
+    assert_eq!(
+        Rule::parse("FREQ=DAILY;UNTIL=20270531T000000Z").unwrap().read_for(&all_day, &zones),
+        ours
+    );
+}
+
+/// `rule` starting on `start` with its meeting on `from` dragged to `to`: its
+/// new text, and its first dates.
+fn dragged(rule: &str, start: &str, from: &str, to: &str) -> (alloc::string::String, Vec<alloc::string::String>) {
+    let moved = Rule::parse(rule).unwrap().moved(date(start), date(from), date(to));
+    let days = moved.rule.dates(moved.start, moved.start, date("2028-12-31"));
+    (moved.rule.to_string(), days.iter().take(3).map(ToString::to_string).collect())
+}
+
+#[test]
+fn dragging_a_series_moves_its_rule() {
+    // Every Tuesday, dragged to a Wednesday.
+    let (rule, days) = dragged("FREQ=WEEKLY;BYDAY=TU", "2026-11-03", "2026-11-17", "2026-11-18");
+    assert_eq!((rule.as_str(), days[0].as_str()), ("FREQ=WEEKLY;BYDAY=WE", "2026-11-04"));
+    // Only the dragged weekday of several moves.
+    let (rule, days) = dragged("FREQ=WEEKLY;BYDAY=MO,WE,FR", "2026-11-02", "2026-11-09", "2026-11-10");
+    assert_eq!(rule, "FREQ=WEEKLY;BYDAY=TU,WE,FR");
+    assert_eq!(days, ["2026-11-03", "2026-11-04", "2026-11-06"]);
+    let (rule, days) = dragged("FREQ=WEEKLY;BYDAY=MO,WE,FR", "2026-11-02", "2026-11-02", "2026-11-05");
+    assert_eq!(rule, "FREQ=WEEKLY;BYDAY=WE,TH,FR");
+    assert_eq!(days, ["2026-11-04", "2026-11-05", "2026-11-06"]);
+    // The first Sunday, to the second Saturday; the last Friday, to the last Thursday.
+    let (rule, days) = dragged("FREQ=MONTHLY;BYDAY=1SU", "2026-11-01", "2026-12-06", "2026-12-12");
+    assert_eq!(
+        (rule.as_str(), days[0].as_str(), days[1].as_str()),
+        ("FREQ=MONTHLY;BYDAY=2SA", "2026-11-14", "2026-12-12")
+    );
+    let (rule, days) = dragged("FREQ=MONTHLY;BYDAY=-1FR", "2026-11-27", "2026-11-27", "2026-11-26");
+    assert_eq!((rule.as_str(), days[1].as_str()), ("FREQ=MONTHLY;BYDAY=-1TH", "2026-12-31"));
+    // The 15th, to the 16th; the last day, to the 1st of the next month.
+    let (rule, days) = dragged("FREQ=MONTHLY;BYMONTHDAY=15", "2026-11-15", "2026-12-15", "2026-12-16");
+    assert_eq!((rule.as_str(), days[0].as_str()), ("FREQ=MONTHLY;BYMONTHDAY=16", "2026-11-16"));
+    let (rule, days) = dragged("FREQ=MONTHLY;BYMONTHDAY=-1", "2027-01-31", "2027-02-28", "2027-03-01");
+    assert_eq!((rule.as_str(), days[0].as_str()), ("FREQ=MONTHLY;BYMONTHDAY=1", "2027-02-01"));
+    // Christmas on Boxing Day.
+    let (rule, days) = dragged("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=25", "2026-12-25", "2027-12-25", "2027-12-26");
+    assert_eq!(
+        (rule.as_str(), days[0].as_str()),
+        ("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=26", "2026-12-26")
+    );
+    // A rule that only says how often follows its start.
+    let (rule, days) = dragged("FREQ=MONTHLY", "2026-11-15", "2026-12-15", "2026-12-17");
+    assert_eq!((rule.as_str(), days[1].as_str()), ("FREQ=MONTHLY", "2026-12-17"));
+    // Back over the end of a month: not every month has a 31st, or a fifth Monday.
+    let (rule, days) = dragged("FREQ=MONTHLY;BYDAY=1TU", "2026-11-03", "2026-12-01", "2026-11-30");
+    assert_eq!(
+        (rule.as_str(), days[0].as_str(), days[1].as_str()),
+        ("FREQ=MONTHLY;BYDAY=-1MO", "2026-10-26", "2026-11-30")
+    );
+    let (rule, days) = dragged("FREQ=MONTHLY;BYMONTHDAY=1", "2026-12-01", "2027-01-01", "2026-12-31");
+    assert_eq!(
+        (rule.as_str(), days[0].as_str(), days[1].as_str()),
+        ("FREQ=MONTHLY;BYMONTHDAY=-1", "2026-11-30", "2026-12-31")
+    );
+    let (rule, days) = dragged("FREQ=MONTHLY", "2027-01-01", "2027-01-01", "2026-12-31");
+    assert_eq!((rule.as_str(), days[2].as_str()), ("FREQ=MONTHLY;BYMONTHDAY=-1", "2027-02-28"));
+    // And over the end of it: the last Wednesday, to the first Thursday.
+    let (rule, days) = dragged("FREQ=MONTHLY;BYDAY=-1WE", "2027-02-24", "2027-03-31", "2027-04-01");
+    assert_eq!((rule.as_str(), days[0].as_str()), ("FREQ=MONTHLY;BYDAY=1TH", "2027-03-04"));
+    // Its last meeting moves too, so none is lost at the end.
+    let (rule, _) = dragged("FREQ=WEEKLY;BYDAY=TU;UNTIL=20261124", "2026-11-03", "2026-11-17", "2026-11-18");
+    assert_eq!(rule, "FREQ=WEEKLY;BYDAY=WE;UNTIL=20261125");
+}
+
+#[test]
+fn a_dragged_series_keeps_as_many_meetings_and_says_where_each_went() {
+    // Every rule with a few days, one of them dragged by up to nine days.
+    let mut tried = 0;
+    for (at, line) in DATEUTIL.lines().enumerate() {
+        let parts: Vec<&str> = line.split('|').collect();
+        let rule = Rule::parse(parts[0]).unwrap();
+        let start = date(parts[1]);
+        let days: Vec<Date> = parts[4].split_whitespace().map(date).collect();
+        let (Some(from), true) = (days.get(days.len() / 2).copied(), rule.freq == Freq::Weekly) else {
+            continue;
+        };
+        let to = from.plus_days(at as i64 % 19 - 9).unwrap();
+        // Months the rule leaves out are the calendar's, not the meeting's.
+        if !rule.by_month.is_empty() || (rule.by_day.len() > 1 && rule.by_day.iter().any(|day| day.weekday == to.weekday())) {
+            continue;
+        }
+        let moved = rule.moved(start, from, to);
+        assert_eq!(moved.date(from), Some(to), "{line} to {to}");
+        assert!(
+            moved.rule.falls_on(moved.start, to),
+            "{line} to {to}: {} from {}",
+            moved.rule,
+            moved.start
+        );
+        for old in &days {
+            let new = moved.date(*old).unwrap();
+            assert!(moved.rule.falls_on(moved.start, new), "{line} to {to}: {old} went to {new}");
+        }
+        tried += 1;
+    }
+    assert!(tried > 60, "{tried} drags");
+}
+
+#[test]
+fn a_windows_zone_name_stands_for_an_iana_one() {
+    assert_eq!(crate::iana_name("W. Europe Standard Time"), Some("Europe/Berlin"));
+    assert_eq!(crate::iana_name("Eastern Standard Time"), Some("America/New_York"));
+    assert_eq!(crate::iana_name("Europe/Berlin"), None);
+    assert!(
+        crate::windows::NAMES.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "sorted, to be searched"
+    );
+}
+
+#[test]
+fn text_that_only_looks_like_a_date_is_refused() {
+    // The tenth byte is inside a letter: refused, never a panic.
+    for text in ["2026-12-1é", "2026-12-é1", "abcd-ef-gh", "é026-12-11"] {
+        assert!(text.parse::<Date>().is_err(), "{text}");
+    }
 }
