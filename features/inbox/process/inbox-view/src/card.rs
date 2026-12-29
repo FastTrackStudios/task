@@ -1,8 +1,13 @@
 //! The card: one capture, every outcome. Its words at the top; below, the
-//! decision as big tiles (do it now, make it a to-do, put it off, make it an
-//! event), then the quiet ones (waiting on someone, a project, already done,
-//! delete, skip). The card only decides what to ask; what each answer does
-//! is `process`'s plan, carried out by `run::decide`.
+//! decision (do it now, make it a to-do, put it off, make it an event), then
+//! the quiet ones (waiting on someone, a project, already done, delete,
+//! skip). The card only decides what to ask; what each answer does is
+//! `process`'s plan, carried out by `run::decide`.
+//!
+//! On a phone everything stands on one ground: the words big, each answer
+//! and each field a row with a plain symbol and a hairline that starts at the
+//! text ([`ROW`]). From `md:` the answers are tiles and the fields boxes. It
+//! is the same markup, so every class below says the phone first.
 
 use std::rc::Rc;
 
@@ -10,10 +15,13 @@ use capture::{Capture, Response};
 use dioxus::prelude::*;
 use kit::{
     environment::{use_environment, use_second_tick},
-    format::fmt_hms,
+    format::{age, clock12, fmt_hms},
     signals::set_if_changed,
 };
-use lucide_dioxus::{ArrowRight, Calendar, Check, Clock, FolderKanban, Hourglass, Play, Trash, UserRound};
+use lucide_dioxus::{
+    AlignLeft, ArrowRight, AtSign, Calendar, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Folder, FolderKanban, Hourglass, MapPin,
+    Pause, Play, Timer, Trash, UserRound,
+};
 use process::{Card, Follow, Outcome};
 use project::ProjectId;
 use time::Instant;
@@ -24,24 +32,35 @@ use crate::{
     gesture::{Pick, Quick, Step, Waiting, finishes, first_control_has_focus, pick_for_key},
     run::{InboxServices, decide, follow},
     shape::{
-        ESTIMATES, EVENT_LENGTHS, EventForm, Shape, context_suggestions, contexts_in_use, created_on, draft_todo, due_choices, lengths,
-        project_choices, reading, repeats, title_rows,
+        ESTIMATES, EVENT_LENGTHS, EventForm, Shape, context_suggestions, contexts_in_use, created_on, day_words, draft_todo, due_choices,
+        lengths, project_choices, project_of, reading, repeats, rows,
     },
 };
 
-const CHIP_ON: &str = "tap rounded-full border border-primary/60 bg-primary/15 px-3 py-1.5 text-sm text-foreground";
-const CHIP_OFF: &str = "tap rounded-full border border-border/70 px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground";
-/// 16px on a phone, or Safari zooms the page in when the field is tapped.
-const FIELD: &str = "w-full rounded-lg border border-border bg-background px-3 py-2.5 text-base text-foreground outline-none focus-visible:border-primary md:py-2 md:text-sm";
-/// A date or a time among the chips; the same with a value of its own.
-const PICK: &str =
-    "min-h-11 min-w-32 rounded-full border border-border/70 bg-transparent px-3 py-1 text-base text-foreground md:min-h-0 md:text-sm";
-const PICK_ON: &str =
-    "min-h-11 min-w-32 rounded-full border border-primary/60 bg-primary/15 px-3 py-1 text-base text-foreground md:min-h-0 md:text-sm";
-const QUIET: &str =
-    "flex h-11 items-center gap-1.5 rounded-full px-3 text-[14px] text-muted-foreground active:bg-accent hover:bg-accent/50 md:h-10";
-/// The button that finishes a form.
-const FINISH: &str = "flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground active:bg-primary/85 disabled:opacity-50";
+/// A row on a phone: its symbol 20px in, its text from 56px on.
+const ROW: &str = "flex w-full items-stretch gap-3.5 pl-5 text-left";
+/// The symbol of a row.
+const SYMBOL: &str = "flex w-[22px] shrink-0 items-center justify-center text-foreground/50 [&>svg]:size-[22px]";
+
+/// One of a few: a word on a phone, a pill on a desk.
+const CHIP_ON: &str = "tap flex h-11 shrink-0 items-center whitespace-nowrap text-base font-semibold text-foreground active:opacity-60 md:h-auto md:rounded-full md:border md:border-primary/60 md:bg-primary/15 md:px-3 md:py-1.5 md:text-sm md:font-normal";
+const CHIP_OFF: &str = "tap flex h-11 shrink-0 items-center whitespace-nowrap text-base font-medium text-foreground/45 active:opacity-60 md:h-auto md:rounded-full md:border md:border-border/70 md:px-3 md:py-1.5 md:text-sm md:font-normal md:text-muted-foreground md:hover:text-foreground";
+/// The words of a field, all of them seen.
+const CHIPS: &str = "flex w-full flex-wrap items-center gap-x-[22px] py-1 pr-5 md:gap-2 md:p-0";
+/// The words of a field there can be many of: on a phone one row, scrolled
+/// sideways.
+const CHIPS_LONG: &str = "flex w-full items-center gap-[22px] overflow-x-auto pr-5 [scrollbar-width:none] md:flex-wrap md:gap-2 md:overflow-visible md:pr-0 [&::-webkit-scrollbar]:hidden";
+/// Where words are typed. Its size on a desk is written out: on a phone the
+/// kit's sheet makes every field that says `text-sm` anywhere 16px.
+const FIELD: &str = "w-full bg-transparent pr-5 text-[17px] text-foreground outline-none placeholder:text-foreground/35 md:rounded-lg md:border md:border-border md:bg-background md:px-3 md:py-2 md:text-[0.875rem] md:leading-5 md:focus-visible:border-primary";
+/// The browser's own field for a day or a time. On a phone it lies, clear,
+/// over the word that says its value, see [`Pick`].
+const PICK: &str = "absolute inset-0 size-full opacity-0 max-md:[&::-webkit-calendar-picker-indicator]:absolute max-md:[&::-webkit-calendar-picker-indicator]:inset-0 max-md:[&::-webkit-calendar-picker-indicator]:size-full md:static md:h-auto md:w-auto md:min-w-32 md:rounded-full md:border md:border-border/70 md:bg-transparent md:px-3 md:py-1 md:text-[0.875rem] md:leading-5 md:text-foreground md:opacity-100";
+const PICK_ON: &str = "absolute inset-0 size-full opacity-0 max-md:[&::-webkit-calendar-picker-indicator]:absolute max-md:[&::-webkit-calendar-picker-indicator]:inset-0 max-md:[&::-webkit-calendar-picker-indicator]:size-full md:static md:h-auto md:w-auto md:min-w-32 md:rounded-full md:border md:border-primary/60 md:bg-primary/15 md:px-3 md:py-1 md:text-[0.875rem] md:leading-5 md:text-foreground md:opacity-100";
+/// The button that finishes a form: the one bright thing on it.
+const FINISH: &str = "mx-5 mt-5 flex h-12 shrink-0 items-center justify-center gap-2 rounded-full bg-primary px-4 text-[17px] font-semibold text-primary-foreground active:opacity-80 disabled:opacity-40 md:mx-0 md:mt-0 md:rounded-xl md:text-sm md:active:bg-primary/85 md:active:opacity-100 md:disabled:opacity-50";
+/// A form's parts, one under the other.
+const FORM: &str = "flex flex-col md:gap-4";
 
 /// Give the keyboard to an element as it appears. (`autofocus` only works
 /// while a page loads, not for what is put on it later.)
@@ -157,14 +176,7 @@ pub fn ProcessCard(
             let outcome = match quick {
                 Quick::Done => Outcome::Done,
                 Quick::Delete => Outcome::Delete,
-                Quick::Project => {
-                    let (title, _) = crate::deck::split_title_body(&card.capture.words);
-                    Outcome::Project {
-                        id: ProjectId(environment.new_id()),
-                        name: title,
-                        created: environment.now().0,
-                    }
-                }
+                Quick::Project => project_of(&card.capture.words, environment.new_id(), environment.now()),
                 Quick::DoNow => {
                     let known = known_projects(&services);
                     let said = reading(&card.capture, &environment, &known);
@@ -213,7 +225,9 @@ pub fn ProcessCard(
     let suggested = capture.status == capture::Status::Suggested;
     let (zone, kind_word) = (environment.zone(), format!("{:?}", capture.kind).to_lowercase());
     let date = created_on(&capture, &zone, &environment);
-    let source = capture.source.as_str().to_string();
+    let ago = age(capture.created, environment.now(), &zone, &environment);
+    // Said only when it was not typed here.
+    let source = Some(capture.source.as_str().to_string()).filter(|source| source != "ui" && source != "cli");
     let words = capture.words.clone();
 
     let on_key = move |event: KeyboardEvent| {
@@ -249,191 +263,212 @@ pub fn ProcessCard(
     };
     let asking = step();
     let focus = first_control_has_focus(asking, *by_key.peek());
+    let words_class = match asking {
+        // The form says it all again; what was typed stays in sight.
+        Step::Shape(_) | Step::Event => WORDS_ASIDE,
+        _ if words.chars().count() > MANY_LETTERS => WORDS_MANY,
+        _ => WORDS,
+    };
 
     rsx! {
+        // The card is all there is to press beside its controls, blank space
+        // too, so a click anywhere on it leaves it the letter keys.
         div {
-            class: "flex min-h-0 w-full flex-col gap-4 outline-none",
+            class: "flex w-full shrink-0 grow flex-col pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] outline-none md:px-4 md:pt-2",
             tabindex: "0",
             onmounted: move |mounted: Event<MountedData>| {
                 element.set(Some(mounted.data()));
                 focus_card.call(());
             },
             onkeydown: on_key,
-            // The capture.
-            article {
-                class: "flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-6",
-                onkeydown: press,
-                div { class: "flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground",
-                    if suggested {
-                        span { class: "rounded-full bg-primary/15 px-2 py-0.5 normal-case tracking-normal text-primary", "Suggested" }
-                    }
-                    span { "{kind_word}" }
-                    span { class: "text-border", "·" }
-                    span { "{date}" }
-                    if source != "ui" && source != "cli" {
-                        span { class: "text-border", "·" }
-                        span { "via {source}" }
-                    }
-                }
-                p { class: "whitespace-pre-wrap break-words text-lg font-medium leading-relaxed text-foreground sm:text-xl", "{words}" }
-                if suggested && asking == Step::Decide {
-                    div { class: "flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 text-sm",
-                        span { class: "text-muted-foreground", "Something suggested this. Keep it?" }
-                        button {
-                            r#type: "button",
-                            class: "ml-auto min-h-11 rounded-lg px-3 py-1.5 text-muted-foreground hover:bg-accent active:bg-accent md:min-h-0",
-                            onclick: move |_| quick.call(Quick::Delete),
-                            "Dismiss"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "min-h-11 rounded-lg bg-primary/15 px-3 py-1.5 font-medium text-primary hover:bg-primary/25 md:min-h-0",
-                            onclick: keep,
-                            "Keep in inbox"
-                        }
-                    }
-                }
-            }
-            if let Some(words) = error() {
-                p { role: "alert", class: "rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive", "{words}" }
-            }
-            // The decision.
-            div { class: "flex flex-col gap-4", onkeydown: press,
-                match asking {
-                    Step::Decide => rsx! {
-                        div { class: "grid grid-cols-2 gap-2",
-                            Choice {
-                                icon: rsx! { Play { size: 18 } },
-                                label: "Do it now",
-                                hint: "Two minutes, the clock starts",
-                                primary: true,
-                                on_pick: move |()| quick.call(Quick::DoNow),
-                            }
-                            Choice {
-                                icon: rsx! { FolderKanban { size: 18 } },
-                                label: "Make a to-do",
-                                hint: "Its next step, with a date",
-                                on_pick: move |()| ask.call((Step::Shape(Waiting::No), false)),
-                            }
-                            Choice {
-                                icon: rsx! { Calendar { size: 18 } },
-                                label: "Make an event",
-                                hint: "Somewhere I need to be",
-                                on_pick: move |()| ask.call((Step::Event, false)),
-                            }
-                            Choice {
-                                icon: rsx! { Clock { size: 18 } },
-                                label: "Snooze",
-                                hint: "Read it again later",
-                                on_pick: move |()| ask.call((Step::Later, false)),
-                            }
-                        }
-                        div { class: "flex flex-wrap items-center gap-1",
+            div { class: "flex w-full flex-col md:mx-auto md:max-w-xl md:gap-4",
+                // The capture.
+                article {
+                    class: "flex flex-col-reverse gap-1.5 px-5 pt-3 pb-5 md:flex-col md:gap-3 md:rounded-2xl md:border md:border-border md:bg-card md:p-6 md:shadow-sm",
+                    onkeydown: press,
+                    if suggested && asking == Step::Decide {
+                        div { class: "order-first flex items-center gap-[22px] text-[17px] md:order-last md:flex-wrap md:gap-2 md:border-t md:border-border/60 md:pt-3 md:text-sm",
+                            span { class: "hidden text-muted-foreground md:inline", "Something suggested this. Keep it?" }
                             button {
                                 r#type: "button",
-                                class: QUIET,
-                                onclick: move |_| ask.call((Step::Shape(Waiting::Yes), false)),
-                                UserRound { size: 15 }
-                                "Waiting on someone"
-                            }
-                            button {
-                                r#type: "button",
-                                class: QUIET,
-                                onclick: move |_| quick.call(Quick::Project),
-                                FolderKanban { size: 15 }
-                                "It's a project"
-                            }
-                            button {
-                                r#type: "button",
-                                class: QUIET,
-                                onclick: move |_| quick.call(Quick::Done),
-                                Check { size: 15 }
-                                "Already done"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "flex h-11 items-center gap-1.5 rounded-full px-3 text-[14px] text-rose-400 active:bg-rose-500/10 hover:bg-rose-500/10 md:h-10",
+                                class: "order-last min-h-11 text-foreground/60 active:opacity-60 md:order-none md:ml-auto md:min-h-0 md:rounded-lg md:px-3 md:py-1.5 md:text-muted-foreground md:hover:bg-accent md:active:bg-accent md:active:opacity-100",
                                 onclick: move |_| quick.call(Quick::Delete),
-                                Trash { size: 15 }
-                                "Delete"
+                                "Dismiss"
                             }
-                            if skippable {
-                                button {
-                                    r#type: "button",
-                                    class: "ml-auto {QUIET}",
-                                    onclick: move |_| on_done.call(Decided::Skipped),
-                                    "Skip"
-                                    ArrowRight { size: 15 }
-                                }
-                            }
-                        }
-                    },
-                    Step::Doing => {
-                        let now_running = running.read().clone();
-                        rsx! {
-                            div { class: "flex flex-col gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-4",
-                                div { class: "flex items-center gap-3",
-                                    span { class: "relative flex size-3 shrink-0",
-                                        span { class: "absolute inline-flex size-full animate-ping rounded-full bg-primary/60" }
-                                        span { class: "relative inline-flex size-3 rounded-full bg-primary" }
-                                    }
-                                    span { class: "min-w-0 flex-1 truncate text-[16px] font-medium text-foreground",
-                                        "Doing: {now_running.as_ref().map(|r| r.title.as_str()).unwrap_or_default()}"
-                                    }
-                                    if let Some(since) = now_running.as_ref().map(|r| r.since) {
-                                        ElapsedClock { since }
-                                    }
-                                }
-                                div { class: "grid grid-cols-2 gap-2",
-                                    button {
-                                        r#type: "button",
-                                        class: "flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-[15px] font-semibold text-primary-foreground active:opacity-90",
-                                        onmounted: move |mounted: Event<MountedData>| take_focus(&mounted),
-                                        onclick: move |_| finish.call(true),
-                                        Check { size: 18 }
-                                        "Done"
-                                    }
-                                    button {
-                                        r#type: "button",
-                                        class: "flex h-12 items-center justify-center gap-2 rounded-xl bg-foreground/[0.08] text-[15px] font-medium text-foreground active:bg-foreground/[0.12]",
-                                        onclick: move |_| finish.call(false),
-                                        Hourglass { size: 18 }
-                                        "Pause"
-                                    }
-                                }
+                            button {
+                                r#type: "button",
+                                class: "min-h-11 font-semibold text-foreground active:opacity-60 md:min-h-0 md:rounded-lg md:bg-primary/15 md:px-3 md:py-1.5 md:font-medium md:text-primary md:hover:bg-primary/25",
+                                onclick: keep,
+                                "Keep in inbox"
                             }
                         }
                     }
-                    Step::Later => rsx! {
-                        LaterChoices {
-                            capture: capture.clone(),
-                            on_back: move |()| ask.call((Step::Decide, false)),
-                            on_pick: move |response| outcome_callback.call(Outcome::Later { response }),
+                    div { class: "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] text-foreground/45 md:order-first md:gap-x-2 md:text-[11px] md:font-semibold md:uppercase md:tracking-[0.16em] md:text-muted-foreground",
+                        if suggested {
+                            span { class: "md:rounded-full md:bg-primary/15 md:px-2 md:py-0.5 md:normal-case md:tracking-normal md:text-primary", "Suggested" }
+                            span { class: "md:hidden", "·" }
                         }
-                    },
-                    Step::Shape(waiting) => rsx! {
-                        TaskShape {
-                            services: services.clone(),
-                            capture: capture.clone(),
-                            waiting: waiting == Waiting::Yes,
-                            focus,
-                            on_back: move |()| ask.call((Step::Decide, false)),
-                            on_save: move |outcome| outcome_callback.call(outcome),
+                        span { class: "md:hidden", "{ago}" }
+                        span { class: "hidden md:inline", "{kind_word}" }
+                        span { class: "hidden text-border md:inline", "·" }
+                        span { class: "hidden md:inline", "{date}" }
+                        if let Some(source) = source {
+                            span { class: "md:text-border", "·" }
+                            span { "via {source}" }
                         }
-                    },
-                    Step::Event => rsx! {
-                        EventShape {
-                            capture: capture.clone(),
-                            focus,
-                            on_back: move |()| ask.call((Step::Decide, false)),
-                            on_save: move |outcome| outcome_callback.call(outcome),
+                    }
+                    p { class: words_class, "{words}" }
+                }
+                if let Some(words) = error() {
+                    p {
+                        role: "alert",
+                        class: "px-5 pb-4 text-[15px] text-destructive md:rounded-lg md:border md:border-destructive/40 md:bg-destructive/10 md:px-3 md:py-2 md:text-sm",
+                        "{words}"
+                    }
+                }
+                // The decision.
+                div { class: "flex flex-col md:gap-4", onkeydown: press,
+                    match asking {
+                        Step::Decide => rsx! {
+                            div { class: "flex flex-col md:grid md:grid-cols-2 md:gap-2",
+                                Choice {
+                                    icon: rsx! { Play { size: 18 } },
+                                    label: "Do it now",
+                                    hint: "Two minutes, the clock starts",
+                                    primary: true,
+                                    on_pick: move |()| quick.call(Quick::DoNow),
+                                }
+                                Choice {
+                                    icon: rsx! { CircleCheck { size: 18 } },
+                                    label: "Make a to-do",
+                                    hint: "Its next step, with a date",
+                                    on_pick: move |()| ask.call((Step::Shape(Waiting::No), false)),
+                                }
+                                Choice {
+                                    icon: rsx! { Calendar { size: 18 } },
+                                    label: "Make an event",
+                                    hint: "Somewhere I need to be",
+                                    on_pick: move |()| ask.call((Step::Event, false)),
+                                }
+                                Choice {
+                                    icon: rsx! { Clock { size: 18 } },
+                                    label: "Snooze",
+                                    hint: "Read it again later",
+                                    on_pick: move |()| ask.call((Step::Later, false)),
+                                }
+                            }
+                            div { class: "flex flex-col md:flex-row md:flex-wrap md:items-center md:gap-1",
+                                Quiet {
+                                    icon: rsx! { UserRound { size: 15 } },
+                                    label: "Waiting on someone",
+                                    on_pick: move |()| ask.call((Step::Shape(Waiting::Yes), false)),
+                                }
+                                Quiet {
+                                    icon: rsx! { FolderKanban { size: 15 } },
+                                    label: "It's a project",
+                                    on_pick: move |()| quick.call(Quick::Project),
+                                }
+                                Quiet {
+                                    icon: rsx! { Check { size: 15 } },
+                                    label: "Already done",
+                                    on_pick: move |()| quick.call(Quick::Done),
+                                }
+                                Quiet {
+                                    icon: rsx! { Trash { size: 15 } },
+                                    label: "Delete",
+                                    tone: "md:text-rose-400 md:hover:bg-rose-500/10 md:active:bg-rose-500/10",
+                                    on_pick: move |()| quick.call(Quick::Delete),
+                                }
+                                // On a phone it is in the head of the deck.
+                                if skippable {
+                                    button {
+                                        r#type: "button",
+                                        class: "ml-auto hidden h-10 items-center gap-1.5 rounded-full px-3 text-[14px] text-muted-foreground hover:bg-accent/50 active:bg-accent md:flex",
+                                        onclick: move |_| on_done.call(Decided::Skipped),
+                                        "Skip"
+                                        ArrowRight { size: 15 }
+                                    }
+                                }
+                            }
+                        },
+                        Step::Doing => {
+                            let now_running = running.read().clone();
+                            rsx! {
+                                div { class: "flex flex-col items-center gap-6 px-5 pt-6 md:items-stretch md:gap-3 md:rounded-2xl md:border md:border-primary/30 md:bg-primary/10 md:p-4",
+                                    if let Some(now_running) = now_running {
+                                        div { class: "flex w-full flex-col items-center gap-1 md:flex-row md:gap-3",
+                                            span { class: "relative hidden size-3 shrink-0 md:flex",
+                                                span { class: "absolute inline-flex size-full animate-ping rounded-full bg-primary/60" }
+                                                span { class: "relative inline-flex size-3 rounded-full bg-primary" }
+                                            }
+                                            span { class: "max-w-full truncate text-[17px] text-foreground/60 md:min-w-0 md:flex-1 md:text-[16px] md:font-medium md:text-foreground",
+                                                "Doing: {now_running.title}"
+                                            }
+                                            ElapsedClock { since: now_running.since }
+                                        }
+                                    }
+                                    div { class: "grid w-full grid-cols-2 gap-3 md:gap-2",
+                                        button {
+                                            r#type: "button",
+                                            class: "flex h-12 items-center justify-center gap-2 rounded-full bg-foreground/10 text-[17px] font-semibold text-foreground active:opacity-60 md:rounded-xl md:bg-primary md:text-[15px] md:text-primary-foreground md:active:opacity-90",
+                                            onmounted: move |mounted: Event<MountedData>| take_focus(&mounted),
+                                            onclick: move |_| finish.call(true),
+                                            Check { size: 18 }
+                                            "Done"
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: "flex h-12 items-center justify-center gap-2 rounded-full text-[17px] font-medium text-foreground/70 active:opacity-60 md:rounded-xl md:bg-foreground/[0.08] md:text-[15px] md:text-foreground md:active:bg-foreground/[0.12] md:active:opacity-100",
+                                            onclick: move |_| finish.call(false),
+                                            Pause { size: 18 }
+                                            "Pause"
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
+                        Step::Later => rsx! {
+                            LaterChoices {
+                                capture: capture.clone(),
+                                on_back: move |()| ask.call((Step::Decide, false)),
+                                on_pick: move |response| outcome_callback.call(Outcome::Later { response }),
+                            }
+                        },
+                        Step::Shape(waiting) => rsx! {
+                            TaskShape {
+                                services: services.clone(),
+                                capture: capture.clone(),
+                                waiting: waiting == Waiting::Yes,
+                                focus,
+                                on_back: move |()| ask.call((Step::Decide, false)),
+                                on_save: move |outcome| outcome_callback.call(outcome),
+                            }
+                        },
+                        Step::Event => rsx! {
+                            EventShape {
+                                capture: capture.clone(),
+                                focus,
+                                on_back: move |()| ask.call((Step::Decide, false)),
+                                on_save: move |outcome| outcome_callback.call(outcome),
+                            }
+                        },
+                    }
                 }
             }
         }
     }
 }
+
+/// How many letters are still a line or a few of big words on a phone; more
+/// is a text, and reads like one.
+const MANY_LETTERS: usize = 140;
+
+/// The capture's words: big on a phone, a text when there are many, one grey
+/// line or two over a form. The same on a desk, whatever they are.
+const WORDS: &str = "whitespace-pre-wrap break-words text-[26px] font-semibold leading-[1.3] tracking-tight text-foreground md:text-xl md:font-medium md:leading-relaxed md:tracking-normal";
+const WORDS_MANY: &str =
+    "whitespace-pre-wrap break-words text-[17px] leading-relaxed text-foreground md:text-xl md:font-medium md:leading-relaxed";
+const WORDS_ASIDE: &str = "line-clamp-2 break-words text-[15px] leading-snug text-foreground/45 md:line-clamp-none md:whitespace-pre-wrap md:text-xl md:font-medium md:leading-relaxed md:text-foreground";
 
 /// Projects that can take a to-do: id and name.
 fn known_projects(services: &InboxServices) -> Vec<(ProjectId, String)> {
@@ -453,68 +488,154 @@ fn ElapsedClock(since: Instant) -> Element {
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     };
-    rsx! { span { class: "shrink-0 font-mono text-[15px] tabular-nums text-primary", "{text}" } }
+    rsx! {
+        span { class: "shrink-0 text-[68px] font-semibold leading-[1.15] tracking-tighter tabular-nums text-foreground md:font-mono md:text-[15px] md:font-normal md:leading-normal md:tracking-normal md:text-primary",
+            "{text}"
+        }
+    }
 }
 
 #[component]
 fn Question(text: &'static str, on_back: EventHandler<()>) -> Element {
     rsx! {
-        div { class: "flex items-center gap-2",
+        div { class: "flex items-center pl-2 pr-5 md:gap-2 md:p-0",
             button {
                 r#type: "button",
-                class: "-ml-2 min-h-11 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground md:ml-0 md:min-h-0 md:py-1 md:text-xs",
+                class: "flex size-11 items-center justify-center text-foreground/70 active:opacity-60 md:size-auto md:rounded-md md:px-2 md:py-1 md:text-xs md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground",
+                aria_label: "Back",
                 onclick: move |_| on_back.call(()),
-                "‹ Back"
+                ChevronLeft { size: 24, class: "md:hidden" }
+                span { class: "hidden md:inline", "‹ Back" }
             }
-            h2 { class: "text-base font-semibold text-foreground", "{text}" }
+            h2 { class: "text-[17px] font-semibold text-foreground md:text-base", "{text}" }
         }
     }
 }
 
-/// One outcome, as a tile big enough to hit with a thumb.
+/// One outcome, big enough to hit with a thumb: a row on a phone, a tile on
+/// a desk.
 #[component]
 fn Choice(
     label: &'static str,
+    /// A word more, under the label of a tile. A phone's row has it at its
+    /// end, and only when it is `said_always`: an answer, not a hint.
     hint: String,
     on_pick: EventHandler<()>,
     #[props(default)] icon: Option<Element>,
     #[props(default)] primary: bool,
+    #[props(default)] said_always: bool,
     /// Take the keyboard as it appears, so Enter picks it.
     #[props(default)]
     focus: bool,
 ) -> Element {
     let tone = if primary {
-        "border-primary/50 bg-primary/10 hover:bg-primary/20"
+        "md:border-primary/50 md:bg-primary/10 md:hover:bg-primary/20"
     } else {
-        "border-border/70 bg-card/60 hover:border-border hover:bg-accent/40"
+        "md:border-border/70 md:bg-card/60 md:hover:border-border md:hover:bg-accent/40"
     };
+    let ink = if primary { "md:text-primary" } else { "md:text-muted-foreground" };
+    let shown = if said_always { "" } else { "hidden md:block" };
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-[4.5rem] flex-col items-start justify-center gap-1 rounded-xl border px-3 py-2.5 text-left transition-colors active:bg-accent/50 {tone}",
+            // On a desk the symbol and the label are one line, the hint the
+            // next: the two cells of the phone's row are gone from the grid.
+            class: "{ROW} active:bg-foreground/5 md:grid md:min-h-[4.5rem] md:grid-cols-[auto_1fr] md:content-center md:items-center md:gap-x-2 md:gap-y-1 md:rounded-xl md:border md:px-3 md:py-2.5 md:transition-colors md:active:bg-accent/50 {tone}",
             onmounted: move |mounted: Event<MountedData>| {
                 if focus {
                     take_focus(&mounted);
                 }
             },
             onclick: move |_| on_pick.call(()),
-            span { class: "flex items-center gap-2 text-sm font-medium text-foreground",
-                if let Some(icon) = icon {
-                    span { class: if primary { "text-primary" } else { "text-muted-foreground" }, {icon} }
-                }
-                "{label}"
+            if let Some(icon) = icon {
+                span { class: "{SYMBOL} md:w-auto md:[&>svg]:size-[18px] {ink}", {icon} }
             }
-            span { class: "text-xs leading-snug text-muted-foreground", "{hint}" }
+            span { class: "flex min-h-[54px] min-w-0 flex-1 items-center justify-between gap-3 border-b border-foreground/7 pr-5 md:contents",
+                span { class: "text-[17px] text-foreground md:text-sm md:font-medium", "{label}" }
+                span { class: "text-[15px] text-foreground/45 md:col-span-2 md:text-xs md:leading-snug md:text-muted-foreground {shown}", "{hint}" }
+            }
         }
     }
 }
 
+/// An outcome that is not asked for often: a row on a phone, a word with its
+/// symbol on a desk.
 #[component]
-fn Field(label: &'static str, children: Element) -> Element {
+fn Quiet(
+    label: &'static str,
+    icon: Element,
+    on_pick: EventHandler<()>,
+    /// Its colours on a desk.
+    #[props(default = "md:text-muted-foreground md:hover:bg-accent/50 md:active:bg-accent")]
+    tone: &'static str,
+) -> Element {
     rsx! {
-        div { class: "flex flex-col gap-1.5",
-            span { class: "text-xs font-medium text-muted-foreground", "{label}" }
-            {children}
+        button {
+            r#type: "button",
+            class: "{ROW} active:bg-foreground/5 md:h-10 md:w-auto md:items-center md:gap-1.5 md:rounded-full md:px-3 {tone}",
+            onclick: move |_| on_pick.call(()),
+            span { class: "{SYMBOL} md:w-auto md:text-current md:[&>svg]:size-[15px]", {icon} }
+            span { class: "flex min-h-[54px] min-w-0 flex-1 items-center border-b border-foreground/7 pr-5 text-[17px] text-foreground/60 md:min-h-0 md:flex-none md:border-0 md:pr-0 md:text-[14px] md:text-current",
+                "{label}"
+            }
+        }
+    }
+}
+
+/// One thing to fill in: on a phone a row with its symbol and a hairline, on
+/// a desk its name over it.
+#[component]
+fn Field(label: &'static str, icon: Element, children: Element) -> Element {
+    rsx! {
+        div { class: "{ROW} md:flex-col md:gap-1.5 md:pl-0",
+            span { class: "{SYMBOL} md:hidden", {icon} }
+            span { class: "hidden text-xs font-medium text-muted-foreground md:block", "{label}" }
+            div {
+                role: "group",
+                aria_label: "{label}",
+                class: "flex min-h-[54px] min-w-0 flex-1 items-center border-b border-foreground/7 md:block md:min-h-0 md:flex-none md:border-0",
+                {children}
+            }
+        }
+    }
+}
+
+/// A day or a time, among the words of a field. On a phone it is a word too,
+/// `said`, and the browser's own field lies clear over it: a tap on the word
+/// opens the phone's picker. (Left to itself, an iPhone draws nothing at all
+/// for a date field that is empty.) On a desk it is the browser's field.
+#[component]
+fn Pick(
+    /// `date` or `time`.
+    kind: &'static str,
+    label: &'static str,
+    said: String,
+    /// The value, as the browser writes it; empty for none.
+    value: String,
+    /// Whether it is what was picked, among the words beside it.
+    on: bool,
+    /// Whether a pill on a desk says that too. A field with only this in it
+    /// has nothing to tell apart.
+    #[props(default)]
+    plain: bool,
+    on_change: EventHandler<String>,
+) -> Element {
+    // What was picked leads, so it is never past the edge of a phone.
+    let word = if on {
+        "whitespace-nowrap text-base font-semibold text-foreground md:hidden"
+    } else {
+        "whitespace-nowrap text-base font-medium text-foreground/45 md:hidden"
+    };
+    rsx! {
+        label { class: if on { "relative order-first flex h-11 min-w-11 shrink-0 items-center active:opacity-60 md:contents" } else { "relative flex h-11 min-w-11 shrink-0 items-center active:opacity-60 md:contents" },
+            span { class: word, "{said}" }
+            input {
+                r#type: "{kind}",
+                aria_label: "{label}",
+                class: if on && !plain { PICK_ON } else { PICK },
+                value: "{value}",
+                onchange: move |event| on_change.call(event.value()),
+            }
         }
     }
 }
@@ -529,10 +650,10 @@ fn LaterChoices(capture: Capture, on_back: EventHandler<()>, on_pick: EventHandl
     let (soon, mid, far) = (after(Response::Hard), after(Response::Good), after(Response::Easy));
     rsx! {
         Question { text: "When should it come back?", on_back }
-        div { class: "grid grid-cols-3 gap-2",
-            Choice { label: "Soon", hint: "{soon}", primary: true, focus: true, on_pick: move |()| on_pick.call(Response::Hard) }
-            Choice { label: "Maybe", hint: "{mid}", on_pick: move |()| on_pick.call(Response::Good) }
-            Choice { label: "Someday", hint: "{far}", on_pick: move |()| on_pick.call(Response::Easy) }
+        div { class: "flex flex-col md:grid md:grid-cols-3 md:gap-2",
+            Choice { label: "Soon", hint: soon, said_always: true, primary: true, focus: true, on_pick: move |()| on_pick.call(Response::Hard) }
+            Choice { label: "Maybe", hint: mid, said_always: true, on_pick: move |()| on_pick.call(Response::Good) }
+            Choice { label: "Someday", hint: far, said_always: true, on_pick: move |()| on_pick.call(Response::Easy) }
         }
     }
 }
@@ -542,12 +663,12 @@ fn LaterChoices(capture: Capture, on_back: EventHandler<()>, on_pick: EventHandl
 #[component]
 fn TitleField(title: Signal<String>, focus: bool) -> Element {
     let mut title = title;
-    let rows = title_rows(&title.read());
+    let rows = rows(&title.read(), 28, 4);
     rsx! {
         textarea {
             aria_label: "Title",
             rows: "{rows}",
-            class: "w-full resize-none border-b border-border bg-transparent py-1 text-lg font-medium leading-snug text-foreground outline-none [field-sizing:content] focus-visible:border-primary",
+            class: "w-full resize-none bg-transparent px-5 pt-1 pb-3 text-[24px] font-semibold leading-[1.3] tracking-tight text-foreground outline-none [field-sizing:content] md:border-b md:border-border md:px-0 md:py-1 md:text-lg md:font-medium md:leading-snug md:tracking-normal md:focus-visible:border-primary",
             value: "{title}",
             onmounted: move |mounted: Event<MountedData>| {
                 if focus {
@@ -581,14 +702,16 @@ fn TaskShape(
     use todo::Todos as _;
     let environment = use_environment();
     let today = environment.today();
-    let (known, chips) = use_hook(|| {
-        let known = known_projects(&services);
-        let chips = context_suggestions(&contexts_in_use(&services.todos.list()));
-        (known, chips)
-    });
+    let known = use_hook(|| known_projects(&services));
     let draft = use_hook(|| {
         let said = reading(&capture, &environment, &known);
         draft_todo(&said, &environment.new_id(), &environment, &services.me, &known)
+    });
+    // The ones the words named lead, so they are seen without scrolling.
+    let contexts = use_hook(|| {
+        let mut names: Vec<String> = draft.contexts.iter().cloned().collect();
+        names.extend(contexts_in_use(&services.todos.list()));
+        context_suggestions(&names)
     });
     let estimates = use_hook(|| lengths(&ESTIMATES, draft.estimate.map(|length| length.as_seconds() / 60)));
     let has_notes = !draft.notes.is_empty();
@@ -623,19 +746,11 @@ fn TaskShape(
     let due = shape.read().todo.due;
     // A day no chip names shows on the date itself.
     let other_day = due.is_some_and(|due| !dates.iter().any(|(_, date)| *date == due));
-    let chips = {
-        let mut all = chips.clone();
-        for context in shape.read().todo.contexts.iter() {
-            let chip = format!("@{}", context.trim_start_matches('@').to_ascii_lowercase());
-            if !all.contains(&chip) {
-                all.insert(0, chip);
-            }
-        }
-        all
-    };
+    let at = shape.read().at;
+    let filed = shape.read().todo.project.is_some();
     rsx! {
         div {
-            class: "flex flex-col gap-4",
+            class: FORM,
             onkeydown: move |event: KeyboardEvent| {
                 if finishes_form(&event) {
                     event.prevent_default();
@@ -645,26 +760,28 @@ fn TaskShape(
             Question { text: heading, on_back }
             TitleField { title, focus: focus && !waiting }
             if waiting {
-                input {
-                    r#type: "text",
-                    aria_label: "Who or what are you waiting on?",
-                    required: true,
-                    class: FIELD,
-                    placeholder: "Who or what are you waiting on?",
-                    value: "{who}",
-                    onmounted: move |mounted: Event<MountedData>| {
-                        if focus {
-                            take_focus(&mounted);
-                        }
-                    },
-                    oninput: move |event| who.set(event.value()),
+                Field { label: "Who", icon: rsx! { UserRound { size: 22 } },
+                    input {
+                        r#type: "text",
+                        aria_label: "Who or what are you waiting on?",
+                        required: true,
+                        class: "{FIELD} h-[54px] md:h-auto",
+                        placeholder: "Who or what are you waiting on?",
+                        value: "{who}",
+                        onmounted: move |mounted: Event<MountedData>| {
+                            if focus {
+                                take_focus(&mounted);
+                            }
+                        },
+                        oninput: move |event| who.set(event.value()),
+                    }
                 }
             }
             if !known.is_empty() {
-                Field { label: "Project",
+                Field { label: "Project", icon: rsx! { Folder { size: 22 } },
                     select {
                         aria_label: "Project",
-                        class: FIELD,
+                        class: if filed { "{FIELD} h-[54px] appearance-none md:h-auto md:appearance-auto" } else { "{FIELD} h-[54px] appearance-none text-foreground/45 md:h-auto md:appearance-auto md:text-foreground" },
                         onchange: move |event| {
                             let value = event.value();
                             let project = (!value.is_empty()).then_some(ProjectId(value));
@@ -672,16 +789,16 @@ fn TaskShape(
                             next.todo.project = project;
                             set_if_changed(&mut shape, next);
                         },
-                        option { value: "", selected: shape.read().todo.project.is_none(), "No project" }
+                        option { value: "", selected: !filed, "No project" }
                         for (id, name) in known.iter() {
                             option { key: "{id.0}", value: "{id.0}", selected: shape.read().todo.project.as_ref() == Some(id), "{name}" }
                         }
                     }
                 }
             }
-            Field { label: "Context",
-                div { class: "flex flex-wrap gap-2",
-                    for chip in chips.into_iter() {
+            Field { label: "Context", icon: rsx! { AtSign { size: 22 } },
+                div { class: CHIPS_LONG,
+                    for chip in contexts.iter().cloned() {
                         {
                             let on = shape.read().has_context(&chip);
                             let toggled = chip.clone();
@@ -699,8 +816,8 @@ fn TaskShape(
                     }
                 }
             }
-            Field { label: "Due",
-                div { class: "flex flex-wrap items-center gap-2",
+            Field { label: "Due", icon: rsx! { Calendar { size: 22 } },
+                div { class: CHIPS,
                     for (label, date) in dates.into_iter() {
                         {
                             let on = due == Some(date);
@@ -716,33 +833,35 @@ fn TaskShape(
                             }
                         }
                     }
-                    input {
-                        r#type: "date",
-                        aria_label: "Due date",
-                        class: if other_day { PICK_ON } else { PICK },
+                    Pick {
+                        kind: "date",
+                        label: "Due date",
+                        said: due.filter(|_| other_day).map_or_else(|| "Other day".to_string(), |due| day_words(due, today)),
                         value: due.map(|date| date.to_string()).unwrap_or_default(),
-                        onchange: move |event| {
-                            let due = event.value().parse().ok();
+                        on: other_day,
+                        on_change: move |value: String| {
+                            let due = value.parse().ok();
                             shape.with_mut(|shape| shape.todo.due = due);
                         },
                     }
                     // The words named a time, so the to-do has a slot.
                     if has_time && due.is_some() {
-                        input {
-                            r#type: "time",
-                            aria_label: "Time",
-                            class: PICK_ON,
-                            value: shape.read().at.map(|at| at.to_string()).unwrap_or_default(),
-                            onchange: move |event| {
-                                let at = event.value().parse().ok();
+                        Pick {
+                            kind: "time",
+                            label: "Time",
+                            said: at.map_or_else(|| "No time".to_string(), clock_words),
+                            value: at.map(|at| at.to_string()).unwrap_or_default(),
+                            on: true,
+                            on_change: move |value: String| {
+                                let at = value.parse().ok();
                                 shape.with_mut(|shape| shape.at = at);
                             },
                         }
                     }
                 }
             }
-            Field { label: "How long",
-                div { class: "flex flex-wrap gap-2",
+            Field { label: "How long", icon: rsx! { Timer { size: 22 } },
+                div { class: CHIPS,
                     for (label, minutes) in estimates.iter().cloned() {
                         {
                             let on = shape.read().todo.estimate == Some(time::Duration::minutes(minutes));
@@ -772,21 +891,41 @@ fn TaskShape(
     }
 }
 
-/// Notes, folded away until there are some.
+/// A time of day as a person says it: "3 PM".
+fn clock_words(at: time::TimeOfDay) -> String {
+    clock12(u16::from(at.hour()) * 60 + u16::from(at.minute()))
+}
+
+/// Notes: on a phone a row like the others that grows as it is written in;
+/// on a desk folded away until there are some.
 #[component]
 fn Notes(text: String, opened: bool, on_input: EventHandler<String>) -> Element {
+    let mut open = use_signal(|| opened);
+    let rows = rows(&text, 36, 8);
     rsx! {
-        details { class: "text-sm", open: if opened { "true" },
-            summary { class: "cursor-pointer py-3 text-muted-foreground md:py-1", "Notes" }
+        div { class: "{ROW} md:flex-col md:gap-0 md:pl-0",
+            span { class: "{SYMBOL} h-[54px] md:hidden", AlignLeft { size: 22 } }
+            button {
+                r#type: "button",
+                class: "hidden items-center gap-1 self-start py-1 text-sm text-muted-foreground hover:text-foreground md:flex",
+                aria_expanded: open().to_string(),
+                onclick: move |_| open.toggle(),
+                ChevronRight { size: 14, class: if open() { "rotate-90" } else { "rotate-0" } }
+                "Notes"
+            }
             textarea {
                 aria_label: "Notes",
-                class: "{FIELD} mt-1 min-h-24",
+                placeholder: "Notes",
+                rows: "{rows}",
+                class: if open() { "{FIELD} {NOTES}" } else { "{FIELD} {NOTES} md:hidden" },
                 value: "{text}",
                 oninput: move |event| on_input.call(event.value()),
             }
         }
     }
 }
+
+const NOTES: &str = "min-h-[54px] resize-none border-b border-foreground/7 py-4 leading-[22px] [field-sizing:content] md:mt-1 md:min-h-24 md:resize md:[field-sizing:fixed]";
 
 /// The event a capture becomes: a title, a day, all day or a start and a
 /// length, where, and notes.
@@ -827,7 +966,7 @@ fn EventShape(
     let unfinished = title.read().trim().is_empty();
     rsx! {
         div {
-            class: "flex flex-col gap-4",
+            class: FORM,
             onkeydown: move |event: KeyboardEvent| {
                 if finishes_form(&event) {
                     event.prevent_default();
@@ -836,15 +975,17 @@ fn EventShape(
             },
             Question { text: "Make it an event", on_back }
             TitleField { title, focus }
-            Field { label: "When",
-                div { class: "flex flex-wrap items-center gap-2",
-                    input {
-                        r#type: "date",
-                        aria_label: "Day",
-                        class: PICK,
+            Field { label: "When", icon: rsx! { Calendar { size: 22 } },
+                div { class: CHIPS,
+                    Pick {
+                        kind: "date",
+                        label: "Day",
+                        said: day_words(date, environment.today()),
                         value: date.to_string(),
-                        onchange: move |event| {
-                            if let Ok(date) = event.value().parse() {
+                        on: true,
+                        plain: true,
+                        on_change: move |value: String| {
+                            if let Ok(date) = value.parse() {
                                 form.with_mut(|form| form.date = date);
                             }
                         },
@@ -857,13 +998,15 @@ fn EventShape(
                         "All day"
                     }
                     if !all_day {
-                        input {
-                            r#type: "time",
-                            aria_label: "Starts",
-                            class: PICK,
+                        Pick {
+                            kind: "time",
+                            label: "Starts",
+                            said: clock12(u16::try_from(start).unwrap_or_default()),
                             value: "{start / 60:02}:{start % 60:02}",
-                            onchange: move |event| {
-                                if let Ok(at) = event.value().parse::<time::TimeOfDay>() {
+                            on: true,
+                            plain: true,
+                            on_change: move |value: String| {
+                                if let Ok(at) = value.parse::<time::TimeOfDay>() {
                                     form.with_mut(|form| form.start = at.seconds_since_midnight() / 60);
                                 }
                             },
@@ -884,8 +1027,8 @@ fn EventShape(
                 }
             }
             if !all_day {
-                Field { label: "How long",
-                    div { class: "flex flex-wrap gap-2",
+                Field { label: "How long", icon: rsx! { Timer { size: 22 } },
+                    div { class: CHIPS,
                         for (label, length) in choices.iter().cloned() {
                             button {
                                 key: "{label}",
@@ -899,11 +1042,13 @@ fn EventShape(
                     }
                 }
             }
-            Field { label: "Where",
+            Field { label: "Where", icon: rsx! { MapPin { size: 22 } },
                 input {
                     r#type: "text",
                     aria_label: "Where",
-                    class: FIELD,
+                    // A desk has the name over the field.
+                    placeholder: "Where",
+                    class: "{FIELD} h-[54px] md:h-auto md:placeholder:text-transparent",
                     value: "{place}",
                     oninput: move |event| place.set(event.value()),
                 }

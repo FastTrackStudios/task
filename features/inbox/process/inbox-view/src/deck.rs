@@ -750,7 +750,10 @@ mod tests {
             (one.tags.as_slice(), one.contexts.as_slice()),
             (["phone".to_string()].as_slice(), ["calls".to_string()].as_slice())
         );
-        assert_eq!(one.facts, "3h · #phone · @calls · about the quote", "that it is mine goes without saying");
+        assert_eq!(
+            one.facts, "3h · #phone · @calls · about the quote",
+            "that it is mine goes without saying"
+        );
         mine.creator = Creator::new("user:ana", "ana");
         assert_eq!(
             row(0, &mine, &reading).from.as_deref(),

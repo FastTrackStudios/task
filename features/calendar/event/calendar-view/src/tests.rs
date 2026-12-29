@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use event::{AppLink, Color, Event, EventAction, Events as _, Recurrence};
+use event::{AppLink, Color, Event, EventAction, Recurrence};
 use event_fake::MemoryEvents;
 use kit::{Device, KitProvider};
 use time::{Instant, When, Zoned};
-use todo::{Placed, Todo, TodoAction, Todos as _};
+use todo::{Placed, Todo, TodoAction};
 use todo_fake::MemoryTodos;
 
 use super::*;
