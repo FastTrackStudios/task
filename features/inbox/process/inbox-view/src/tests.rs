@@ -12,7 +12,7 @@ use process::{Card, Outcome};
 use project_fake::MemoryProjects;
 use time::{Date, Instant};
 use timer_fake::MemoryTimers;
-use todo::{Todo, TodoId, Todos as _};
+use todo::{Todo, Todos as _};
 use todo_fake::MemoryTodos;
 
 use super::*;
@@ -171,11 +171,11 @@ fn a_task_outcome_writes_the_todo_then_the_capture() {
     todo.contexts.insert("@errands".into());
     let decided = run::decide(&fakes.services(), &fakes.card("c1"), &Outcome::Task { todo }, today()).expect("decided");
     assert_eq!(decided, Decided::Filed("Task added: Buy flour".into()));
-    assert!(fakes.todos.get(TodoId("t1".into())).is_some());
+    assert!(fakes.todos.get(process::todo_id(&CaptureId("c1".into()))).is_some());
     let capture = fakes.captures.get(CaptureId("c1".into())).expect("kept");
     assert_eq!(
         (capture.status, capture.into.map(|into| into.to_string())),
-        (Status::Processed, Some("todo:t1".into()))
+        (Status::Processed, Some("todo:c1-todo".into()))
     );
 }
 
@@ -199,7 +199,7 @@ fn waiting_names_the_person_and_the_day_asked() {
         asked_on: today(),
     };
     run::decide(&fakes.services(), &fakes.card("c1"), &outcome, today()).expect("decided");
-    let made = fakes.todos.get(TodoId("t1".into())).expect("made");
+    let made = fakes.todos.get(process::todo_id(&CaptureId("c1".into()))).expect("made");
     assert_eq!(made.status, todo::Status::Waiting);
     assert_eq!(made.waiting.map(|waiting| waiting.asked_on), Some(today()));
 }
@@ -221,20 +221,23 @@ fn do_it_now_starts_the_clock_and_finishing_stops_it() {
             .timers
             .log()
             .running()
-            .is_some_and(|entry| entry.on == timer::For::Todo("t1".into()))
+            .is_some_and(|entry| entry.on == timer::For::Todo("c1-todo".into()))
     );
     let later = at("2026-12-11T17:30:00Z");
     run::follow(
         &services,
         &process::Follow::Done {
-            todo: TodoId("t1".into()),
+            todo: process::todo_id(&CaptureId("c1".into())),
             at: later,
             on: today(),
         },
     )
     .expect("followed");
     assert!(fakes.timers.log().running().is_none());
-    assert_eq!(fakes.todos.get(TodoId("t1".into())).expect("kept").status, todo::Status::Done);
+    assert_eq!(
+        fakes.todos.get(process::todo_id(&CaptureId("c1".into()))).expect("kept").status,
+        todo::Status::Done
+    );
 }
 
 #[test]
@@ -246,7 +249,7 @@ fn an_event_outcome_adds_to_the_calendar() {
     let event = form.event("e1", &time::Zone::utc(), &environment).expect("an event");
     run::decide(&fakes.services(), &fakes.card("c1"), &Outcome::Event { event }, today()).expect("decided");
     use event::Events as _;
-    assert!(fakes.events.get(event::EventId("e1".into())).is_some());
+    assert!(fakes.events.get(process::event_id(&CaptureId("c1".into()))).is_some());
 }
 
 #[test]
@@ -261,7 +264,7 @@ fn a_project_outcome_creates_it() {
     let decided = run::decide(&fakes.services(), &fakes.card("c1"), &outcome, today()).expect("decided");
     assert_eq!(decided, Decided::Filed("New project: Renovate the studio".into()));
     use project::Projects as _;
-    assert!(fakes.projects.get(project::ProjectId("p1".into())).is_some());
+    assert!(fakes.projects.get(process::project_id(&CaptureId("c1".into()))).is_some());
 }
 
 #[test]

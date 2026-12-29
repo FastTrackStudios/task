@@ -78,7 +78,7 @@ pub fn ProcessCard(
                     if let Outcome::DoNow { todo, at, .. } = &outcome {
                         // The card stays on it, clock running, until it is done or paused.
                         running.set(Some(Running {
-                            todo: todo.id.clone(),
+                            todo: process::todo_id(&card.capture.id),
                             title: todo.title.clone(),
                             since: *at,
                         }));
