@@ -169,6 +169,15 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// The name of the zone the browser is in (`Europe/London`), as `Intl` says
+/// it: every browser and web view of the last years does.
+pub fn zone_name() -> Option<String> {
+    let format = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new());
+    js_sys::Reflect::get(&format.resolved_options(), &wasm_bindgen::JsValue::from_str("timeZone"))
+        .ok()?
+        .as_string()
+}
+
 /// The browser's offset from UTC at `at` (seconds since the epoch), in seconds.
 pub fn local_offset(at: i64) -> i32 {
     let moment = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at as f64 * 1000.0));

@@ -178,6 +178,12 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// The name of the zone the device is in (`Europe/London`), when the system
+/// says one.
+pub fn zone_name() -> Option<String> {
+    task_assembly::computer_zone()
+}
+
 /// The device's offset from UTC at `at` (seconds since the epoch), in seconds.
 pub fn local_offset(at: i64) -> i32 {
     use chrono::{Local, Offset as _, TimeZone as _};
