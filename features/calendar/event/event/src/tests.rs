@@ -959,6 +959,31 @@ fn removing_only_the_change_gives_the_meeting_back_to_its_series() {
     );
 }
 
+#[test]
+fn a_changed_meeting_outlives_its_series_as_an_event_of_its_own() {
+    // One device moved the meeting while another deleted the series.
+    let mut calendar = series_with_override();
+    calendar.events.remove(&id("s"));
+    let shown = calendar.range(&FixedZones, &everything(), &[]);
+    assert_eq!(titles(&shown), ["Service (evening)"]);
+    assert_eq!((&shown[0].series, shown[0].occurrence), (&None, None));
+    let by_its_own_id = |scope| EventAction::Delete {
+        id: id("s@2026-11-08"),
+        scope,
+        occurrence: None,
+    };
+    assert!(run(&calendar, by_its_own_id(Scope::All)).is_empty());
+    let renamed = EventAction::Edit {
+        id: id("s@2026-11-08"),
+        scope: Scope::All,
+        occurrence: None,
+        change: retitle("Evening"),
+        new_id: None,
+    };
+    let renamed = run(&calendar, renamed);
+    assert_eq!(titles(&renamed.range(&FixedZones, &everything(), &[])), ["Evening"]);
+}
+
 /// The same numbers every time, so a failure can be run again.
 struct Dice(u64);
 

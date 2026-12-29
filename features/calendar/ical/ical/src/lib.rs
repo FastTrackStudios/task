@@ -8,7 +8,7 @@
 //! - [`render`] writes the events of one `UID` as a calendar file, with a
 //!   `VTIMEZONE` for each zone used.
 //! - **The rule is kept raw** ([`event::Recurrence`]): one this Task can't
-//!   expand (`BYSETPOS`) goes back out unchanged.
+//!   expand (`FREQ=HOURLY`) goes back out unchanged.
 //! - **Nothing the event doesn't model is lost.** `ORGANIZER`, `ATTENDEE`,
 //!   `TRANSP`, `SEQUENCE`, `X-…`, `RDATE` and a nested `VALARM` stay in
 //!   [`event::Outside::extra`] as written, so a round trip never drops them.

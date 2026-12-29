@@ -381,12 +381,12 @@ fn a_duration_is_an_end_and_an_until_date_time_is_understood() {
 }
 
 #[test]
-fn a_rule_task_cannot_expand_goes_back_exactly_as_it_came() {
+fn the_last_weekday_of_the_month_is_understood_and_goes_back_exactly_as_it_came() {
     let all = read(FASTMAIL);
     let report = resource(&all, "fm-monthend-0002@fastmail.com");
     let rule = report.events[0].recurrence.as_ref().expect("kept");
     assert_eq!(rule.raw(), "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
-    assert!(rule.rule().is_none(), "BYSETPOS isn't one Task expands");
+    assert!(rule.rule().is_some(), "every month-end report shows, not only the first");
     assert!(write_with(&report.events, &database()).contains("RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1\r\n"));
 }
 

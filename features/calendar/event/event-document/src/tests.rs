@@ -202,3 +202,108 @@ fn a_subscriber_on_one_device_hears_an_event_added_on_another() {
     assert!(heard.get(&id("a")).is_some());
     assert!(on_laptop.next().now_or_never().is_none());
 }
+
+/// The same numbers every time, so a failure can be run again.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, below: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % below
+    }
+}
+
+/// Something a person does to one of the first weeks' meetings of a series
+/// they can see on this device. It may be refused: people try things too.
+fn anything(device: &EventDocument, dice: &mut Dice, unique: &str) {
+    let calendar = device.calendar();
+    let series: Vec<EventId> = calendar
+        .iter()
+        .filter(|event| event.is_recurring())
+        .map(|event| event.id.clone())
+        .collect();
+    let Some(series) = (!series.is_empty()).then(|| series[dice.roll(series.len())].clone()) else {
+        return;
+    };
+    let shown: Vec<_> = device
+        .range(window())
+        .into_iter()
+        .filter(|meeting| meeting.series.as_ref() == Some(&series))
+        .collect();
+    let Some(meeting) = (!shown.is_empty()).then(|| shown[dice.roll(shown.len())].clone()) else {
+        return;
+    };
+    let date = meeting.occurrence.expect("a meeting of a series has its date");
+    let scope = [Scope::This, Scope::ThisAndFollowing, Scope::All][dice.roll(3)];
+    let moved = date.plus_days(dice.roll(3) as i64 - 1).unwrap().to_string();
+    let edit = |change| EventAction::Edit {
+        id: series.clone(),
+        scope,
+        occurrence: Some(date),
+        change,
+        new_id: Some(id(&format!("later-{unique}"))),
+    };
+    let action = match dice.roll(6) {
+        0 | 1 => edit(Change {
+            when: Some(hour(&moved, ["08:00", "10:00", "18:00"][dice.roll(3)])),
+            ..Change::default()
+        }),
+        2 => edit(retitle(&format!("title {unique}"))),
+        3 | 4 => EventAction::Skip {
+            id: series,
+            date,
+            on: true,
+        },
+        _ => EventAction::Delete {
+            id: series,
+            scope,
+            occurrence: Some(date),
+        },
+    };
+    let _ = device.execute(action);
+}
+
+#[test]
+fn whatever_three_devices_do_to_a_series_offline_they_agree_on_it_afterwards() {
+    for seed in 1..=60 {
+        let mut dice = Dice(seed);
+        let (devices, mut network) = devices(3);
+        for name in ["service", "class"] {
+            devices[0].execute(EventAction::Add { event: weekly(name) }).unwrap();
+        }
+        network.send();
+        meet(&mut network);
+        for round in 0..3 {
+            for (who, device) in devices.iter().enumerate() {
+                for step in 0..=dice.roll(3) {
+                    anything(device, &mut dice, &format!("{round}-{who}-{step}"));
+                }
+            }
+            network.send();
+            network.deliver(Weather::STORMY);
+        }
+        meet(&mut network);
+        let shown = devices[0].range(window());
+        for device in &devices {
+            assert_eq!(device.range(window()), shown, "seed {seed}");
+        }
+        // No meeting of a series is there twice, and none comes from a rule
+        // on a date that was left out.
+        let calendar = devices[0].calendar();
+        let mut seen = BTreeSet::new();
+        for meeting in &shown {
+            let (Some(series), Some(date)) = (&meeting.series, meeting.occurrence) else {
+                continue;
+            };
+            assert!(
+                seen.insert((series.clone(), date)),
+                "seed {seed}: {series} on {date} is there twice"
+            );
+            let left_out = calendar.get(series).is_some_and(|series| series.except.contains(&date));
+            assert!(!(meeting.generated && left_out), "seed {seed}: {series} on {date} was left out");
+        }
+    }
+}

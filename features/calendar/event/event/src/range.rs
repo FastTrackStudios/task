@@ -125,6 +125,8 @@ impl Calendar {
     ///   across the clocks changing).
     /// - An override shows where it is now, whatever the date it replaces: a
     ///   meeting moved out of the window is gone from it, one moved in shows.
+    ///   One whose series is gone (deleted on another device while this
+    ///   meeting was being changed) is an event of its own.
     /// - A rule Task can't expand, or a zone `zones` doesn't know, shows the
     ///   event once as stored: a typo never hides an event.
     /// - `extra` are events another app owns and Task only shows (Season's
@@ -137,6 +139,13 @@ impl Calendar {
             .chain(extra)
             .filter_map(|event| event.of.as_ref().map(|of| (&of.series, of.occurrence)))
             .collect();
+        let repeats: BTreeSet<&EventId> = self
+            .events
+            .values()
+            .chain(extra)
+            .filter(|event| event.is_recurring())
+            .map(|event| &event.id)
+            .collect();
         let mut out: Vec<Shown> = Vec::new();
         for event in self.events.values().chain(extra) {
             if event.tombstone.is_some() && !window.include_tombstoned {
@@ -146,8 +155,8 @@ impl Calendar {
                 // A one-off, an override, or a rule it can't read: once, as stored.
                 if event.interval(zones, &window.zone).overlaps(&wanted) {
                     let (series, occurrence) = match &event.of {
-                        Some(of) => (Some(of.series.clone()), Some(of.occurrence)),
-                        None => (None, None),
+                        Some(of) if repeats.contains(&of.series) => (Some(of.series.clone()), Some(of.occurrence)),
+                        _ => (None, None),
                     };
                     out.push(Shown {
                         id: event.id.clone(),
