@@ -179,6 +179,12 @@ impl Live {
         self.drive.online()
     }
 
+    /// Whether this device's copies are read and the node has answered for
+    /// each, as of now: until then an empty list may only not have arrived.
+    pub fn synced(&self) -> bool {
+        self.drive.synced()
+    }
+
     /// Use this access token from the next handshake on: call it each time
     /// the sign-in's token is refreshed. What was edited meanwhile is kept
     /// and sent.

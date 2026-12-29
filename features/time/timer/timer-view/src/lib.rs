@@ -1,38 +1,70 @@
-//! The timer: start (on a to-do, or on nothing in particular), stop, log
-//! past time, the entries by day, and where the time went; plus the focus
-//! view, one big clock for a phone.
+//! The timer: start (on words, a to-do or a project), pause, switch and
+//! stop; the entries by day, each to open, change, delete or continue; past
+//! time logged for any day; where the week went; and the focus view, one big
+//! clock.
 //!
 //! Ported from old Task's `timer.rs` and `timer_focus.rs` (PARITY
-//! `ui.timer.*`). Old Task kept a "paused" card next to a running one; here
-//! a timer is running or it is not (`timer`'s contract), so Pause is Stop.
-//! What each button sends and how a typed range reads is [`plan`].
+//! `ui.timer.*`). A timer is running or it is not (`timer`'s contract), so a
+//! pause is a stop this device remembers: the entry is there, and Resume
+//! starts its work again.
+//!
+//! What a gesture means and what a typed time says is [`plan`], what the
+//! start line finds is [`find`], and what is drawn is [`rows`]: plain
+//! functions. The components draw that and send actions through the service.
+//!
+//! The screen is computed when something changed, and once a minute for the
+//! day that begins; the clocks and the totals the running entry adds to tick
+//! by themselves, each as small as its text.
 //!
 //! **Handed in:** [`TimerServices`], and `kit::KitProvider` above it.
 
+mod clock;
+mod entries;
+pub mod find;
+mod focus;
+mod hands;
 pub mod plan;
+mod report;
+pub mod rows;
+mod sheet;
+mod start;
 
 use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
 use kit::{
-    environment::{Environment, use_environment, use_second_tick},
-    format::{clock12, fmt_hms},
+    Environment,
+    device::use_device,
+    environment::{use_environment, use_minute},
+    loaded::{Loaded, use_loaded},
+    section_header::{SectionHeader, SectionMenuItem},
     signals::{same_handle, set_if_changed, use_feed},
-    toast::use_toasts,
+    states::LoadingState,
 };
-use lucide_dioxus::{Check, Pause, Play, Square};
-use project::{ProjectId, ProjectsRef};
-use time::{Date, Instant};
-use timer::{Entry, EntryId, For, TimerAction, TimerLog, TimersRef};
-use todo::{TodoList, TodosRef};
+use lucide_dioxus::{Maximize2, Plus, Timer};
+use project::{Portfolio, Projects as _, ProjectsRef};
+use timer::{EntryId, TimerLog, Timers as _, TimersRef};
+use todo::{TodoList, Todos as _, TodosRef};
 
-use plan::{Span, by_day, elapsed, hours, log_past, past_range, start, window_of};
+use clock::Length;
+use entries::DayGroup;
+use focus::Focus;
+use hands::{PausedEntry, paused_on};
+use plan::Live;
+use report::Report;
+use rows::{Ask, Shown, Stores, shown};
+use sheet::{Sheet, TimerSheet};
+use start::{PausedCard, RunningCard, StartLine};
+
+/// How many entries show at first, and how many more each "Show more" adds.
+const PAGE: usize = 40;
 
 /// What the timer reads and writes, handed in by the app.
 #[derive(Clone)]
 pub struct TimerServices {
     pub timers: TimersRef,
-    /// To name what an entry was for, and to find its project for the report.
+    /// To name what an entry was for, to start on one, and to find its
+    /// project for the report.
     pub todos: TodosRef,
     pub projects: ProjectsRef,
 }
@@ -43,139 +75,9 @@ impl PartialEq for TimerServices {
     }
 }
 
-/// One entry as a row reads.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EntryRow {
-    pub id: String,
-    pub what: String,
-    pub from: String,
-    pub to: Option<String>,
-    pub length: String,
-}
-
-/// One day of entries.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DayRows {
-    pub day: Date,
-    pub total: String,
-    pub rows: Vec<EntryRow>,
-}
-
-/// The report's lines: label and time.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ReportRows {
-    pub total: String,
-    pub by_project: Vec<(String, String)>,
-    pub by_person: Vec<(String, String)>,
-}
-
-/// What the timer screen draws.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Shown {
-    pub running: Option<(String, Instant)>,
-    pub today_seconds: i64,
-    pub days: Vec<DayRows>,
-    pub report: ReportRows,
-}
-
-#[derive(Default)]
-struct Session {
-    log: TimerLog,
-    todos: TodoList,
-    names: Vec<(ProjectId, String)>,
-    people: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-}
-
-fn minute_of(at: Instant, environment: &Environment) -> u16 {
-    use time::Zones as _;
-    environment.zoned(&environment.zone(), at).map_or(0, |zoned| {
-        u16::try_from(zoned.local().time.seconds_since_midnight() / 60).unwrap_or(0)
-    })
-}
-
-/// Compute what to draw.
-pub fn shown(
-    log: &TimerLog,
-    todos: &TodoList,
-    names: &[(ProjectId, String)],
-    people: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-    span: Span,
-    environment: &Environment,
-) -> Shown {
-    let (zone, today, now) = (environment.zone(), environment.today(), environment.now());
-    let window = window_of(span, today, &zone, environment);
-    let what = |entry: &Entry| {
-        if !entry.description.is_empty() {
-            return entry.description.clone();
-        }
-        match &entry.on {
-            For::Todo(id) => todos
-                .get(&todo::TodoId(id.clone()))
-                .map_or_else(|| "A to-do".to_string(), |todo| todo.title.clone()),
-            For::Event(_) => "An event".to_string(),
-            For::Project(id) => names
-                .iter()
-                .find(|(known, _)| known.0 == *id)
-                .map_or_else(|| "A project".to_string(), |(_, name)| name.clone()),
-            For::None => "No description".to_string(),
-        }
-    };
-    let days = by_day(log, window, &zone, environment)
-        .into_iter()
-        .map(|(day, entries)| DayRows {
-            day,
-            total: hours(time::Duration::seconds(
-                entries.iter().map(|entry| entry.length(now).as_seconds().max(0)).sum(),
-            )),
-            rows: entries
-                .into_iter()
-                .map(|entry| EntryRow {
-                    id: entry.id.0.clone(),
-                    what: what(entry),
-                    from: clock12(minute_of(entry.start, environment)),
-                    to: entry.end.map(|end| clock12(minute_of(end, environment))),
-                    length: hours(entry.length(now)),
-                })
-                .collect(),
-        })
-        .collect();
-    let mut directory = time_report::Directory::default();
-    for todo in todos.iter() {
-        if let Some(project) = &todo.project {
-            directory.todo_project.insert(todo.id.0.clone(), project.0.clone());
-        }
-    }
-    directory.project_people = people.clone();
-    let report = time_report::report(log, window, now, &zone, environment, &directory);
-    let name_of = |id: &str| {
-        names
-            .iter()
-            .find(|(known, _)| known.0 == id)
-            .map_or_else(|| id.to_string(), |(_, name)| name.clone())
-    };
-    let today_window = window_of(Span::Today, today, &zone, environment);
-    let today_seconds = time_report::report(log, today_window, now, &zone, environment, &directory)
-        .total
-        .as_seconds();
-    Shown {
-        running: log.running().map(|entry| (what(&entry), entry.start)),
-        today_seconds,
-        days,
-        report: ReportRows {
-            total: hours(report.total),
-            by_project: report
-                .projects_ranked()
-                .into_iter()
-                .map(|(project, time)| (project.map_or_else(|| "No project".to_string(), name_of), hours(time)))
-                .collect(),
-            by_person: report
-                .people_ranked()
-                .into_iter()
-                .map(|(person, time)| (name_of(person), hours(time)))
-                .collect(),
-        },
-    }
-}
+/// The stores as last heard, for the lists that open over the screen.
+#[derive(Clone)]
+pub(crate) struct Held(pub Rc<RefCell<Stores>>);
 
 /// Which screen of the timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -185,291 +87,259 @@ pub enum Mode {
     Focus,
 }
 
+/// What a screen too narrow for both shows under the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Part {
+    #[default]
+    Entries,
+    Report,
+}
+
+/// What the person asked to see.
+#[derive(Clone, Copy)]
+struct Asked {
+    week: Signal<i64>,
+    least: Signal<usize>,
+    paused: Signal<Option<EntryId>>,
+}
+
+impl Asked {
+    /// What it is, computing the screen again when it changes.
+    fn followed(&self) -> Ask {
+        let _ = (self.week.read(), self.least.read(), self.paused.read());
+        self.now()
+    }
+
+    fn now(&self) -> Ask {
+        Ask {
+            back: *self.week.peek(),
+            least: *self.least.peek(),
+            paused: self.paused.peek().clone(),
+        }
+    }
+}
+
+fn look(held: &Held, ask: &Ask, environment: &Environment) -> Shown {
+    shown(&held.0.borrow(), ask, environment)
+}
+
 /// The timer screen, or its focus view.
 #[component]
-pub fn TimerView(services: TimerServices, #[props(default)] mode: Mode) -> Element {
-    use project::Projects as _;
-    use timer::Timers as _;
-    use todo::Todos as _;
+pub fn TimerView(
+    services: TimerServices,
+    #[props(default)] mode: Mode,
+    /// For an app that gives the focus view an address of its own: called
+    /// when the person opens or leaves it, and `mode` says which one shows.
+    /// Without it the screen changes over by itself, from `mode` on.
+    #[props(default)]
+    on_mode: Option<EventHandler<Mode>>,
+) -> Element {
     let environment = use_environment();
-    let tick = use_second_tick();
-    let _ = tick();
-    let session = use_hook(|| Rc::new(RefCell::new(Session::default())));
-    let span = use_signal(Span::default);
-    let mut mode = use_signal(|| mode);
-    let first = use_hook(|| {
-        let mut held = session.borrow_mut();
-        held.log = services.timers.log();
-        held.todos = services.todos.list();
-        held.names = services
-            .projects
-            .portfolio()
-            .list()
-            .into_iter()
-            .map(|project| (project.core.id.clone(), project.core.name.clone()))
-            .collect();
-        shown(&held.log, &held.todos, &held.names, &held.people, Span::Today, &environment)
+    let device = use_device();
+    let loaded = use_loaded();
+    let minute = use_minute();
+    let held = use_context_provider(|| {
+        Held(Rc::new(RefCell::new(Stores {
+            log: services.timers.log(),
+            todos: services.todos.list(),
+            portfolio: services.projects.portfolio(),
+        })))
     });
-    let mut drawn = use_signal(|| first.clone());
+    let paused = use_signal(|| paused_on(&device));
+    use_context_provider(|| PausedEntry(paused));
+    let mut week = use_signal(|| 0i64);
+    let mut least = use_signal(|| PAGE);
+    let asked = Asked { week, least, paused };
+    let mut sheet = use_signal(|| None::<Sheet>);
+    let mut part = use_signal(Part::default);
+    let mut own_mode = use_signal(|| mode);
+
+    let mut drawn = use_signal(|| look(&held, &asked.now(), &environment));
     let redraw = {
-        let (session, environment) = (session.clone(), environment.clone());
-        move || {
-            let held = session.borrow();
-            set_if_changed(
-                &mut drawn,
-                shown(&held.log, &held.todos, &held.names, &held.people, *span.peek(), &environment),
-            );
-        }
+        let (held, environment) = (held.clone(), environment.clone());
+        use_callback(move |ask: Ask| {
+            let next = look(&held, &ask, &environment);
+            set_if_changed(&mut drawn, next);
+        })
     };
-    let (mut on_log, mut on_todos, mut on_span) = (redraw.clone(), redraw.clone(), redraw);
-    let (log_session, todos_session) = (session.clone(), session.clone());
-    let (a, b) = (services.clone(), services.clone());
+    // Asked for something else, or a new minute (which may be a new day).
+    use_effect(move || {
+        let _ = minute();
+        redraw.call(asked.followed());
+    });
+    let heard = use_callback(move |()| redraw.call(asked.now()));
+    let (source, stores) = (services.timers.clone(), held.0.clone());
     use_feed(
-        move || a.timers.changes(),
-        move |log| {
-            log_session.borrow_mut().log = log;
-            on_log();
+        move || source.changes(),
+        move |log: TimerLog| {
+            stores.borrow_mut().log = log;
+            heard.call(());
         },
     );
+    let (source, stores) = (services.todos.clone(), held.0.clone());
     use_feed(
-        move || b.todos.changes(),
-        move |list| {
-            todos_session.borrow_mut().todos = list;
-            on_todos();
+        move || source.changes(),
+        move |todos: TodoList| {
+            stores.borrow_mut().todos = todos;
+            heard.call(());
         },
     );
-    let mut pick = span;
-    let choose = use_callback(move |next: Span| {
-        pick.set(next);
-        on_span();
+    let (source, stores) = (services.projects.clone(), held.0.clone());
+    use_feed(
+        move || source.changes(),
+        move |portfolio: Portfolio| {
+            stores.borrow_mut().portfolio = portfolio;
+            heard.call(());
+        },
+    );
+
+    let go = use_callback(move |next: Mode| match on_mode {
+        Some(on_mode) => on_mode.call(next),
+        None => own_mode.set(next),
+    });
+    let timers = services.timers.clone();
+    let file = use_callback(move |()| {
+        if let Some(entry) = timers.log().running() {
+            sheet.set(Some(Sheet::File(entry)));
+        }
     });
 
     let now = drawn.read().clone();
-    if mode() == Mode::Focus {
-        return rsx! { Focus { services: services.clone(), shown: now, on_close: move |()| mode.set(Mode::Timer) } };
+    let showing = if on_mode.is_some() { mode } else { own_mode() };
+    let over = sheet().map(|open| {
+        rsx! {
+            TimerSheet { services: services.clone(), sheet: open, on_close: move |()| sheet.set(None) }
+        }
+    });
+    if showing == Mode::Focus {
+        return rsx! {
+            Focus {
+                services: services.clone(),
+                running: now.running,
+                paused: now.paused,
+                today: now.today,
+                on_file: file,
+                on_close: move |()| go.call(Mode::Timer),
+            }
+            {over}
+        };
     }
+
+    let today = now.day;
+    let empty = now.days.is_empty();
+    let entries = *part.read() == Part::Entries;
     rsx! {
-        div { class: "mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-5 pb-8 sm:px-8",
-            div { class: "flex items-center gap-2",
-                h1 { class: "text-xl font-semibold", "Timer" }
-                span { class: "flex-1" }
-                button { class: "text-sm text-muted-foreground", onclick: move |_| mode.set(Mode::Focus), "Focus" }
-            }
-            StartCard { services: services.clone(), running: now.running.clone() }
-            LogPast { services: services.clone() }
-            div { class: "flex gap-2",
-                for option in Span::ALL {
-                    button {
-                        key: "{option.label()}",
-                        class: if span() == option { "rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs text-primary" } else { "rounded-full border border-border px-3 py-1 text-xs text-muted-foreground" },
-                        onclick: move |_| choose.call(option),
-                        "{option.label()}"
-                    }
+        div { class: if empty { "mx-auto flex w-full max-w-3xl flex-col pb-6 md:pt-5" } else { "mx-auto flex w-full max-w-3xl flex-col pb-6 md:pt-5 xl:max-w-6xl" },
+            SectionHeader {
+                title: "Timer",
+                action: rsx! { Plus { size: 20 } },
+                action_label: "Log past time",
+                on_action: move |()| sheet.set(Some(Sheet::Log(today))),
+                SectionMenuItem {
+                    label: "Focus view",
+                    icon: rsx! { Maximize2 { size: 18 } },
+                    on_click: move |()| go.call(Mode::Focus),
                 }
             }
-            section { class: "rounded-xl border border-border bg-card p-3",
-                p { class: "text-sm", "Total {now.report.total}" }
-                for (label , time) in now.report.by_project.clone() {
-                    div { key: "{label}", class: "flex justify-between text-sm text-muted-foreground",
-                        span { "{label}" }
-                        span { "{time}" }
+            div { class: if empty { "flex flex-col gap-5 px-4 pt-2 md:px-5" } else { "flex flex-col gap-5 px-4 pt-2 md:px-5 xl:grid xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start xl:gap-6" },
+                div { class: "flex min-w-0 flex-col gap-5",
+                    if let Some(running) = now.running {
+                        RunningCard {
+                            services: services.clone(),
+                            running,
+                            on_file: file,
+                            on_focus: move |()| go.call(Mode::Focus),
+                        }
+                    } else {
+                        if let Some(paused) = now.paused {
+                            PausedCard { services: services.clone(), paused }
+                        }
+                        StartLine { services: services.clone() }
+                    }
+                    if !empty {
+                        div { class: "grid grid-cols-2 divide-x divide-border/60 rounded-2xl border border-border/70 bg-card",
+                            Total { name: "Today", live: now.today }
+                            Total { name: "This week", live: now.week }
+                        }
+                        div {
+                            class: "flex rounded-full bg-foreground/[0.06] p-0.5 xl:hidden",
+                            role: "tablist",
+                            PartTab { name: "Entries", on: entries, on_pick: move |()| part.set(Part::Entries) }
+                            PartTab { name: "Report", on: !entries, on_pick: move |()| part.set(Part::Report) }
+                        }
+                        div { class: if entries { "flex flex-col gap-5" } else { "hidden flex-col gap-5 xl:flex" },
+                            for day in now.days {
+                                DayGroup {
+                                    key: "{day.day}",
+                                    services: services.clone(),
+                                    day,
+                                    on_open: move |next: Sheet| sheet.set(Some(next)),
+                                }
+                            }
+                            if now.older {
+                                button {
+                                    r#type: "button",
+                                    class: "min-h-11 self-center rounded-full bg-foreground/[0.06] px-5 text-[15px] text-foreground/90 hover:bg-foreground/[0.1] active:scale-[0.98]",
+                                    onclick: move |_| least += PAGE,
+                                    "Show more"
+                                }
+                            }
+                        }
+                    } else if loaded == Loaded::Loading {
+                        LoadingState {}
+                    } else {
+                        div { class: "flex flex-col items-center gap-3 px-6 py-16 text-center text-muted-foreground",
+                            div { class: "flex size-14 items-center justify-center rounded-2xl bg-foreground/[0.06]",
+                                Timer { size: 26 }
+                            }
+                            p { class: "text-[16px]", "No time logged yet" }
+                        }
                     }
                 }
-                if !now.report.by_person.is_empty() {
-                    p { class: "pt-2 text-xs uppercase tracking-wide text-muted-foreground", "For" }
-                    for (label , time) in now.report.by_person.clone() {
-                        div { key: "{label}", class: "flex justify-between text-sm text-muted-foreground",
-                            span { "{label}" }
-                            span { "{time}" }
+                if !empty {
+                    div { class: if entries { "hidden min-w-0 xl:block" } else { "min-w-0" },
+                        Report {
+                            report: now.report,
+                            on_turn: move |weeks: i64| {
+                                let back = (*week.peek() + weeks).max(0);
+                                week.set(back);
+                            },
                         }
                     }
                 }
             }
-            if now.days.is_empty() {
-                p { class: "py-10 text-center text-[15px] text-muted-foreground", "No time logged yet." }
-            }
-            for day in now.days.clone() {
-                section { key: "{day.day}", class: "flex flex-col",
-                    h2 { class: "flex justify-between px-2 pt-3 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground",
-                        span { "{kit::format::date_short(day.day)}" }
-                        span { "{day.total}" }
-                    }
-                    for row in day.rows {
-                        EntryLine { key: "{row.id}", services: services.clone(), row }
-                    }
-                }
-            }
         }
+        {over}
     }
 }
 
-/// The running card, or the start line.
+/// One of the two totals.
 #[component]
-fn StartCard(services: TimerServices, running: Option<(String, Instant)>) -> Element {
-    use timer::Timers as _;
-    let environment = use_environment();
-    let mut toasts = use_toasts();
-    let mut text = use_signal(String::new);
-    let send = move |action: TimerAction| {
-        if let Err(why) = services.timers.execute(action) {
-            toasts.show("Could not do that", Some(&why.to_string()), None);
-        }
-    };
-    if let Some((what, started)) = running {
-        let mut stop = send;
-        let seconds = elapsed(started, environment.now());
-        return rsx! {
-            div { class: "flex items-center gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-3",
-                span { class: "size-2 animate-pulse rounded-full bg-rose-400" }
-                span { class: "min-w-0 flex-1 truncate text-[15px]", "{what}" }
-                span { class: "font-mono text-lg tabular-nums", "{fmt_hms(seconds)}" }
-                button {
-                    class: "rounded-lg bg-primary p-2 text-primary-foreground",
-                    "aria-label": "Stop",
-                    onclick: move |_| stop(TimerAction::Stop { at: environment.now() }),
-                    Square { size: 16 }
-                }
-            }
-        };
-    }
-    let mut go = send;
+fn Total(name: String, live: Live) -> Element {
     rsx! {
-        div { class: "flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2",
-            input {
-                class: "flex-1 bg-transparent text-[15px] outline-none",
-                placeholder: "What are you working on?",
-                value: "{text}",
-                oninput: move |event| text.set(event.value()),
-            }
-            button {
-                class: "rounded-lg bg-primary p-2 text-primary-foreground",
-                "aria-label": "Start",
-                onclick: move |_| {
-                    go(start(environment.new_id(), environment.now(), &text.peek(), For::None));
-                    text.set(String::new());
-                },
-                Play { size: 16 }
-            }
+        div { class: "flex min-w-0 flex-col gap-0.5 px-4 py-3",
+            span { class: "text-[13px] text-muted-foreground", "{name}" }
+            span { class: "text-[22px] font-semibold leading-7 tabular-nums", Length { live } }
         }
     }
 }
 
-/// Log past time by typing two clocks.
+/// Entries or the report, where there is no room for both.
 #[component]
-fn LogPast(services: TimerServices) -> Element {
-    use timer::Timers as _;
-    let environment = use_environment();
-    let mut toasts = use_toasts();
-    let (mut from, mut to, mut what) = (use_signal(String::new), use_signal(String::new), use_signal(String::new));
-    rsx! {
-        div { class: "flex flex-wrap items-center gap-2 text-sm",
-            span { class: "text-muted-foreground", "Log time" }
-            input { class: "w-20 rounded-md border border-border bg-background px-2 py-1", placeholder: "9:00", value: "{from}", oninput: move |event| from.set(event.value()) }
-            span { "to" }
-            input { class: "w-20 rounded-md border border-border bg-background px-2 py-1", placeholder: "10:30", value: "{to}", oninput: move |event| to.set(event.value()) }
-            input { class: "min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1", placeholder: "What for", value: "{what}", oninput: move |event| what.set(event.value()) }
-            button {
-                class: "rounded-lg border border-border px-3 py-1",
-                onclick: move |_| {
-                    let (start, end, words) = (from.peek().clone(), to.peek().clone(), what.peek().clone());
-                    match past_range(environment.today(), &start, &end, &environment.zone(), &environment) {
-                    Ok(range) => match services.timers.execute(log_past(environment.new_id(), range, &words, For::None)) {
-                        Ok(()) => {
-                            from.set(String::new());
-                            to.set(String::new());
-                            what.set(String::new());
-                        }
-                        Err(why) => toasts.show("Could not log that", Some(&why.to_string()), None),
-                    },
-                    Err(refused) => toasts.show("Could not log that", Some(refused.words()), None),
-                    }
-                },
-                "Log"
-            }
-        }
-    }
-}
-
-#[component]
-fn EntryLine(services: TimerServices, row: EntryRow) -> Element {
-    use timer::Timers as _;
-    let id = EntryId(row.id.clone());
-    let span = match &row.to {
-        Some(to) => format!("{} to {}", row.from, to),
-        None => format!("{} to now", row.from),
+fn PartTab(name: String, on: bool, on_pick: EventHandler<()>) -> Element {
+    let look = if on {
+        "min-h-11 flex-1 rounded-full bg-foreground/[0.1] text-[15px] font-medium text-foreground md:min-h-9"
+    } else {
+        "min-h-11 flex-1 rounded-full text-[15px] text-muted-foreground hover:text-foreground md:min-h-9"
     };
     rsx! {
-        div { class: "group flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted/50",
-            span { class: "min-w-0 flex-1 truncate text-[15px]", "{row.what}" }
-            span { class: "text-xs text-muted-foreground", "{span}" }
-            span { class: "w-16 text-right text-sm tabular-nums", "{row.length}" }
-            button {
-                class: "text-xs text-muted-foreground opacity-0 group-hover:opacity-100",
-                onclick: move |_| {
-                    let _ = services.timers.execute(TimerAction::Delete { id: id.clone() });
-                },
-                "Delete"
-            }
-        }
-    }
-}
-
-/// The focus view: one big clock, Pause and Done.
-#[component]
-fn Focus(services: TimerServices, shown: Shown, on_close: EventHandler<()>) -> Element {
-    use timer::Timers as _;
-    let environment = use_environment();
-    let today = fmt_hms(shown.today_seconds);
-    let Some((what, started)) = shown.running.clone() else {
-        return rsx! {
-            div { class: "mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-6 px-6 text-center",
-                span { class: "text-[15px] text-muted-foreground", "No timer running · {today} today" }
-                button {
-                    class: "flex size-28 items-center justify-center rounded-full bg-primary text-primary-foreground",
-                    "aria-label": "Start a timer",
-                    onclick: move |_| {
-                        let _ = services.timers.execute(start(environment.new_id(), environment.now(), "", For::None));
-                    },
-                    Play { size: 40 }
-                }
-                button { class: "text-sm text-muted-foreground", onclick: move |_| on_close.call(()), "All time entries" }
-            }
-        };
-    };
-    let seconds = elapsed(started, environment.now());
-    let since = clock12(minute_of(started, &environment));
-    let stopper = services.clone();
-    let stop_env = environment.clone();
-    rsx! {
-        div { class: "mx-auto flex min-h-[78vh] w-full max-w-md flex-col px-6 pt-6",
-            div { class: "flex items-center gap-2 text-sm text-muted-foreground",
-                span { class: "size-2 animate-pulse rounded-full bg-rose-400" }
-                "Running since {since}"
-            }
-            p { class: "mt-4 text-[26px] font-semibold leading-8", "{what}" }
-            div { class: "flex flex-1 flex-col items-center justify-center py-10",
-                span { class: "text-[72px] font-semibold tabular-nums leading-none", "{fmt_hms(seconds)}" }
-                span { class: "mt-3 text-sm tabular-nums text-muted-foreground", "{today} today" }
-            }
-            div { class: "grid grid-cols-2 gap-3 pb-6",
-                button {
-                    class: "flex h-14 items-center justify-center gap-2 rounded-2xl bg-popover text-[17px] font-semibold",
-                    onclick: move |_| {
-                        let _ = stopper.timers.execute(TimerAction::Stop { at: stop_env.now() });
-                    },
-                    Pause { size: 20 }
-                    "Pause"
-                }
-                button {
-                    class: "flex h-14 items-center justify-center gap-2 rounded-2xl bg-primary text-[17px] font-semibold text-primary-foreground",
-                    onclick: move |_| {
-                        let _ = services.timers.execute(TimerAction::Stop { at: environment.now() });
-                        on_close.call(());
-                    },
-                    Check { size: 20 }
-                    "Done"
-                }
-            }
+        button {
+            r#type: "button",
+            class: look,
+            role: "tab",
+            "aria-selected": "{on}",
+            onclick: move |_| on_pick.call(()),
+            "{name}"
         }
     }
 }

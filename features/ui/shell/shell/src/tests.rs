@@ -38,6 +38,8 @@ struct Props {
     waiting: usize,
     running: Option<Running>,
     online: Option<bool>,
+    connecting: bool,
+    sign_in_ended: bool,
 }
 
 fn framed(props: Props) -> Element {
@@ -48,6 +50,8 @@ fn framed(props: Props) -> Element {
                 inbox_waiting: props.waiting,
                 running: props.running.clone(),
                 online: props.online,
+                connecting: props.connecting,
+                sign_in_ended: props.sign_in_ended,
                 on_go: |_| {},
                 on_capture: |()| {},
                 p { "the screen" }
@@ -56,16 +60,34 @@ fn framed(props: Props) -> Element {
     }
 }
 
+fn props(current: Place) -> Props {
+    Props {
+        current,
+        waiting: 0,
+        running: None,
+        online: None,
+        connecting: false,
+        sign_in_ended: false,
+    }
+}
+
 fn frame(current: Place, waiting: usize, running: Option<Running>, online: Option<bool>) -> String {
     render(
         framed,
         Props {
-            current,
             waiting,
             running,
             online,
+            ..props(current)
         },
     )
+}
+
+fn mixing() -> Running {
+    Running {
+        what: "Mixing the chorus".into(),
+        started: Instant(NOW.0 - 3_725),
+    }
 }
 
 #[test]
@@ -96,7 +118,11 @@ fn the_place_the_person_is_in_is_marked() {
     let html = frame(Place::Calendar, 0, None, None);
     assert_eq!(html.matches("aria-current=\"page\"").count(), 3, "rail, tab bar and column: {html}");
     let settings = frame(Place::Settings, 0, None, None);
-    assert!(settings.matches("aria-current=\"page\"").count() >= 3);
+    assert_eq!(
+        settings.matches("aria-current=\"page\"").count(),
+        2,
+        "rail and column; a phone reaches it from a page's header"
+    );
 }
 
 #[test]
@@ -113,17 +139,13 @@ fn the_inbox_shows_how_many_captures_wait_and_says_99_plus_past_that() {
 }
 
 #[test]
-fn a_running_timer_shows_its_name_and_a_clock_in_the_bar_and_beside_the_capture_button() {
-    let running = Running {
-        what: "Mixing the chorus".into(),
-        started: Instant(NOW.0 - 3_725),
-    };
-    let html = frame(Place::Today, 0, Some(running), None);
+fn a_running_timer_shows_its_name_and_a_clock_in_the_bar_and_on_the_timer_tab() {
+    let html = frame(Place::Today, 0, Some(mixing()), None);
     assert!(html.contains("Mixing the chorus"));
     assert_eq!(
         html.matches("1:02:05").count(),
         2,
-        "an hour, two minutes, five seconds, on the desk's bar and the phone's pill: {html}"
+        "an hour, two minutes, five seconds, on the desk's bar and the phone's tab: {html}"
     );
     assert!(
         !frame(Place::Today, 0, None, None).contains("font-mono"),
@@ -131,11 +153,77 @@ fn a_running_timer_shows_its_name_and_a_clock_in_the_bar_and_beside_the_capture_
     );
 }
 
+/// The frame as the app wires it, with the timer's callbacks answered.
+fn with_timer(props: Props) -> Element {
+    rsx! {
+        KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
+            Shell {
+                current: props.current,
+                running: props.running.clone(),
+                logged_today: 3_600,
+                on_go: |_| {},
+                on_capture: |()| {},
+                on_start_timer: |_: String| {},
+                on_stop_timer: |()| {},
+                p { "the screen" }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bars_timer_offers_only_what_the_app_answers() {
+    let running = || Props {
+        running: Some(mixing()),
+        ..props(Place::Today)
+    };
+    let all = ["Switch to something else", "Pause the timer", "Stop the timer"];
+    let bare = render(framed, running());
+    let wired = render(with_timer, running());
+    for offer in all {
+        let label = format!("aria-label=\"{offer}\"");
+        assert!(!bare.contains(&label) && wired.contains(&label), "{offer}: {wired}");
+    }
+    let idle = render(with_timer, props(Place::Today));
+    assert!(idle.contains("placeholder=\"Start a timer\""), "{idle}");
+    assert!(idle.contains("01:00:00"), "an hour logged today");
+    assert!(wired.contains("02:02:05"), "and it counts on while a clock runs: {wired}");
+}
+
 #[test]
 fn the_connection_is_said_in_words() {
     assert!(frame(Place::Today, 0, None, Some(true)).contains("Synced with Drive"));
     assert!(frame(Place::Today, 0, None, Some(false)).contains("Offline"));
     assert!(frame(Place::Today, 0, None, None).contains("On this device"));
+    let connecting = Props {
+        connecting: true,
+        ..props(Place::Today)
+    };
+    let html = render(framed, connecting);
+    assert!(
+        html.contains("Connecting") && !html.contains("Offline"),
+        "not answered yet is not offline"
+    );
+}
+
+#[test]
+fn an_ended_sign_in_is_said_on_every_screen_but_settings_and_a_blink_offline_is_not() {
+    let ended = |place: Place| {
+        render(
+            framed,
+            Props {
+                sign_in_ended: true,
+                online: Some(false),
+                ..props(place)
+            },
+        )
+    };
+    assert!(ended(Place::Calendar).contains("Signed out, sign in to sync"));
+    assert!(!ended(Place::Settings).contains("data-testid=\"trouble\""));
+    assert!(
+        !frame(Place::Today, 0, None, Some(false)).contains("data-testid=\"trouble\""),
+        "being offline is said once it lasts"
+    );
 }
 
 #[test]
@@ -231,7 +319,13 @@ struct SettingsProps {
 fn settings(props: SettingsProps) -> Element {
     rsx! {
         KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
-            SettingsView { account: props.account.clone(), on_sign_in: |_| {}, on_sign_out: |()| {}, on_pick_org: |_| {} }
+            SettingsView {
+                account: props.account.clone(),
+                version: "26.12.3",
+                on_sign_in: |_| {},
+                on_sign_out: |()| {},
+                on_pick_org: |_| {},
+            }
         }
     }
 }
@@ -281,11 +375,11 @@ fn signed_in_settings_says_who_lists_the_orgs_and_offers_sign_out() {
     assert!(html.contains("cody@example.org"));
     assert!(html.contains("Sign out"));
     assert!(
-        html.contains("<option value=\"family\" selected=\"true\"") || html.contains("value=\"family\" selected"),
-        "{html}"
+        html.contains("Organisation") && html.contains("family"),
+        "the open one, and a row to change it: {html}"
     );
-    assert!(html.contains("value=\"band\""));
-    assert!(!html.contains(">Sign in<"));
+    assert!(html.contains("Synced with Drive"));
+    assert!(!html.contains("Sign in<") && !html.contains("aria-label=\"Drive node\""));
 }
 
 #[test]
@@ -300,4 +394,12 @@ fn a_failed_sign_in_says_why_and_a_waiting_one_says_so() {
         ..Account::default()
     });
     assert!(waiting.contains("Waiting for the browser"));
+}
+
+#[test]
+fn settings_has_the_look_the_keys_and_the_version() {
+    let html = settings_html(Account::default());
+    assert!(html.contains("data-testid=\"look\"") && html.contains("Theme") && html.contains("Dark"));
+    assert!(html.contains("data-testid=\"keys\"") && html.contains("Side column"));
+    assert!(html.contains("26.12.3"));
 }

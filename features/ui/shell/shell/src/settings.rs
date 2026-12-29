@@ -1,12 +1,17 @@
-//! Settings: where Task's documents are kept and synced, and who is signed
-//! in. Signing in is at the issuer, in the browser; this screen only asks for
-//! it and shows how it went.
+//! Settings: who is signed in and which org's documents are open, how the app
+//! looks on this device, the keys of a desk, and which version it is. Signing
+//! in is at the issuer, in the browser; this screen only asks for it and
+//! shows how it went.
 
 use dioxus::prelude::*;
-use kit::components::{Button, ButtonVariant, Heading, HeadingLevel, Text, TextVariant};
+use kit::{
+    section_header::{More, SectionHeader},
+    sheet::{SheetGroup, SheetSection, SheetSelect},
+    theme::{ThemeMode, use_theme},
+};
 use lucide_dioxus::{LogIn, LogOut};
 
-use crate::chrome::Connection;
+use crate::{chrome::connection_words, keys::KeyList};
 
 /// What Settings shows: plain values, computed by the app.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -35,11 +40,53 @@ pub struct Account {
 #[component]
 pub fn SettingsView(
     account: Account,
+    /// The node was only just called and has not answered.
+    #[props(default)]
+    connecting: bool,
+    /// The app's version; empty shows none.
+    #[props(default)]
+    version: String,
+    on_sign_in: EventHandler<String>,
+    on_sign_out: EventHandler<()>,
+    on_pick_org: EventHandler<String>,
+) -> Element {
+    rsx! {
+        div { class: "mx-auto flex w-full max-w-2xl flex-col pt-1 pb-8 md:pt-6", "data-testid": "settings",
+            SectionHeader { title: "Settings", more: More::Nothing }
+            div { class: "flex flex-col gap-4 px-4 pt-2",
+                AccountSection { account, connecting, on_sign_in, on_sign_out, on_pick_org }
+                LookSection {}
+                section { class: "hidden md:block",
+                    SheetSection { label: "Keys" }
+                    SheetGroup { KeyList {} }
+                }
+                if !version.is_empty() {
+                    section {
+                        SheetSection { label: "About" }
+                        SheetGroup {
+                            Line { label: "Version", span { "data-testid": "version", "{version}" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Who is signed in, which org is open, and the node it is kept on.
+#[component]
+fn AccountSection(
+    account: Account,
+    connecting: bool,
     on_sign_in: EventHandler<String>,
     on_sign_out: EventHandler<()>,
     on_pick_org: EventHandler<String>,
 ) -> Element {
     let mut node = use_signal(|| account.node.clone());
+    let sign_in = use_callback(move |()| {
+        let typed = node.peek().trim().to_string();
+        on_sign_in.call(typed);
+    });
     let Account {
         node_editable,
         signed_in,
@@ -51,82 +98,139 @@ pub fn SettingsView(
         message,
         ..
     } = account;
+    let (dot, words) = connection_words(online, connecting);
+    // The address is only used to sign in at, so it is only asked for then.
+    let asked = node_editable && !signed_in;
     rsx! {
-        div { class: "mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pt-5 pb-6 sm:px-8", "data-testid": "settings",
-            Heading { level: HeadingLevel::H1, "Settings" }
-
-            section { class: "flex flex-col gap-3 rounded-xl border border-border p-4",
-                Heading { level: HeadingLevel::H3, "Drive" }
-                Text { variant: TextVariant::Muted,
-                    "Task keeps everything in documents that Drive syncs between your devices. It works with no connection and catches up when there is one."
+        section {
+            SheetSection { label: "Account" }
+            SheetGroup {
+                if signed_in {
+                    Line { label: "Signed in",
+                        span { "data-testid": "who", {who.unwrap_or_default()} }
+                    }
+                    if orgs.len() > 1 {
+                        SheetSelect {
+                            label: "Organisation",
+                            value: org.clone(),
+                            options: orgs.iter().map(|slug| (slug.clone(), slug.clone())).collect::<Vec<_>>(),
+                            on_change: on_pick_org,
+                        }
+                    } else if !org.is_empty() {
+                        Line { label: "Organisation", "{org}" }
+                    }
                 }
-                Connection { online }
-                if node_editable {
-                    label { class: "flex flex-col gap-1 text-sm",
-                        span { class: "text-muted-foreground", "Drive node" }
+                Line { label: "Drive",
+                    span { class: "flex items-center justify-end gap-2", "data-testid": "connection",
+                        span { class: "size-2 shrink-0 rounded-full {dot}" }
+                        "{words}"
+                    }
+                }
+                if asked {
+                    label { class: "flex min-h-[54px] items-center gap-6 px-4 text-[16px] text-foreground",
+                        span { class: "shrink-0", "Drive node" }
                         input {
-                            class: "rounded-md border border-border bg-background px-3 py-2",
+                            class: "min-w-0 flex-1 bg-transparent py-3 text-right text-[16px] text-muted-foreground outline-none placeholder:text-muted-foreground/60 focus:text-foreground",
+                            r#type: "url",
+                            autocapitalize: "off",
+                            autocomplete: "off",
+                            spellcheck: "false",
                             placeholder: "https://drive.fasttrackstudio.app",
                             "aria-label": "Drive node",
                             value: "{node}",
                             disabled: busy,
                             oninput: move |event| node.set(event.value()),
-                        }
-                    }
-                } else {
-                    p { class: "text-sm", "data-testid": "node",
-                        span { class: "text-muted-foreground", "Drive node " }
-                        span { class: "font-medium break-all", "{node}" }
-                    }
-                }
-            }
-
-            section { class: "flex flex-col gap-3 rounded-xl border border-border p-4",
-                Heading { level: HeadingLevel::H3, "Account" }
-                if signed_in {
-                    p { class: "text-[15px]", "data-testid": "who",
-                        "Signed in"
-                        if let Some(who) = who {
-                            " as "
-                            span { class: "font-medium", "{who}" }
-                        }
-                    }
-                    if !orgs.is_empty() {
-                        label { class: "flex flex-col gap-1 text-sm",
-                            span { class: "text-muted-foreground", "Organisation" }
-                            select {
-                                class: "rounded-md border border-border bg-background px-3 py-2",
-                                "aria-label": "Organisation",
-                                onchange: move |event| on_pick_org.call(event.value()),
-                                for slug in orgs {
-                                    option { key: "{slug}", value: "{slug}", selected: slug == org, "{slug}" }
+                            onkeydown: move |event: KeyboardEvent| {
+                                if event.key() == Key::Named(NamedKey::Enter) {
+                                    sign_in.call(());
                                 }
-                            }
-                        }
-                    }
-                    div {
-                        Button { variant: ButtonVariant::Outline, on_click: move |_| on_sign_out.call(()),
-                            LogOut { size: 15 }
-                            "Sign out"
+                            },
                         }
                     }
                 } else {
-                    Text { variant: TextVariant::Muted,
-                        "Sign in to sync with your other devices. You are taken to the sign-in page in your browser, and brought back here."
-                    }
-                    div {
-                        Button {
-                            disabled: busy,
-                            on_click: move |_| on_sign_in.call(node.peek().trim().to_string()),
-                            LogIn { size: 15 }
-                            if busy { "Waiting for the browser..." } else { "Sign in" }
-                        }
+                    Line { label: "Drive node",
+                        span { "data-testid": "node", "{node}" }
                     }
                 }
-                if let Some(message) = message {
-                    p { class: "text-sm text-rose-400", role: "alert", "{message}" }
+                if signed_in {
+                    ActionLine {
+                        icon: rsx! { LogOut { size: 18 } },
+                        label: "Sign out",
+                        on_click: move |()| on_sign_out.call(()),
+                    }
+                } else {
+                    ActionLine {
+                        icon: rsx! { LogIn { size: 18 } },
+                        label: if busy { "Waiting for the browser" } else { "Sign in" },
+                        main: true,
+                        disabled: busy,
+                        on_click: move |()| sign_in.call(()),
+                    }
                 }
             }
+            if let Some(message) = message {
+                p { class: "px-4 pb-1 text-[15px] text-rose-400", role: "alert", "{message}" }
+            }
+        }
+    }
+}
+
+/// How the app looks on this device.
+#[component]
+fn LookSection() -> Element {
+    let (theme, choose) = use_theme();
+    rsx! {
+        section { "data-testid": "look",
+            SheetSection { label: "Look" }
+            SheetGroup {
+                SheetSelect {
+                    label: "Theme",
+                    value: theme.mode().attribute(),
+                    options: ThemeMode::ALL
+                        .iter()
+                        .map(|mode| (mode.attribute().to_string(), mode.label().to_string()))
+                        .collect::<Vec<_>>(),
+                    on_change: move |picked: String| {
+                        if let Some(mode) = ThemeMode::from_attribute(&picked) {
+                            choose.call(mode);
+                        }
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// A row that says something: its value may be long (an address), and wraps.
+#[component]
+fn Line(label: String, children: Element) -> Element {
+    rsx! {
+        div { class: "flex min-h-[54px] items-center justify-between gap-6 px-4 py-2.5 text-[16px] text-foreground",
+            span { class: "shrink-0", "{label}" }
+            div { class: "min-w-0 text-right text-muted-foreground [overflow-wrap:anywhere]", {children} }
+        }
+    }
+}
+
+/// A row that does something. `main` is the one the screen is waiting for.
+#[component]
+fn ActionLine(
+    icon: Element,
+    label: String,
+    #[props(default)] main: bool,
+    #[props(default)] disabled: bool,
+    on_click: EventHandler<()>,
+) -> Element {
+    let tone = if main { "font-semibold text-primary" } else { "text-foreground" };
+    rsx! {
+        button {
+            r#type: "button",
+            class: "flex min-h-[54px] w-full items-center gap-3 px-4 text-left text-[16px] hover:bg-foreground/[0.04] active:bg-foreground/[0.06] disabled:opacity-60 {tone}",
+            // The attribute's presence disables, whatever its value.
+            disabled: if disabled { Some("true") } else { None },
+            onclick: move |_| on_click.call(()),
+            {icon}
+            "{label}"
         }
     }
 }

@@ -1,11 +1,12 @@
 //! The inbox: every capture, once, until it is empty.
 //!
 //! Capture is free (the button, quick-add, the CLI, an assistant) and lands
-//! here; this screen is where each capture becomes what it is. It is a
-//! **deck**: the due captures (open ones whose snooze has come, and
-//! suggestions) are frozen into a queue when the screen opens, then one
-//! [`ProcessCard`] at a time. The card decides; this screen keeps the place,
-//! says what each decision did, and offers Undo where undoing is honest.
+//! here; this screen is where each capture becomes what it is. It is a list,
+//! and over it a **deck**: the due captures (open ones whose snooze has
+//! come, and suggestions), in an order that is frozen once they have loaded,
+//! one [`ProcessCard`] at a time. The card decides; this screen keeps the
+//! place, says what each decision did, and offers Undo where undoing is
+//! honest.
 //!
 //! Ported from old Task's `pages/inbox.rs` and `process.rs` (PARITY
 //! `ui.inbox.*`, `ui.process.*`). Left behind with the things that made them:
@@ -14,10 +15,10 @@
 //! someone reachable from the card.
 //!
 //! **Handed in:** [`InboxServices`] (the five stores and who I am), and
-//! `kit::KitProvider` above it (clock, device, toasts). **The session lives
-//! outside reactive state**: the frozen queue is held in a hook, and the
-//! signals are the things drawn (the rows, the deck's captures, where the
-//! deck is), each set only when it changed.
+//! `kit::KitProvider` above it (clock, device, toasts). **The queue lives
+//! outside reactive state**, in a hook; the signals are the things drawn
+//! (the rows, the deck's places, where the deck is), each set only when it
+//! changed.
 
 pub mod card;
 pub mod deck;
@@ -25,61 +26,74 @@ pub mod gesture;
 pub mod run;
 pub mod shape;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use capture::{Capture, CaptureList, Captures as _};
+use capture::{Capture, CaptureId, CaptureList, Captures as _};
 use dioxus::prelude::*;
 use kit::{
     components::{Button, ButtonVariant, Heading, HeadingLevel, Text, TextVariant},
-    environment::{Environment, use_environment},
+    environment::{Environment, use_environment, use_minute},
+    loaded::{Loaded, use_loaded},
     section_header::{SectionHeader, SectionMenuItem},
     signals::{set_if_changed, use_feed},
-    toast::use_toasts,
+    states::LoadingState,
+    toast::{Toasts, Undo, use_toasts},
 };
 use lucide_dioxus::{Bot, Check, Lightbulb, Play, Sparkles, SquarePen, X};
 use process::{Card, Write};
 
 pub use card::ProcessCard;
-use deck::{CaptureKind, Decided, Queue, Reading, Row, progress_percent, row, tag_tint, toast_for};
+use card::{held, take_focus};
+use deck::{CaptureKind, Decided, Place, Queue, Reading, Round, Row, progress_percent, row, tag_tint, toast_for};
+use gesture::leaves;
 pub use run::InboxServices;
+use shape::{context_suggestions, contexts_in_use};
 
-/// What the inbox draws, computed from the store.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// What the inbox draws, computed from the stores.
+#[derive(Debug, PartialEq)]
 struct Shown {
-    /// The deck's captures, in their frozen order.
-    items: Vec<Capture>,
-    /// The list's rows: those still due.
+    /// The deck's places, in their frozen order.
+    places: Vec<Place>,
+    /// The list's rows: the captures still waiting.
     rows: Vec<Row>,
-    /// Whether nothing is waiting at all.
-    nothing_due: bool,
 }
 
-/// The session: the frozen queue. Held outside reactive state.
-#[derive(Default)]
-struct Session {
-    queue: Queue,
-}
-
-fn shown(session: &mut Session, list: &CaptureList, environment: &Environment, me: &people::Creator) -> Shown {
-    let today = environment.today();
-    session.queue.absorb(list, today);
+/// Take `list` into the queue, and say what to draw of it now.
+fn shown(queue: &mut Queue, list: &CaptureList, services: &InboxServices, environment: &Environment) -> Shown {
+    use todo::Todos as _;
+    queue.absorb(list, environment.today());
     let zone = environment.zone();
+    let contexts = context_suggestions(&contexts_in_use(&services.todos.list()));
     let reading = Reading {
-        me,
+        me: &services.me,
         now: environment.now(),
         zone: &zone,
         zones: environment,
+        contexts: &contexts,
     };
-    let rows: Vec<Row> = session
-        .queue
-        .open_rows(list, today)
-        .into_iter()
-        .map(|(at, capture)| row(at, capture, &reading))
-        .collect();
     Shown {
-        items: session.queue.items().to_vec(),
-        nothing_due: list.due_queue(today).is_empty(),
-        rows,
+        rows: queue
+            .waiting()
+            .into_iter()
+            .map(|(at, capture)| row(at, capture, &reading))
+            .collect(),
+        places: queue.places().to_vec(),
+    }
+}
+
+/// Carry out an Undo from its toast, whatever screen is up by then. A store
+/// that refuses is said too: a press that did nothing would look like one
+/// that worked. Whether it was undone.
+fn take_back(services: &InboxServices, mut toasts: Toasts, writes: &[Write]) -> bool {
+    match run::undo(services, writes) {
+        Ok(()) => true,
+        Err(words) => {
+            toasts.show("That could not be undone", Some(&words), None);
+            false
+        }
     }
 }
 
@@ -89,46 +103,87 @@ fn shown(session: &mut Session, list: &CaptureList, environment: &Environment, m
 #[component]
 pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_todos: EventHandler<()>) -> Element {
     let environment = use_environment();
-    let session = use_hook(|| Rc::new(RefCell::new(Session::default())));
-    let first = use_hook(|| shown(&mut session.borrow_mut(), &services.captures.list(), &environment, &services.me));
-    let mut items = use_signal(|| first.items.clone());
+    let mut toasts = use_toasts();
+    let loaded = use_loaded();
+    let queue = use_hook(|| Rc::new(RefCell::new(Queue::default())));
+    let first = use_hook(|| Rc::new(shown(&mut queue.borrow_mut(), &services.captures.list(), &services, &environment)));
+    let mut places = use_signal(|| first.places.clone());
     let mut rows = use_signal(|| first.rows.clone());
-    let mut nothing_due = use_signal(|| first.nothing_due);
-    let mut deck = use_signal(|| None::<usize>);
-
-    let feed_services = services.clone();
-    let feed_environment = environment.clone();
-    let take_services = services.clone();
-    use_feed(
-        move || feed_services.captures.changes(),
-        move |list: CaptureList| {
-            let next = shown(&mut session.borrow_mut(), &list, &feed_environment, &take_services.me);
-            set_if_changed(&mut items, next.items);
-            set_if_changed(&mut rows, next.rows);
-            set_if_changed(&mut nothing_due, next.nothing_due);
-        },
-    );
-
-    // Nothing due: an ordinary page offering the two things a person does next.
-    if nothing_due() && items.read().is_empty() {
-        return rsx! { Clear { on_capture, on_open_todos } };
+    let mut deck = use_signal(|| None::<Round>);
+    // The capture an Undo is putting back, for the deck to step back to when
+    // the store says it is there. No signal: the toast outlives this screen.
+    let put_back = use_hook(|| Rc::new(Cell::new(None::<CaptureId>)));
+    if loaded == Loaded::Ready {
+        queue.borrow_mut().settle();
     }
 
-    // The deck, over the list, from the row you tapped (or the top).
-    if let Some(start) = deck() {
-        return rsx! {
-            div { class: "fixed inset-0 z-40 bg-background",
-                ProcessDeck {
-                    services: services.clone(),
-                    items: items(),
-                    start,
-                    on_exit: move |()| deck.set(None),
+    let refresh = {
+        let (services, environment, queue, put_back) = (services.clone(), environment.clone(), queue.clone(), put_back.clone());
+        use_callback(move |list: CaptureList| {
+            let next = shown(&mut queue.borrow_mut(), &list, &services, &environment);
+            set_if_changed(&mut places, next.places);
+            set_if_changed(&mut rows, next.rows);
+            let Some(id) = put_back.take() else { return };
+            let at = rows.peek().iter().find(|row| row.id == id).map(|row| row.at);
+            let round = deck.peek().clone();
+            match (at, round) {
+                (Some(at), Some(round)) => deck.set(Some(round.back_to(at))),
+                (Some(_), None) => {}
+                // Not there yet.
+                (None, _) => put_back.set(Some(id)),
+            }
+        })
+    };
+    let feed = services.captures.clone();
+    use_feed(move || feed.changes(), move |list: CaptureList| refresh.call(list));
+    // Ages grow, and what was put off until today is due after midnight.
+    let minute = use_minute();
+    let captures = services.captures.clone();
+    use_effect(move || {
+        let _ = minute();
+        refresh.call(captures.list());
+    });
+
+    let open_at = {
+        let queue = queue.clone();
+        use_callback(move |at: usize| {
+            // The cards never move under the person's hands.
+            queue.borrow_mut().settle();
+            deck.set(Some(Round::open(&places.peek(), at)));
+        })
+    };
+    let on_done = {
+        let (services, put_back) = (services.clone(), put_back.clone());
+        use_callback(move |decided: Decided| {
+            if let Some((title, undo)) = toast_for(&decided) {
+                let undo = undo.map(|writes| {
+                    let (services, put_back, writes) = (services.clone(), put_back.clone(), writes.to_vec());
+                    let id = decided.id().cloned();
+                    Undo::new(move || {
+                        put_back.set(id.clone());
+                        if !take_back(&services, toasts, &writes) {
+                            put_back.set(None);
+                        }
+                    })
+                });
+                toasts.show(&title, None, undo);
+            }
+            // The store has it already; its news comes a moment later, and
+            // the next card is chosen now.
+            refresh.call(services.captures.list());
+            if decided.moves_on() {
+                let round = deck.peek().clone();
+                if let Some(round) = round {
+                    deck.set(Some(round.next(&places.peek())));
                 }
             }
-        };
-    }
+        })
+    };
 
+    let round = deck();
+    let covered = round.is_some();
     let left = rows.read().len();
+    let had_some = !places.read().is_empty();
     let header_label = if left > 0 { "Process the inbox" } else { "Capture" };
     let header_icon = if left > 0 {
         rsx! { Play { size: 17 } }
@@ -136,8 +191,12 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
         rsx! { SquarePen { size: 19 } }
     };
     rsx! {
-        div { class: "mx-auto flex w-full max-w-3xl flex-col px-4 pt-5 pb-6 sm:px-8",
-            div { class: "-mx-4 -mt-5 pb-1 sm:-mx-8",
+        // The list stays under the deck, so leaving it comes back to the
+        // same rows at the same height.
+        div {
+            class: "mx-auto flex w-full max-w-3xl flex-col px-4 pt-5 pb-6 sm:px-8",
+            "inert": if covered { "true" },
+            div { class: "-mx-4 -mt-5 pb-1 sm:-mx-5 md:-mt-1",
                 SectionHeader {
                     title: "Inbox".to_string(),
                     action: header_icon,
@@ -145,7 +204,7 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
                     action_text: (left > 0).then(|| format!("Process {left}")),
                     on_action: move |()| {
                         if left > 0 {
-                            deck.set(Some(0));
+                            open_at.call(0);
                         } else {
                             on_capture.call(());
                         }
@@ -157,28 +216,70 @@ pub fn InboxView(services: InboxServices, on_capture: EventHandler<()>, on_open_
                     }
                 }
             }
-            if left == 0 {
-                p { class: "py-24 text-center text-[15px] text-muted-foreground", "Inbox zero. Everything you captured has a place." }
+            if left > 0 {
+                ul { class: "flex flex-col",
+                    for row in rows.read().iter().cloned() {
+                        InboxRow { key: "{row.id}", row, on_open: move |at| open_at.call(at) }
+                    }
+                }
+            } else if loaded == Loaded::Loading {
+                LoadingState {}
+            } else {
+                Clear { had_some, on_capture, on_open_todos }
             }
-            ul { class: "flex flex-col",
-                for row in rows.read().iter().cloned() {
-                    InboxRow { key: "{row.id}", row, on_open: move |at| deck.set(Some(at)) }
+        }
+        // The deck, over the list, from the row you tapped (or the top).
+        if let Some(round) = round {
+            div {
+                class: "fixed inset-0 z-40 bg-background outline-none",
+                role: "dialog",
+                aria_modal: "true",
+                aria_label: "Process the inbox",
+                tabindex: "-1",
+                onkeydown: move |event: KeyboardEvent| {
+                    if leaves(&event.key().to_string(), held(&event)) {
+                        event.prevent_default();
+                        deck.set(None);
+                    }
+                },
+                ProcessDeck {
+                    services: services.clone(),
+                    places: places(),
+                    round,
+                    on_done,
+                    on_again: move |()| open_at.call(0),
+                    on_exit: move |()| deck.set(None),
                 }
             }
         }
     }
 }
 
-/// The empty inbox.
+/// The empty inbox: nothing came yet, or everything that did was dealt with.
 #[component]
-fn Clear(on_capture: EventHandler<()>, on_open_todos: EventHandler<()>) -> Element {
+fn Clear(had_some: bool, on_capture: EventHandler<()>, on_open_todos: EventHandler<()>) -> Element {
+    let (title, words) = if had_some {
+        ("Inbox zero", "Everything you captured has a place.")
+    } else {
+        ("Inbox clear", "Nothing waiting to be processed.")
+    };
     rsx! {
-        div { class: "mx-auto flex max-w-md flex-col items-center gap-4 px-6 py-24 text-center",
-            Heading { level: HeadingLevel::H2, "Inbox clear" }
-            Text { variant: TextVariant::Muted, "Nothing waiting to be processed. Captures land here until you decide what they are." }
+        div { class: "mx-auto flex max-w-md flex-col items-center gap-4 px-2 py-20 text-center md:py-28",
+            Heading { level: HeadingLevel::H2, class: "text-xl", "{title}" }
+            Text { variant: TextVariant::Muted, class: "text-[15px]", "{words}" }
             div { class: "flex flex-wrap justify-center gap-2",
-                Button { variant: ButtonVariant::Primary, on_click: move |_| on_capture.call(()), "Capture" }
-                Button { variant: ButtonVariant::Outline, on_click: move |_| on_open_todos.call(()), "Go to to-dos" }
+                Button {
+                    variant: ButtonVariant::Primary,
+                    class: "min-h-11 md:min-h-0",
+                    on_click: move |_| on_capture.call(()),
+                    "Capture"
+                }
+                Button {
+                    variant: ButtonVariant::Outline,
+                    class: "min-h-11 md:min-h-0",
+                    on_click: move |_| on_open_todos.call(()),
+                    "Go to to-dos"
+                }
             }
         }
     }
@@ -214,11 +315,11 @@ fn InboxRow(row: Row, on_open: EventHandler<usize>) -> Element {
                 KindTile { kind: row.kind }
                 span { class: "flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5",
                     span { class: "flex items-baseline gap-2",
-                        span { class: "line-clamp-2 min-w-0 flex-1 text-[16px] leading-[22px] text-foreground", "{row.title}" }
+                        span { class: "line-clamp-2 min-w-0 flex-1 break-words text-[16px] leading-[22px] text-foreground", "{row.title}" }
                         span { class: "shrink-0 text-[13px] tabular-nums text-muted-foreground", "{row.age}" }
                     }
                     if !row.rest.is_empty() {
-                        span { class: "line-clamp-1 text-[14px] leading-5 text-muted-foreground", "{row.rest}" }
+                        span { class: "line-clamp-1 break-words text-[14px] leading-5 text-muted-foreground", "{row.rest}" }
                     }
                     if has_meta {
                         span { class: "mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground",
@@ -249,64 +350,34 @@ fn InboxRow(row: Row, on_open: EventHandler<usize>) -> Element {
     }
 }
 
-/// The deck: a frozen queue, a cursor, and the card for the capture under
-/// it. Every outcome advances; Undo steps back.
+/// The deck: the card that is up, how far along it is, and what is said once
+/// through. `on_done` is told each decision and moves the deck on.
 #[component]
-fn ProcessDeck(services: InboxServices, items: Vec<Capture>, #[props(default)] start: usize, on_exit: EventHandler<()>) -> Element {
-    let mut toasts = use_toasts();
-    let mut cursor = use_signal(move || start);
-    let total = items.len();
-    let at = cursor();
-
-    if at >= total {
-        return rsx! {
-            div { class: "flex h-full flex-col items-center justify-center gap-4 px-6 text-center",
-                div { class: "flex size-14 items-center justify-center rounded-2xl bg-primary/15 text-primary", Check { size: 28 } }
-                Heading { level: HeadingLevel::H2, "Inbox processed" }
-                Text { variant: TextVariant::Muted, class: "max-w-md",
-                    "Everything you captured has a place. What you put off comes back when it's due."
-                }
-                Button { variant: ButtonVariant::Primary, on_click: move |_| on_exit.call(()), "Done" }
-            }
-        };
-    }
-
-    let capture = items[at].clone();
-    let percent = progress_percent(at, total);
-    let ids: Vec<capture::CaptureId> = items.iter().map(|capture| capture.id.clone()).collect();
-    let undo_services = services.clone();
-
-    let on_done = move |decided: Decided| {
-        if let Some((title, undo)) = toast_for(&decided) {
-            let undo = undo.map(|writes: &[Write]| {
-                let (writes, services) = (writes.to_vec(), undo_services.clone());
-                let back_to = match &decided {
-                    Decided::Later { id, .. } | Decided::Done { id, .. } | Decided::Deleted { id, .. } => {
-                        ids.iter().position(|have| have == id)
-                    }
-                    _ => None,
-                };
-                // A copy per call: a toast's action is `Fn`.
-                Callback::new(move |()| {
-                    if run::undo(&services, &writes).is_ok()
-                        && let Some(back_to) = back_to
-                    {
-                        let mut cursor = cursor;
-                        cursor.set(back_to);
-                    }
-                })
-            });
-            toasts.show(&title, None, undo);
-        }
-        cursor += 1;
+fn ProcessDeck(
+    services: InboxServices,
+    places: Vec<Place>,
+    round: Round,
+    on_done: EventHandler<Decided>,
+    on_again: EventHandler<()>,
+    on_exit: EventHandler<()>,
+) -> Element {
+    let up = round.card().and_then(|at| places.get(at)).map(|place| place.capture.clone());
+    let Some(capture) = up else {
+        let left = places.iter().filter(|place| place.waiting).count();
+        return rsx! { Through { left, on_again, on_exit } };
     };
+    let (number, total) = round.progress(&places);
+    let percent = progress_percent(number.saturating_sub(1), total);
 
     rsx! {
-        div { class: "flex h-full flex-col text-foreground",
+        // As tall as what is seen of the page, so the end of a form can be
+        // reached with the phone's keyboard up (`--vv-*`, as in the capture
+        // surface).
+        div { class: "absolute inset-x-0 top-[var(--vv-top,0px)] flex h-[var(--vv-h,100dvh)] flex-col text-foreground",
             header { class: "flex items-center gap-3 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-8",
                 button {
                     r#type: "button",
-                    class: "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                    class: "-ml-2 flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                     title: "Leave (Esc)",
                     aria_label: "Leave processing",
                     onclick: move |_| on_exit.call(()),
@@ -316,12 +387,64 @@ fn ProcessDeck(services: InboxServices, items: Vec<Capture>, #[props(default)] s
                     div { class: "h-1 overflow-hidden rounded-full bg-muted",
                         div { class: "h-full rounded-full bg-primary transition-all duration-300", style: "width: {percent}%" }
                     }
-                    span { class: "font-mono text-[11px] tabular-nums text-muted-foreground", "{at + 1} of {total}" }
+                    span { class: "font-mono text-[11px] tabular-nums text-muted-foreground", "{number} of {total}" }
                 }
             }
-            div { class: "flex min-h-0 flex-1 justify-center overflow-y-auto px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8",
-                div { class: "flex w-full max-w-xl flex-col py-2",
-                    ProcessCard { key: "{capture.id}", services: services.clone(), capture, skippable: true, on_done }
+            // One card, in a `for`: only there does a key make a new card
+            // (and a new scroller, at the top) of the next capture.
+            for capture in [capture] {
+                div {
+                    key: "{capture.id}",
+                    class: "flex min-h-0 flex-1 justify-center overflow-y-auto overscroll-contain px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-8",
+                    div { class: "flex w-full max-w-xl flex-col py-2",
+                        ProcessCard {
+                            services: services.clone(),
+                            capture,
+                            skippable: true,
+                            on_done,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The end of the deck: everything has a place, or `left` captures were
+/// skipped and can be gone through again.
+#[component]
+fn Through(left: usize, on_again: EventHandler<()>, on_exit: EventHandler<()>) -> Element {
+    rsx! {
+        div {
+            class: "flex h-full flex-col items-center justify-center gap-4 px-6 text-center outline-none",
+            // The keyboard was the last card's: Esc still leaves.
+            tabindex: "-1",
+            onmounted: move |mounted: Event<MountedData>| take_focus(&mounted),
+            div { class: "flex size-14 items-center justify-center rounded-2xl bg-primary/15 text-primary", Check { size: 28 } }
+            if left > 0 {
+                Heading { level: HeadingLevel::H2, class: "text-xl", "{left} still waiting" }
+                div { class: "flex flex-wrap justify-center gap-2",
+                    Button {
+                        variant: ButtonVariant::Primary,
+                        class: "min-h-11 md:min-h-0",
+                        on_click: move |_| on_again.call(()),
+                        "Go through them"
+                    }
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        class: "min-h-11 md:min-h-0",
+                        on_click: move |_| on_exit.call(()),
+                        "Done"
+                    }
+                }
+            } else {
+                Heading { level: HeadingLevel::H2, class: "text-xl", "Inbox processed" }
+                Text { variant: TextVariant::Muted, class: "text-[15px]", "Everything you captured has a place." }
+                Button {
+                    variant: ButtonVariant::Primary,
+                    class: "min-h-11 md:min-h-0",
+                    on_click: move |_| on_exit.call(()),
+                    "Done"
                 }
             }
         }
@@ -330,8 +453,9 @@ fn ProcessDeck(services: InboxServices, items: Vec<Capture>, #[props(default)] s
 
 /// The capture surface's half of "one capture": a card on words not yet in
 /// the inbox. The first decision writes the capture once (already
-/// processed, or put off); closing it undecided files it, open, so nothing
-/// typed is ever lost. Full screen on a phone, a centred card on a desk.
+/// processed, or put off); closing it undecided files it, open, and so does
+/// Undo after a decision, so nothing typed is ever lost. Full screen on a
+/// phone, a centred card on a desk.
 #[component]
 pub fn ProcessNow(services: InboxServices, words: String, on_close: EventHandler<()>) -> Element {
     let environment = use_environment();
@@ -345,44 +469,76 @@ pub fn ProcessNow(services: InboxServices, words: String, on_close: EventHandler
             services.me.clone(),
         )
     });
-    let decided = use_signal(|| false);
-    let card = Card {
-        capture: capture.clone(),
-        stored: false,
-    };
     let leave = {
         let services = services.clone();
-        move |_| {
-            if !*decided.peek() && run::close_undecided(&services, &card).is_ok() {
-                toasts.show("In your inbox", None, None);
+        let card = Card {
+            capture: capture.clone(),
+            stored: false,
+        };
+        use_callback(move |()| {
+            // "Do it now" has written it already, and its clock runs on.
+            if services.captures.get(card.capture.id.clone()).is_none() {
+                match run::close_undecided(&services, &card) {
+                    Ok(()) => toasts.show("In your inbox", None, None),
+                    Err(words) => {
+                        // The card stays: these words are nowhere else.
+                        toasts.show("Not in your inbox yet", Some(&words), None);
+                        return;
+                    }
+                }
             }
             on_close.call(());
-        }
+        })
     };
     let on_done = {
-        let mut decided = decided;
-        move |outcome: Decided| {
-            decided.set(true);
-            if let Some((title, _)) = toast_for(&outcome) {
-                toasts.show(&title, None, None);
+        let (services, capture) = (services.clone(), capture.clone());
+        move |decided: Decided| {
+            if let Some((title, undo)) = toast_for(&decided) {
+                let undo = undo.map(|_| {
+                    let (services, writes) = (services.clone(), run::file_open(&capture));
+                    Undo::new(move || {
+                        take_back(&services, toasts, &writes);
+                    })
+                });
+                toasts.show(&title, None, undo);
             }
             on_close.call(());
         }
     };
     rsx! {
-        div { class: "fixed inset-0 z-50 flex items-stretch justify-center bg-background md:items-center md:bg-black/55",
-            div { class: "flex max-h-full w-full flex-col gap-3 overflow-y-auto bg-background p-4 md:max-w-xl md:rounded-2xl md:p-6",
-                div { class: "flex items-center justify-between",
-                    h2 { class: "text-base font-semibold text-foreground", "Process" }
-                    button {
-                        r#type: "button",
-                        class: "flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
-                        aria_label: "Close",
-                        onclick: leave,
-                        X { size: 18 }
+        div {
+            class: "fixed inset-0 z-50 bg-background outline-none md:bg-black/55",
+            tabindex: "-1",
+            onclick: move |_| leave.call(()),
+            onkeydown: move |event: KeyboardEvent| {
+                if leaves(&event.key().to_string(), held(&event)) {
+                    event.prevent_default();
+                    leave.call(());
+                }
+            },
+            div { class: "absolute inset-x-0 top-[var(--vv-top,0px)] flex h-[var(--vv-h,100dvh)] justify-center md:items-start md:p-6 md:pt-[10vh]",
+                div {
+                    class: "flex h-full w-full flex-col overflow-hidden bg-background md:h-auto md:max-h-full md:max-w-xl md:rounded-2xl md:border md:border-border md:shadow-2xl",
+                    role: "dialog",
+                    aria_modal: "true",
+                    aria_label: "Process",
+                    "data-testid": "process-now",
+                    onclick: move |event: MouseEvent| event.stop_propagation(),
+                    header { class: "flex items-center gap-1 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-1",
+                        button {
+                            r#type: "button",
+                            class: "flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground",
+                            title: "Keep in inbox (Esc)",
+                            aria_label: "Keep in inbox",
+                            onclick: move |_| leave.call(()),
+                            X { size: 18 }
+                        }
+                        h2 { class: "text-base font-semibold text-foreground", "Process" }
+                    }
+                    div { class: "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-[calc(1.5rem+env(safe-area-inset-bottom))] md:pb-6",
+                        ProcessCard { services: services.clone(), capture, stored: false, on_done }
                     }
                 }
-                ProcessCard { services: services.clone(), capture, stored: false, on_done }
             }
         }
     }

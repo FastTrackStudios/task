@@ -3,72 +3,164 @@
 //! how a line of words is read for its marks. No screen here, so every
 //! rule is a test with plain values.
 
+use std::collections::BTreeSet;
+
 use capture::{Capture, CaptureId, CaptureList, Source, Status};
 use kit::format::age;
 use people::Creator;
 use process::{Outcome, Plan, Write};
 use time::{Date, Instant, Zone, Zones};
 
-/// The queue the deck walks. **Frozen when the list first loads**: a
-/// decision changes the store, and a capture arriving from another device
-/// changes it too, but neither reshuffles the cards. Later captures are
-/// appended, so the order already on screen (and the deck's place in it)
-/// never moves (`ui.inbox.3`).
+/// One capture's place in the deck.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    /// The capture **as the store has it now** (a suggestion kept, words
+    /// changed on another device), or as it last was once it is gone. Only
+    /// the order is frozen.
+    pub capture: Capture,
+    /// Whether it still waits for a decision today.
+    pub waiting: bool,
+}
+
+/// The queue the deck walks. **Its order is frozen once the captures have
+/// loaded** (or the deck is opened): a decision changes the store, and a
+/// capture arriving from another device changes it too, but neither
+/// reshuffles the cards. Later captures are appended, so the order already
+/// on screen (and the deck's place in it) never moves (`ui.inbox.3`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Queue {
-    items: Vec<Capture>,
-    seeded: bool,
+    places: Vec<Place>,
+    settled: bool,
 }
 
 impl Queue {
-    /// What the list holds the first time it is read, the oldest first
-    /// (`CaptureList::due_queue`).
-    pub fn seeded(list: &CaptureList, today: Date) -> Queue {
-        Queue {
-            items: list.due_queue(today).into_iter().cloned().collect(),
-            seeded: true,
+    /// Take in what the list holds now. Until the queue is settled that is
+    /// everything due, the oldest first (`CaptureList::due_queue`), read
+    /// afresh each time: a first sync arrives in batches, in no order. Once
+    /// settled, each place keeps its number and learns what became of its
+    /// capture, and every due capture the queue doesn't have goes at the
+    /// end, oldest first.
+    pub fn absorb(&mut self, list: &CaptureList, today: Date) {
+        if !self.settled {
+            self.places = list.due_queue(today).into_iter().map(due_place).collect();
+            return;
         }
-    }
-
-    /// Take in what the list holds now: every due capture the queue doesn't
-    /// have goes at the end, oldest first. Returns whether anything was
-    /// added.
-    pub fn absorb(&mut self, list: &CaptureList, today: Date) -> bool {
-        if !self.seeded {
-            *self = Queue::seeded(list, today);
-            return true;
+        for place in &mut self.places {
+            let now = list.get(&place.capture.id);
+            place.waiting = now.is_some_and(|now| now.is_due(today));
+            if let Some(now) = now.filter(|now| **now != place.capture) {
+                place.capture = now.clone();
+            }
         }
-        let fresh: Vec<Capture> = list
+        let fresh: Vec<Place> = list
             .due_queue(today)
             .into_iter()
-            .filter(|capture| !self.items.iter().any(|have| have.id == capture.id))
-            .cloned()
+            .filter(|capture| self.position(&capture.id).is_none())
+            .map(due_place)
             .collect();
-        let added = !fresh.is_empty();
-        self.items.extend(fresh);
-        added
+        self.places.extend(fresh);
     }
 
-    /// Every capture the deck will show, in its frozen order.
-    pub fn items(&self) -> &[Capture] {
-        &self.items
+    /// Freeze the order as it is.
+    pub fn settle(&mut self) {
+        self.settled = true;
+    }
+
+    /// Every place the deck has, in its order.
+    pub fn places(&self) -> &[Place] {
+        &self.places
     }
 
     /// Where `id` is in the deck.
     pub fn position(&self, id: &CaptureId) -> Option<usize> {
-        self.items.iter().position(|capture| capture.id == *id)
+        self.places.iter().position(|place| place.capture.id == *id)
     }
 
-    /// The list's rows: the queue's captures that are **still due as the
-    /// store has them now** (a processed one drops out), with their place
-    /// in the deck.
-    pub fn open_rows<'a>(&'a self, list: &CaptureList, today: Date) -> Vec<(usize, &'a Capture)> {
-        self.items
+    /// The list's rows: the captures **still waiting** (a processed one
+    /// drops out), with their place in the deck.
+    pub fn waiting(&self) -> Vec<(usize, &Capture)> {
+        self.places
             .iter()
             .enumerate()
-            .filter(|(_, capture)| list.get(&capture.id).is_some_and(|now| now.is_due(today)))
+            .filter(|(_, place)| place.waiting)
+            .map(|(at, place)| (at, &place.capture))
             .collect()
     }
+}
+
+fn due_place(capture: &Capture) -> Place {
+    Place {
+        capture: capture.clone(),
+        waiting: true,
+    }
+}
+
+/// One sitting with the deck: which card is up, and which places are no part
+/// of it. A place decided before the deck was opened is neither shown again
+/// nor counted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Round {
+    /// The place of the card that is up; `None` once through.
+    at: Option<usize>,
+    /// The places already decided when the deck was opened.
+    before: BTreeSet<usize>,
+}
+
+impl Round {
+    /// Open the deck at the first capture still waiting from place `from` on.
+    pub fn open(places: &[Place], from: usize) -> Round {
+        Round {
+            at: next_waiting(places, from),
+            before: places
+                .iter()
+                .enumerate()
+                .filter(|(_, place)| !place.waiting)
+                .map(|(at, _)| at)
+                .collect(),
+        }
+    }
+
+    /// The place of the card that is up.
+    pub fn card(&self) -> Option<usize> {
+        self.at
+    }
+
+    /// On to the next capture still waiting; through, when none is.
+    pub fn next(&self, places: &[Place]) -> Round {
+        self.up(self.at.and_then(|at| next_waiting(places, at + 1)))
+    }
+
+    /// Back to the capture at place `at`, which an Undo has put back.
+    pub fn back_to(&self, at: usize) -> Round {
+        self.up(Some(at))
+    }
+
+    /// The same sitting with the card at `at` up. A card that is up counts,
+    /// also one decided before the deck was opened and put back since (by an
+    /// Undo, or on another device): or the deck would say "4 of 3".
+    fn up(&self, at: Option<usize>) -> Round {
+        let mut before = self.before.clone();
+        if let Some(at) = at {
+            before.remove(&at);
+        }
+        Round { at, before }
+    }
+
+    /// Which card this is of how many, as a person counts: "3 of 5".
+    pub fn progress(&self, places: &[Place]) -> (usize, usize) {
+        let up_to = |end: usize| (0..end).filter(|at| !self.before.contains(at)).count();
+        let total = up_to(places.len());
+        (self.at.map_or(total, |at| up_to(at) + 1), total)
+    }
+}
+
+fn next_waiting(places: &[Place], from: usize) -> Option<usize> {
+    places
+        .iter()
+        .enumerate()
+        .skip(from)
+        .find(|(_, place)| place.waiting)
+        .map(|(at, _)| at)
 }
 
 /// What a capture is, at a glance: an icon tile and a word. The old kinds
@@ -151,32 +243,38 @@ pub struct Lifted {
     pub contexts: Vec<String>,
 }
 
-/// Read `line` for its marks.
-pub fn lift_marks(line: &str) -> Lifted {
+/// Read `line` for its marks. An `@name` is a context only when it is one of
+/// `contexts` (the ones the to-dos use, and the usual few); any other is a
+/// person, and stays where the sentence needs it: "Ask @casey about the
+/// amp" (`process.capture.people`).
+pub fn lift_marks(line: &str, contexts: &[String]) -> Lifted {
     let mut lifted = Lifted::default();
     let mut kept: Vec<String> = Vec::new();
+    let is_name =
+        |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/')) && name.chars().any(char::is_alphabetic);
+    let is_context = |name: &str| {
+        contexts
+            .iter()
+            .any(|known| known.trim_start_matches('@').eq_ignore_ascii_case(name))
+    };
+    let push = |list: &mut Vec<String>, name: &str| {
+        if !list.iter().any(|have| have == name) {
+            list.push(name.to_string());
+        }
+    };
     for word in line.split_whitespace() {
         let core = word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
         let tail = &word[core.len()..];
-        let is_name =
-            |name: &str| name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/')) && name.chars().any(char::is_alphabetic);
-        let push = |list: &mut Vec<String>, name: &str| {
-            if !list.iter().any(|have| have == name) {
-                list.push(name.to_string());
-            }
-        };
         if let Some(tag) = core.strip_prefix('#').filter(|tag| is_name(tag)) {
             push(&mut lifted.tags, tag);
-            if !tail.is_empty() {
-                kept.push(tail.to_string());
-            }
-        } else if let Some(context) = core.strip_prefix('@').filter(|context| is_name(context)) {
+        } else if let Some(context) = core.strip_prefix('@').filter(|name| is_name(name) && is_context(name)) {
             push(&mut lifted.contexts, context);
-            if !tail.is_empty() {
-                kept.push(tail.to_string());
-            }
         } else {
             kept.push(word.to_string());
+            continue;
+        }
+        if !tail.is_empty() {
+            kept.push(tail.to_string());
         }
     }
     lifted.text = kept.join(" ");
@@ -217,14 +315,16 @@ pub struct Reading<'a, Z: Zones> {
     pub now: Instant,
     pub zone: &'a Zone,
     pub zones: &'a Z,
+    /// The `@names` that are contexts, see [`lift_marks`].
+    pub contexts: &'a [String],
 }
 
 /// A capture as a row of the list.
 pub fn row<Z: Zones>(at: usize, capture: &Capture, reading: &Reading<'_, Z>) -> Row {
-    let (title, rest) = split_title_body(&capture.words);
+    let (line, rest) = split_title_body(&capture.words);
     let first_line = rest.lines().next().unwrap_or_default();
-    let title = lift_marks(&title);
-    let rest = lift_marks(first_line);
+    let title = lift_marks(&line, reading.contexts);
+    let rest = lift_marks(first_line, reading.contexts);
     let mut tags = title.tags;
     let mut contexts = title.contexts;
     for tag in rest.tags {
@@ -241,7 +341,8 @@ pub fn row<Z: Zones>(at: usize, capture: &Capture, reading: &Reading<'_, Z>) -> 
         id: capture.id.clone(),
         at,
         kind: CaptureKind::of(capture),
-        title: title.text,
+        // Nothing but marks: the marks are its words, or the row has none.
+        title: if title.text.is_empty() { line } else { title.text },
         rest: rest.text,
         age: age(capture.created, reading.now, reading.zone, reading.zones),
         from: from_label(&capture.creator, reading.me),
@@ -257,7 +358,7 @@ pub enum Decided {
     /// Became a to-do, an event or a project: something new exists
     /// elsewhere, so there is no Undo.
     Filed(String),
-    /// A suggestion kept.
+    /// A suggestion kept: the card stays up, to be decided like any other.
     Kept,
     /// Put back to resurface later.
     Later { id: CaptureId, label: String, undo: Vec<Write> },
@@ -269,15 +370,30 @@ pub enum Decided {
     Skipped,
 }
 
-/// The toast a decision raises: its words, and the writes that undo it.
+impl Decided {
+    /// Whether the card is finished with, and the deck goes on to the next.
+    pub fn moves_on(&self) -> bool {
+        !matches!(self, Decided::Kept)
+    }
+
+    /// The capture an Undo brings back, for the deck to step back to.
+    pub fn id(&self) -> Option<&CaptureId> {
+        match self {
+            Decided::Later { id, .. } | Decided::Done { id, .. } | Decided::Deleted { id, .. } => Some(id),
+            Decided::Filed(_) | Decided::Kept | Decided::Skipped => None,
+        }
+    }
+}
+
+/// The toast a decision raises: its words, and the writes that undo it. None
+/// for a suggestion kept: the card, still up, says it.
 pub fn toast_for(decided: &Decided) -> Option<(String, Option<&[Write]>)> {
     match decided {
         Decided::Filed(words) => Some((words.clone(), None)),
-        Decided::Kept => Some(("Kept in your inbox".to_string(), None)),
         Decided::Later { label, undo, .. } => Some((label.clone(), Some(undo.as_slice()))),
         Decided::Done { undo, .. } => Some(("Marked done".to_string(), Some(undo.as_slice()))),
         Decided::Deleted { undo, .. } => Some(("Deleted".to_string(), Some(undo.as_slice()))),
-        Decided::Skipped => None,
+        Decided::Kept | Decided::Skipped => None,
     }
 }
 
@@ -294,7 +410,7 @@ pub fn decided(outcome: &Outcome, plan: &Plan, capture: &Capture, today: Date) -
         Outcome::Project { name, .. } => Decided::Filed(format!("New project: {name}")),
         Outcome::Event { event } => Decided::Filed(format!("Event added: {}", event.title)),
         Outcome::Later { response } => Decided::Later {
-            label: format!("Back in {}", fmt_interval(capture.reviewed(*response, today).interval)),
+            label: back_when(capture.reviewed(*response, today).interval),
             id,
             undo: undo(),
         },
@@ -306,24 +422,38 @@ pub fn decided(outcome: &Outcome, plan: &Plan, capture: &Capture, today: Date) -
 
 /// A human-friendly interval ("tomorrow", "3 days", "2 weeks").
 pub fn fmt_interval(days: i64) -> String {
-    if days <= 0 {
-        "today".to_string()
-    } else if days == 1 {
-        "tomorrow".to_string()
-    } else if days < 7 {
-        format!("{days} days")
-    } else if days < 30 {
-        format!("{} weeks", (days + 3) / 7)
-    } else if days < 365 {
-        format!("{} months", (days + 15) / 30)
-    } else {
-        format!("{:.1} years", days as f64 / 365.0)
+    let count = |number: i64, unit: &str| {
+        if number == 1 {
+            format!("1 {unit}")
+        } else {
+            format!("{number} {unit}s")
+        }
+    };
+    match days {
+        ..=0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        2..=6 => count(days, "day"),
+        7..=29 => count((days + 3) / 7, "week"),
+        30..=364 => count((days + 15) / 30, "month"),
+        365 => count(1, "year"),
+        _ => format!("{:.1} years", days as f64 / 365.0),
     }
 }
 
-/// How far through the deck, as a whole percent.
-pub fn progress_percent(at: usize, total: usize) -> u32 {
-    ((at as f64 / total.max(1) as f64) * 100.0).round() as u32
+/// When a capture put off comes back, as the toast says it: "Back tomorrow",
+/// "Back in 3 days".
+pub fn back_when(days: i64) -> String {
+    let interval = fmt_interval(days);
+    if days <= 1 {
+        format!("Back {interval}")
+    } else {
+        format!("Back in {interval}")
+    }
+}
+
+/// How far through the deck, as a whole percent: `done` cards of `total`.
+pub fn progress_percent(done: usize, total: usize) -> u32 {
+    ((done as f64 / total.max(1) as f64) * 100.0).round() as u32
 }
 
 #[cfg(test)]
@@ -348,6 +478,14 @@ mod tests {
         CaptureList::from_captures(captures)
     }
 
+    fn ids(queue: &Queue) -> Vec<&str> {
+        queue.places().iter().map(|place| place.capture.id.0.as_str()).collect()
+    }
+
+    fn rows(queue: &Queue) -> Vec<usize> {
+        queue.waiting().into_iter().map(|(at, _)| at).collect()
+    }
+
     #[test]
     fn the_deck_holds_the_due_captures_oldest_first() {
         let today = day("2026-12-11");
@@ -357,7 +495,8 @@ mod tests {
         suggested.status = Status::Suggested;
         let mut processed = capture("gone", "was done", "2026-12-01T00:00:00Z");
         processed.status = Status::Processed;
-        let queue = Queue::seeded(
+        let mut queue = Queue::default();
+        queue.absorb(
             &list([
                 capture("new", "newer", "2026-12-05T00:00:00Z"),
                 capture("old", "older", "2026-12-02T00:00:00Z"),
@@ -367,8 +506,18 @@ mod tests {
             ]),
             today,
         );
-        let ids: Vec<&str> = queue.items().iter().map(|capture| capture.id.0.as_str()).collect();
-        assert_eq!(ids, ["old", "idea", "new"], "the put-off and the processed are not due");
+        assert_eq!(ids(&queue), ["old", "idea", "new"], "the put-off and the processed are not due");
+    }
+
+    #[test]
+    fn captures_that_arrive_in_batches_are_still_oldest_first() {
+        let today = day("2026-12-11");
+        let mut queue = Queue::default();
+        let mut captures = vec![capture("c", "third", "2026-12-03T00:00:00Z")];
+        queue.absorb(&list(captures.clone()), today);
+        captures.push(capture("a", "first", "2026-12-01T00:00:00Z"));
+        queue.absorb(&list(captures), today);
+        assert_eq!(ids(&queue), ["a", "c"], "nothing is frozen before the captures have loaded");
     }
 
     #[test]
@@ -379,16 +528,107 @@ mod tests {
             capture("b", "second", "2026-12-02T00:00:00Z"),
             capture("c", "third", "2026-12-03T00:00:00Z"),
         ];
-        assert!(queue.absorb(&list(captures.clone()), today));
+        queue.absorb(&list(captures.clone()), today);
+        queue.settle();
         // Another device captures something older than both, and the first is processed here.
         captures.push(capture("a", "arrived from the phone", "2026-12-01T00:00:00Z"));
         captures[0].status = Status::Processed;
-        assert!(queue.absorb(&list(captures.clone()), today));
-        let ids: Vec<&str> = queue.items().iter().map(|capture| capture.id.0.as_str()).collect();
-        assert_eq!(ids, ["b", "c", "a"], "what was on screen keeps its place; the newcomer goes last");
-        assert!(!queue.absorb(&list(captures.clone()), today), "nothing new, nothing changed");
-        let rows: Vec<usize> = queue.open_rows(&list(captures), today).into_iter().map(|(at, _)| at).collect();
-        assert_eq!(rows, [1, 2], "the processed one leaves the list but not the deck's numbering");
+        queue.absorb(&list(captures.clone()), today);
+        assert_eq!(
+            ids(&queue),
+            ["b", "c", "a"],
+            "what was on screen keeps its place; the newcomer goes last"
+        );
+        let before = queue.clone();
+        queue.absorb(&list(captures.clone()), today);
+        assert_eq!(queue, before, "nothing new, nothing changed");
+        assert_eq!(
+            rows(&queue),
+            [1, 2],
+            "the processed one leaves the list but not the deck's numbering"
+        );
+        captures[0].status = Status::Open;
+        captures.retain(|capture| capture.id.0 != "c");
+        queue.absorb(&list(captures), today);
+        assert_eq!(
+            rows(&queue),
+            [0, 2],
+            "one put back returns to its place; one deleted elsewhere is gone"
+        );
+    }
+
+    #[test]
+    fn a_place_has_the_capture_as_it_is_now() {
+        let today = day("2026-12-11");
+        let mut queue = Queue::default();
+        let mut idea = capture("idea", "an idea", "2026-12-03T00:00:00Z");
+        idea.status = Status::Suggested;
+        queue.absorb(&list([idea.clone()]), today);
+        queue.settle();
+        idea.status = Status::Open;
+        queue.absorb(&list([idea.clone()]), today);
+        assert_eq!(queue.places()[0].capture, idea, "kept: no longer a suggestion");
+        assert_eq!(CaptureKind::of(queue.waiting()[0].1), CaptureKind::Thought);
+    }
+
+    fn places(waiting: &[bool]) -> Vec<Place> {
+        waiting
+            .iter()
+            .enumerate()
+            .map(|(at, waiting)| Place {
+                capture: capture(&format!("c{at}"), "words", "2026-12-01T00:00:00Z"),
+                waiting: *waiting,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_deck_opens_at_the_next_capture_still_waiting_and_counts_from_there() {
+        // Two of five were decided the last time the deck was open.
+        let round = Round::open(&places(&[false, false, true, true, true]), 0);
+        assert_eq!(round.card(), Some(2));
+        assert_eq!(round.progress(&places(&[false, false, true, true, true])), (1, 3));
+        let round = round.next(&places(&[false, false, false, true, true]));
+        assert_eq!(round.card(), Some(3));
+        assert_eq!(round.progress(&places(&[false, false, false, true, true])), (2, 3));
+    }
+
+    #[test]
+    fn the_deck_opens_at_the_row_tapped_and_passes_over_what_was_decided_elsewhere() {
+        let round = Round::open(&places(&[true, true, true, true]), 1);
+        assert_eq!(
+            (round.card(), round.progress(&places(&[true, true, true, true]))),
+            (Some(1), (2, 4))
+        );
+        let round = round.next(&places(&[true, false, false, true]));
+        assert_eq!(round.card(), Some(3), "the third was decided on another device");
+        let round = round.next(&places(&[true, false, false, false]));
+        assert_eq!(round.card(), None);
+        assert_eq!(
+            Round::open(&places(&[true, false, false, false]), 0).card(),
+            Some(0),
+            "and again from the top"
+        );
+    }
+
+    #[test]
+    fn a_capture_put_back_elsewhere_counts_when_the_deck_reaches_it() {
+        let round = Round::open(&places(&[true, false]), 0);
+        assert_eq!(round.progress(&places(&[true, false])), (1, 1));
+        let put_back = places(&[false, true]);
+        let round = round.next(&put_back);
+        assert_eq!((round.card(), round.progress(&put_back)), (Some(1), (2, 2)));
+    }
+
+    #[test]
+    fn an_undo_steps_the_deck_back() {
+        let through = Round::open(&places(&[false, true]), 0).next(&places(&[false, false]));
+        assert_eq!(through.card(), None);
+        let back = through.back_to(1);
+        assert_eq!((back.card(), back.progress(&places(&[false, true]))), (Some(1), (1, 1)));
+        // An Undo still on screen from the time before.
+        let earlier = through.back_to(0);
+        assert_eq!((earlier.card(), earlier.progress(&places(&[true, true]))), (Some(0), (1, 2)));
     }
 
     #[test]
@@ -403,11 +643,20 @@ mod tests {
 
     #[test]
     fn marks_are_lifted_out_of_the_words() {
-        let lifted = lift_marks("Return the books #chore @errands, then #chore again");
+        let contexts = ["@errands".to_string()];
+        let lifted = lift_marks("Return the books #chore @Errands, then #chore again", &contexts);
         assert_eq!(lifted.text, "Return the books , then again");
         assert_eq!(lifted.tags, ["chore"]);
+        assert_eq!(lifted.contexts, ["Errands"]);
+        assert_eq!(lift_marks("issue #12 and a@b.com", &contexts).tags, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_person_stays_in_the_sentence() {
+        let contexts = ["@errands".to_string()];
+        let lifted = lift_marks("Ask @casey about the amp @errands", &contexts);
+        assert_eq!(lifted.text, "Ask @casey about the amp");
         assert_eq!(lifted.contexts, ["errands"]);
-        assert_eq!(lift_marks("issue #12 and a@b.com").tags, Vec::<String>::new());
     }
 
     #[test]
@@ -423,11 +672,13 @@ mod tests {
     fn a_row_says_age_and_author() {
         let me = Creator::new("me", "Cody");
         let zone = Zone::utc();
+        let contexts = ["@calls".to_string()];
         let reading = Reading {
             me: &me,
             now: at("2026-10-15T12:00:00Z"),
             zone: &zone,
             zones: &FixedZones,
+            contexts: &contexts,
         };
         let mut mine = capture("m", "Call Sam #phone\nabout the quote @calls", "2026-10-15T09:00:00Z");
         mine.creator = me.clone();
@@ -442,6 +693,8 @@ mod tests {
         assert_eq!(row(0, &mine, &reading).from.as_deref(), Some("from Atlas"));
         mine.creator = Creator::nobody();
         assert_eq!(row(0, &mine, &reading).from, None, "from before creators were written");
+        mine.words = "#idea @calls".into();
+        assert_eq!(row(0, &mine, &reading).title, "#idea @calls", "a row is never blank");
     }
 
     #[test]
@@ -461,6 +714,8 @@ mod tests {
         );
         assert!(toast_for(&Decided::Deleted { id, undo }).is_some_and(|(words, undo)| words == "Deleted" && undo.is_some()));
         assert_eq!(toast_for(&Decided::Skipped), None);
+        assert_eq!(toast_for(&Decided::Kept), None, "the card, still up, says it");
+        assert!(Decided::Skipped.moves_on() && !Decided::Kept.moves_on());
     }
 
     #[test]
@@ -493,9 +748,21 @@ mod tests {
     #[test]
     fn intervals_and_progress_read_plainly() {
         assert_eq!(
-            [0, 1, 3, 14, 60].map(fmt_interval),
-            ["today", "tomorrow", "3 days", "2 weeks", "2 months"].map(String::from)
+            [0, 1, 3, 7, 14, 30, 60, 365, 730].map(fmt_interval),
+            [
+                "today",
+                "tomorrow",
+                "3 days",
+                "1 week",
+                "2 weeks",
+                "1 month",
+                "2 months",
+                "1 year",
+                "2.0 years"
+            ]
+            .map(String::from)
         );
+        assert_eq!([1, 3].map(back_when), ["Back tomorrow", "Back in 3 days"].map(String::from));
         assert_eq!(progress_percent(1, 4), 25);
         assert_eq!(progress_percent(0, 0), 0);
     }

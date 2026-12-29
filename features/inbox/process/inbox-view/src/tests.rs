@@ -6,7 +6,7 @@ use std::sync::Arc;
 use capture::{Capture, CaptureAction, CaptureId, Response, Source, Status};
 use capture_fake::MemoryCaptures;
 use event_fake::MemoryEvents;
-use kit::{Device, Environment, KitProvider};
+use kit::{Device, Environment, KitProvider, loaded::LoadedNow};
 use people::{Creator, Person};
 use process::{Card, Outcome};
 use project_fake::MemoryProjects;
@@ -79,9 +79,11 @@ struct Harness {
     services: InboxServices,
     environment: Environment,
     words: Option<String>,
+    loaded: Loaded,
 }
 
 fn harness(props: Harness) -> Element {
+    use_context_provider(|| LoadedNow(Signal::new(props.loaded)));
     rsx! {
         KitProvider { environment: props.environment.clone(), device: Device::in_memory(),
             if let Some(words) = props.words.clone() {
@@ -94,12 +96,17 @@ fn harness(props: Harness) -> Element {
 }
 
 fn render(fakes: &Fakes, words: Option<&str>) -> String {
+    render_when(Loaded::Ready, fakes, words)
+}
+
+fn render_when(loaded: Loaded, fakes: &Fakes, words: Option<&str>) -> String {
     let mut dom = VirtualDom::new_with_props(
         harness,
         Harness {
             services: fakes.services(),
             environment: Environment::fixed(at(NOW)),
             words: words.map(str::to_string),
+            loaded,
         },
     );
     dom.rebuild_in_place();
@@ -140,6 +147,27 @@ fn the_list_says_so_when_everything_is_put_off() {
     later.resurface_on = Some("2027-01-20".parse().expect("a date"));
     fakes.captures.execute(CaptureAction::Put { capture: later }).expect("put");
     assert!(render(&fakes, None).contains("Inbox clear"));
+}
+
+#[test]
+fn nothing_is_not_said_before_the_first_sync() {
+    let html = render_when(Loaded::Loading, &Fakes::new(), None);
+    assert!(html.contains("Inbox") && html.contains("animate-pulse"), "{html}");
+    assert!(!html.contains("Inbox clear"));
+    let fakes = Fakes::new();
+    fakes.capture("a", "Call the roofer", "2026-12-09T12:00:00Z");
+    let html = render_when(Loaded::Loading, &fakes, None);
+    assert!(
+        html.contains("Call the roofer") && !html.contains("animate-pulse"),
+        "what is here is shown"
+    );
+}
+
+#[test]
+fn a_person_named_in_the_words_stays_in_them() {
+    let fakes = Fakes::new();
+    fakes.capture("a", "Ask @casey about the amp", "2026-12-11T14:07:00Z");
+    assert!(render(&fakes, None).contains("Ask @casey about the amp"));
 }
 
 #[test]
@@ -238,15 +266,51 @@ fn do_it_now_starts_the_clock_and_finishing_stops_it() {
 }
 
 #[test]
+fn done_now_is_done_when_the_clock_went_on_to_something_else() {
+    use timer::Timers as _;
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Reply to Sam", "2026-12-10T10:00:00Z");
+    fakes.capture("c2", "Order strings", "2026-12-10T11:00:00Z");
+    let services = fakes.services();
+    for (id, todo, entry, from) in [("c1", "t1", "e1", NOW), ("c2", "t2", "e2", "2026-12-11T17:20:00Z")] {
+        let outcome = Outcome::DoNow {
+            todo: Todo::new(todo, "One of two", at(NOW)),
+            entry: timer::EntryId(entry.into()),
+            at: at(from),
+        };
+        run::decide(&services, &fakes.card(id), &outcome, today()).expect("decided");
+    }
+    run::follow(
+        &services,
+        &process::Follow::Done {
+            todo: TodoId("t1".into()),
+            at: at("2026-12-11T17:30:00Z"),
+            on: today(),
+        },
+    )
+    .expect("followed");
+    assert_eq!(fakes.todos.get(TodoId("t1".into())).expect("kept").status, todo::Status::Done);
+    assert!(
+        fakes
+            .timers
+            .log()
+            .running()
+            .is_some_and(|entry| entry.on == timer::For::Todo("t2".into())),
+        "the other clock runs on"
+    );
+}
+
+#[test]
 fn an_event_outcome_adds_to_the_calendar() {
     let fakes = Fakes::new();
-    fakes.capture("c1", "Dentist on Tuesday at 10", "2026-12-10T10:00:00Z");
-    let form = shape::EventForm::new("Dentist", today(), 9 * 60);
+    let capture = fakes.capture("c1", "Dentist tomorrow\nbring the card", "2026-12-10T10:00:00Z");
     let environment = Environment::fixed(at(NOW));
+    let form = shape::EventForm::new(&shape::reading(&capture, &environment, &[]), environment.zoned_now().local());
     let event = form.event("e1", &time::Zone::utc(), &environment).expect("an event");
     run::decide(&fakes.services(), &fakes.card("c1"), &Outcome::Event { event }, today()).expect("decided");
     use event::Events as _;
-    assert!(fakes.events.get(event::EventId("e1".into())).is_some());
+    let made = fakes.events.get(event::EventId("e1".into())).expect("in the calendar");
+    assert_eq!((made.title.as_str(), made.notes.as_str()), ("Dentist", "bring the card"));
 }
 
 #[test]
@@ -284,6 +348,32 @@ fn later_done_and_delete_come_back_with_undo() {
             "{check}: back exactly as it was"
         );
     }
+}
+
+#[test]
+fn a_decision_on_words_never_stored_is_undone_into_the_inbox() {
+    for outcome in [Outcome::Later { response: Response::Good }, Outcome::Done, Outcome::Delete] {
+        let fakes = Fakes::new();
+        let services = fakes.services();
+        let fresh = Capture::new("n1", "Idea for the intro", Source::Ui, at(NOW), Creator::new("me", "Cody"));
+        let card = Card {
+            capture: fresh.clone(),
+            stored: false,
+        };
+        run::decide(&services, &card, &outcome, today()).expect("decided");
+        run::undo(&services, &run::file_open(&fresh)).expect("undone");
+        assert_eq!(fakes.captures.get(CaptureId("n1".into())), Some(fresh), "{outcome:?}");
+    }
+}
+
+#[test]
+fn one_decided_elsewhere_says_so_in_words() {
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Buy flour", "2026-12-10T10:00:00Z");
+    let up = fakes.card("c1");
+    run::decide(&fakes.services(), &up, &Outcome::Done, today()).expect("on the other device");
+    let refused = run::decide(&fakes.services(), &up, &Outcome::Done, today());
+    assert_eq!(refused, Err("This one was already dealt with.".into()));
 }
 
 #[test]

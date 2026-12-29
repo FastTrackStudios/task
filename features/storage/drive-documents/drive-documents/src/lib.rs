@@ -289,19 +289,23 @@ impl DriveDocuments {
         }
     }
 
-    /// Wait until this device's copy of every document opened so far is read
-    /// and, when there is a node to ask, the node has answered for each: what
-    /// a command-line run does before it reads. `false` if `timeout` passed
-    /// first (offline, say): what is here is this device's copy.
+    /// Whether this device's copy of every document opened so far is read and
+    /// the node has answered for each, as of now: until then a document that
+    /// looks empty may only not have arrived.
+    pub fn synced(&self) -> bool {
+        let kept = lock(&self.shared.kept);
+        kept.opened.keys().all(|name| {
+            let id = self.id(name);
+            self.shared.drive.is_restored(&id) && self.shared.drive.is_synced(&id)
+        })
+    }
+
+    /// Wait for [`DriveDocuments::synced`]: what a command-line run does before it
+    /// reads. `false` if `timeout` passed first (offline, say): what is here
+    /// is this device's copy.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_synced(&self, timeout: Duration) -> bool {
-        until(timeout, || {
-            let kept = lock(&self.shared.kept);
-            kept.opened.keys().all(|name| {
-                let id = self.id(name);
-                self.shared.drive.is_restored(&id) && self.shared.drive.is_synced(&id)
-            })
-        })
+        until(timeout, || self.synced())
     }
 
     /// Wait until the node has every change made here to every document

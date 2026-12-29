@@ -3,12 +3,12 @@
 //! `Write` into a service call, so it is the same for the deck, the card
 //! and process-now.
 
-use capture::CapturesRef;
+use capture::{Capture, CaptureAction, CaptureError, CapturesRef};
 use event::EventsRef;
 use people::Creator;
-use process::{Failed, Sink, Write, WriteError, carry_out};
+use process::{Failed, Follow, ProcessError, Sink, Write, WriteError, carry_out};
 use project::ProjectsRef;
-use timer::TimersRef;
+use timer::{For, TimerAction, TimersRef};
 use todo::TodosRef;
 
 /// The services the inbox writes to and reads from, handed in by the app.
@@ -63,33 +63,84 @@ impl InboxServices {
     }
 }
 
-/// An error as the words a person reads: the contract's own message.
+/// What to say when the capture was decided somewhere else since the card
+/// came up (another device, an assistant): the contract's own words name its
+/// id, which says nothing to a person.
+const ALREADY: &str = "This one was already dealt with.";
+
+fn already(why: &CaptureError) -> bool {
+    matches!(
+        why,
+        CaptureError::NoSuchCapture { .. } | CaptureError::NotWaiting { .. } | CaptureError::NotSuggested { .. }
+    )
+}
+
+/// An error as the words a person reads: the contract's own message, except
+/// for a capture that is no longer waiting.
 pub fn words_for(failed: &Failed) -> String {
-    failed.why.to_string()
+    match &failed.why {
+        WriteError::Capture(why) if already(why) => ALREADY.to_string(),
+        why => why.to_string(),
+    }
 }
 
 /// Carry out one outcome on a card: plan it (the capture's own change last),
-/// write it, and say what was decided. An error is the contract's own words;
-/// the capture stays in the inbox, open, when any write is refused.
+/// write it, and say what was decided. The capture stays in the inbox, open,
+/// when any write is refused, and the error is in words.
 pub fn decide(
     services: &InboxServices,
     card: &process::Card,
     outcome: &process::Outcome,
     today: time::Date,
 ) -> Result<crate::deck::Decided, String> {
-    let plan = process::plan(card, outcome, today).map_err(|why| why.to_string())?;
+    let plan = process::plan(card, outcome, today).map_err(|why| match &why {
+        ProcessError::Capture(refused) if already(refused) => ALREADY.to_string(),
+        _ => why.to_string(),
+    })?;
     services.run(&plan.writes).map_err(|failed| words_for(&failed))?;
     Ok(crate::deck::decided(outcome, &plan, &card.capture, today))
 }
 
 /// Stop the clock of a to-do done now, and complete it or leave it open.
-pub fn follow(services: &InboxServices, how: &process::Follow) -> Result<(), String> {
-    services.run(&process::follow(how).writes).map_err(|failed| words_for(&failed))
+/// The clock is only stopped when it is still this to-do's: stopped or
+/// switched on another device meanwhile, there is nothing here to stop, and
+/// the to-do is completed all the same.
+pub fn follow(services: &InboxServices, how: &Follow) -> Result<(), String> {
+    use timer::Timers as _;
+    let (Follow::Pause { todo, .. } | Follow::Done { todo, .. }) = how;
+    let clock_is_its_own = services
+        .timers
+        .log()
+        .running()
+        .is_some_and(|entry| entry.on == For::Todo(todo.0.clone()));
+    let writes: Vec<Write> = process::follow(how)
+        .writes
+        .into_iter()
+        .filter(|write| {
+            clock_is_its_own
+                || !matches!(
+                    write,
+                    Write::Timer {
+                        action: TimerAction::Stop { .. }
+                    }
+                )
+        })
+        .collect();
+    services.run(&writes).map_err(|failed| words_for(&failed))
 }
 
 /// Take a decision back: write the capture as it was.
 pub fn undo(services: &InboxServices, writes: &[Write]) -> Result<(), String> {
     services.run(writes).map_err(|failed| words_for(&failed))
+}
+
+/// The writes that take back a decision on words that were never in the
+/// inbox (process now): they are filed there, open, as they were typed, so
+/// however the decision went nothing is lost.
+pub fn file_open(capture: &Capture) -> Vec<Write> {
+    vec![Write::Capture {
+        action: CaptureAction::Put { capture: capture.clone() },
+    }]
 }
 
 /// Close a card with nothing decided: an unstored capture is filed, open.

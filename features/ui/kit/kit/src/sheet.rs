@@ -35,7 +35,13 @@ pub fn BottomSheet(open: bool, on_close: EventHandler<()>, title: String, childr
             onclick: move |_| on_close.call(()),
         }
         div {
-            class: "fixed inset-x-0 bottom-0 z-50 flex max-h-[88vh] flex-col overflow-hidden rounded-t-[30px] bg-popover text-foreground shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:hidden",
+            class: "fixed inset-x-0 z-50 flex flex-col overflow-hidden rounded-t-[30px] bg-popover text-foreground shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:hidden",
+            // Above the keyboard, and no taller than what is left over it
+            // (the shell's page script keeps both).
+            style: "bottom: var(--kb, 0px); max-height: calc(var(--vv-h, 100dvh) * 0.88);",
+            role: "dialog",
+            aria_modal: "true",
+            aria_label: "{title}",
             tabindex: "-1",
             // `autofocus` only fires on initial page load, not when the
             // sheet is inserted dynamically — focus on mount so Escape

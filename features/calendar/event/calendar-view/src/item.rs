@@ -7,6 +7,7 @@
 //! an id is a plain string end to end, and no conversion can refuse it.
 
 use event::{Color, Shown};
+use kit::Environment;
 use time::{Date, DateTime, Duration, Instant, TimeOfDay, When, Zone, Zones};
 use todo::Todo;
 
@@ -20,6 +21,12 @@ pub struct Moment {
 impl Moment {
     pub fn new(date: Date, minute: u16) -> Moment {
         Moment { date, minute }
+    }
+
+    /// What the person's own clock says now.
+    pub fn now(environment: &Environment) -> Moment {
+        let local = environment.zoned_now().local();
+        Moment::new(local.date, u16::try_from(local.time.seconds_since_midnight() / 60).unwrap_or(0))
     }
 
     /// `minutes` later (or earlier, negative), across midnights.
@@ -70,9 +77,24 @@ pub struct Item {
     pub end: Moment,
 }
 
+/// The key of the event being written and not saved yet ([`draft`]).
+pub const DRAFT: &str = "calendar:draft";
+
 impl Item {
     pub fn is_read_only(&self) -> bool {
         matches!(self.source, Source::App { .. })
+    }
+
+    /// The event being written: drawn where it will be, and nothing else can
+    /// be done to it until it is saved.
+    pub fn is_draft(&self) -> bool {
+        self.key == DRAFT
+    }
+
+    /// Whether it is drawn as a bar over whole days, not as a block in one:
+    /// all day, or a day long and longer.
+    pub fn is_bar(&self) -> bool {
+        self.all_day || self.minutes() >= 24 * 60
     }
 
     pub fn is_recurring(&self) -> bool {
@@ -98,7 +120,8 @@ impl Item {
     }
 }
 
-fn local(at: Instant, zone: &Zone, zones: &impl Zones) -> Option<Moment> {
+/// What the clock on the wall of `zone` says at `at`, to the minute.
+pub(crate) fn local(at: Instant, zone: &Zone, zones: &impl Zones) -> Option<Moment> {
     let zoned = zones.zoned(zone, at)?;
     let time = zoned.local().time;
     Some(Moment::new(zoned.date(), u16::try_from(time.seconds_since_midnight() / 60).ok()?))
@@ -130,6 +153,24 @@ pub fn from_shown(shown: &Shown, zone: &Zone, zones: &impl Zones) -> Option<Item
         title: shown.event.title.clone(),
         color: shown.event.color,
         source,
+        all_day,
+        start,
+        end,
+    })
+}
+
+/// The event being written, as an item, so its place stays marked while its
+/// name is typed.
+pub fn draft(when: &When, zone: &Zone, zones: &impl Zones) -> Option<Item> {
+    let (all_day, start, end) = when_moments(when, zone, zones)?;
+    Some(Item {
+        key: DRAFT.to_string(),
+        title: "New event".to_string(),
+        color: Color::default(),
+        source: Source::Event {
+            series: None,
+            occurrence: None,
+        },
         all_day,
         start,
         end,

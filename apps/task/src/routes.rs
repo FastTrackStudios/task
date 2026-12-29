@@ -7,18 +7,20 @@ use capture::{CaptureList, Captures as _};
 use dioxus::prelude::*;
 use inbox_view::InboxView;
 use kit::{
-    environment::use_environment,
+    environment::{use_environment, use_minute},
     signals::{set_if_changed, use_feed},
+    toast::use_toasts,
 };
-use shell::{Account, Place, Running, SettingsView, Shell};
-use timer::{TimerLog, Timers as _};
+use reminder::{ReminderAction, ReminderId, ReminderList, Reminders as _};
+use shell::{Account, Place, Running, SettingsView, Shell, nudges::Nudges};
+use timer::{TimerAction, TimerLog, Timers as _};
 use timer_view::{TimerServices, TimerView};
 use today_view::{TodayServices, TodayView};
-use todo::{TodoId, Todos as _};
+use todo::TodoId;
 use todo_view::{TodoDetail, TodoServices, TodoView};
 
 use crate::{
-    items, platform,
+    items, nudges, platform,
     state::{self, Composing, Connected, Controller, org_of},
 };
 
@@ -84,9 +86,12 @@ fn connected() -> Connected {
 /// frame, so every screen starts again on the new services.
 #[component]
 fn Frame() -> Element {
-    let connected = connected();
+    // In a list, because a key counts only there: on a lone component it is
+    // ignored, and the screens would stay on the old connection's services.
     rsx! {
-        FrameFor { key: "{connected.generation}", connected }
+        for connected in [connected()] {
+            FrameFor { key: "{connected.generation}", connected }
+        }
     }
 }
 
@@ -96,37 +101,79 @@ fn FrameFor(connected: Connected) -> Element {
     let navigator = use_navigator();
     let route = use_route::<Route>();
     let environment = use_environment();
-    let composing = use_signal(|| false);
+    let mut composing = use_signal(|| false);
     use_context_provider(|| Composing(composing));
-    let mut waiting = use_signal(|| 0usize);
-    let mut running = use_signal(|| None::<Running>);
+    let minute = use_minute();
+    let mut captures = use_signal(CaptureList::default);
+    let mut timers = use_signal(TimerLog::default);
+    let mut reminders = use_signal(ReminderList::default);
 
-    let captures = connected.services.captures.clone();
-    let today_of = environment.clone();
-    use_feed(
-        move || captures.changes(),
-        move |list: CaptureList| set_if_changed(&mut waiting, list.due_queue(today_of.today()).len()),
-    );
-    let timers = connected.services.timers.clone();
-    use_feed(
-        move || timers.changes(),
-        move |log: TimerLog| {
-            set_if_changed(
-                &mut running,
-                log.running().map(|entry| Running {
-                    what: if entry.description.is_empty() {
-                        "Working".to_string()
-                    } else {
-                        entry.description
-                    },
-                    started: entry.start,
-                }),
-            );
-        },
-    );
+    let source = connected.services.captures.clone();
+    use_feed(move || source.changes(), move |list: CaptureList| captures.set(list));
+    let source = connected.services.timers.clone();
+    use_feed(move || source.changes(), move |log: TimerLog| timers.set(log));
+    let source = connected.services.reminders.clone();
+    use_feed(move || source.changes(), move |list: ReminderList| reminders.set(list));
+
+    // Each is a memo, so the frame redraws when its own answer changes and
+    // not for every keystroke in a capture; the minute is read because a
+    // snoozed capture comes due, and a meeting begins, with no change to
+    // any document.
+    let clock = environment.clone();
+    let waiting = use_memo(move || {
+        let _ = minute();
+        captures.read().due_queue(clock.today()).len()
+    });
+    let running = use_memo(move || {
+        timers.read().running().map(|entry| Running {
+            what: if entry.description.is_empty() {
+                "Working".to_string()
+            } else {
+                entry.description
+            },
+            started: entry.start,
+        })
+    });
+    let clock = environment.clone();
+    let lines = use_memo(move || {
+        let _ = minute();
+        nudges::nudges(&reminders.read(), &captures.read(), &timers.read(), clock.now(), clock.today())
+    });
+
+    let start = {
+        let (services, environment) = (connected.services.clone(), environment.clone());
+        let mut toasts = use_toasts();
+        move |words: String| {
+            let action = shell::composer::timer_for(&words, &environment.new_id(), environment.now());
+            if let Err(why) = services.timers.execute(action) {
+                toasts.show("Could not start a timer", Some(&why.to_string()), None);
+            }
+        }
+    };
+    let stop = {
+        let (services, environment) = (connected.services.clone(), environment.clone());
+        move |()| {
+            let _ = services.timers.execute(TimerAction::Stop { at: environment.now() });
+        }
+    };
+    let put_away = {
+        let (reminders, environment) = (connected.services.reminders.clone(), environment.clone());
+        use_callback(move |id: String| {
+            let (id, at) = (ReminderId(id), environment.now());
+            let _ = reminders.execute(ReminderAction::Dismiss { id, at });
+        })
+    };
+    let open = {
+        let reminders = connected.services.reminders.clone();
+        move |id: String| {
+            if let Some(reminder) = reminders.get(ReminderId(id.clone())) {
+                navigator.push(nudges::opens(&reminder));
+            }
+            put_away.call(id);
+        }
+    };
 
     let online = controller.status.read().online;
-    let mut composing = composing;
     rsx! {
         Shell {
             current: place_of(&route),
@@ -137,10 +184,19 @@ fn FrameFor(connected: Connected) -> Element {
                 navigator.push(route_of(place));
             },
             on_capture: move |()| composing.set(true),
+            on_start_timer: start,
+            on_stop_timer: stop,
             Outlet::<Route> {}
         }
+        Nudges { nudges: lines(), on_open: open, on_dismiss: move |id| put_away.call(id) }
         if composing() {
-            shell::Composer { services: connected.inbox(), on_close: move |()| composing.set(false) }
+            shell::Composer {
+                services: connected.inbox(),
+                on_timer: move |()| {
+                    navigator.push(Route::TimerPage {});
+                },
+                on_close: move |()| composing.set(false),
+            }
         }
     }
 }
@@ -157,6 +213,12 @@ fn TodayPage() -> Element {
             },
             on_open: move |id: String| {
                 navigator.push(Route::TodoPage { id });
+            },
+            on_open_calendar: move |()| {
+                navigator.push(Route::CalendarPage {});
+            },
+            on_open_timer: move |()| {
+                navigator.push(Route::TimerPage {});
             },
         }
     }
@@ -189,31 +251,41 @@ fn todo_services(connected: &Connected) -> TodoServices {
 
 #[component]
 fn TodosPage() -> Element {
+    let navigator = use_navigator();
     rsx! {
-        TodoView { services: todo_services(&connected()) }
+        TodoView {
+            services: todo_services(&connected()),
+            on_open: move |id: TodoId| {
+                navigator.push(Route::TodoPage { id: id.0 });
+            },
+        }
     }
 }
 
 #[component]
 fn TodoPage(id: String) -> Element {
     let navigator = use_navigator();
-    let connected = connected();
-    match connected.services.todos.get(TodoId(id)) {
-        Some(todo) => rsx! {
+    rsx! {
+        // In a list for its key, like the frame: another to-do is another
+        // page, with nothing left of the last one's fields.
+        for id in [id] {
             TodoDetail {
-                services: todo_services(&connected),
-                todo,
+                key: "{id}",
+                services: todo_services(&connected()),
+                id: TodoId(id),
+                // Back to where it was opened from: Today, a parent, the list.
                 on_close: move |()| {
-                    navigator.push(Route::TodosPage {});
+                    if navigator.can_go_back() {
+                        navigator.go_back();
+                    } else {
+                        navigator.replace(Route::TodosPage {});
+                    }
+                },
+                on_open: move |id: TodoId| {
+                    navigator.push(Route::TodoPage { id: id.0 });
                 },
             }
-        },
-        None => rsx! {
-            div { class: "mx-auto flex max-w-2xl flex-col gap-3 px-4 pt-5",
-                p { class: "text-muted-foreground", "That to-do is gone." }
-                Link { to: Route::TodosPage {}, "Back to the to-dos" }
-            }
-        },
+        }
     }
 }
 

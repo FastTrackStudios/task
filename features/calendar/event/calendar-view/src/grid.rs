@@ -12,6 +12,12 @@ pub fn week_start(day: Date) -> Date {
     day.plus_days(-back).unwrap_or(day)
 }
 
+/// The seven days of the week `anchor` is in.
+pub fn week_of(anchor: Date) -> Vec<Date> {
+    let first = week_start(anchor);
+    (0..7).filter_map(|offset| first.plus_days(offset)).collect()
+}
+
 /// The weeks a month view shows, each as its first day: from the Monday on
 /// or before the 1st until the week holding the last day.
 pub fn month_weeks(anchor: Date) -> Vec<Date> {
@@ -82,6 +88,15 @@ pub fn chips(first: Date, len: u8, items: &[Item]) -> Vec<Chip> {
     out
 }
 
+/// How many bars over each of `len` days are left out when only the first
+/// `rows` tracks are drawn: what "+2 more" counts.
+pub fn left_out(bars: &[Chip], rows: u8, len: u8) -> Vec<usize> {
+    let covers = |bar: &Chip, col: u8| (bar.start_col..bar.start_col + bar.span).contains(&col);
+    (0..len)
+        .map(|col| bars.iter().filter(|bar| bar.track >= rows && covers(bar, col)).count())
+        .collect()
+}
+
 /// A timed item as a block in a day's column.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
@@ -97,9 +112,10 @@ pub struct Block {
 pub const MIN_BLOCK: u16 = 15;
 
 /// Lay the timed items of one day out in columns: those that overlap share
-/// the width, those that only touch do not.
+/// the width, those that only touch do not. One of a day or longer is a bar
+/// over the days ([`chips`]), not a block that fills them.
 pub fn blocks(day: Date, items: &[Item]) -> Vec<Block> {
-    let mut hits: Vec<&Item> = items.iter().filter(|item| !item.all_day && item.on(day)).collect();
+    let mut hits: Vec<&Item> = items.iter().filter(|item| !item.is_bar() && item.on(day)).collect();
     hits.sort_by(|a, b| {
         a.start
             .cmp(&b.start)
@@ -176,6 +192,7 @@ pub const MIN_FREE: u16 = 15;
 /// One day as the planner reads it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DayPlan {
+    /// The keys of what takes the whole day.
     pub all_day: Vec<String>,
     pub timeline: Vec<Slot>,
     /// Minutes of items, overlaps counted once.
@@ -199,8 +216,8 @@ pub fn plan_day(day: Date, now: Option<u16>, items: &[Item]) -> DayPlan {
     let mut timeline = Vec::new();
     let mut spans: Vec<(u16, u16)> = Vec::new();
     for item in items.iter().filter(|item| item.on(day)) {
-        if item.all_day {
-            plan.all_day.push(item.title.clone());
+        if item.is_bar() {
+            plan.all_day.push(item.key.clone());
             continue;
         }
         let start = if item.start.date < day { 0 } else { item.start.minute };
@@ -341,6 +358,32 @@ mod tests {
         );
         let track = |key: &str| out.iter().find(|chip| chip.key == key).map(|chip| chip.track);
         assert_eq!((track("a"), track("b"), track("c")), (Some(0), Some(1), Some(0)));
+    }
+
+    #[test]
+    fn what_does_not_fit_is_counted_on_each_day_it_is_on() {
+        let bars = chips(
+            day("2026-12-07"),
+            7,
+            &[
+                spanning("a", "2026-12-07", 7),
+                spanning("b", "2026-12-08", 3),
+                spanning("c", "2026-12-08", 1),
+                spanning("d", "2026-12-09", 1),
+            ],
+        );
+        assert_eq!(left_out(&bars, 2, 7), [0, 1, 1, 0, 0, 0, 0]);
+        assert_eq!(left_out(&bars, 3, 7), [0; 7]);
+    }
+
+    #[test]
+    fn something_a_day_long_is_a_bar_and_not_a_block_that_fills_the_day() {
+        let mut flight = timed("flight", "2026-12-11", 600, 0);
+        flight.end = flight.start.plus_minutes(24 * 60);
+        assert!(blocks(day("2026-12-11"), std::slice::from_ref(&flight)).is_empty());
+        assert_eq!(chips(day("2026-12-07"), 7, std::slice::from_ref(&flight)).len(), 1);
+        let plan = plan_day(day("2026-12-11"), None, &[flight]);
+        assert_eq!((plan.all_day, plan.planned), (vec!["flight".to_string()], 0));
     }
 
     #[test]

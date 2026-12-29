@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use inbox_view::InboxServices;
+use kit::{loaded::Loaded, signals::set_if_changed};
 use people::Creator;
 use sign_in::{Attempt, Pick, Refreshed, Session, Tokens, pick_org, sync_url};
 use task_assembly::{Live, Options, Services};
@@ -23,8 +24,16 @@ use crate::{
 
 /// How long before an access token runs out it is refreshed.
 const MARGIN: i64 = 120;
-/// How often the connection and the token are looked at.
+/// How often the token is looked at.
 const TICK: Duration = Duration::from_secs(3);
+/// How long a new connection has to answer before the app says it is offline.
+const ANSWER: Duration = Duration::from_secs(5);
+/// How long a new connection has to read its copies before an empty list is
+/// taken for an empty list.
+const READ: Duration = Duration::from_secs(4);
+/// How often the connection is looked at while it is new, and after.
+const LOOK: Duration = Duration::from_millis(250);
+const LOOK_LATER: Duration = Duration::from_secs(1);
 /// How long to leave the issuer alone after it could not be reached.
 const BACK_OFF: i64 = 30;
 
@@ -116,12 +125,64 @@ impl Connected {
 pub struct Status {
     /// The orgs the node says the person is in.
     pub orgs: Vec<String>,
-    /// Whether the node is reachable now; `None` with no node.
+    /// Whether the node is reachable now; `None` with no node, and while a
+    /// new connection has not had its first answer (`connecting`).
     pub online: Option<bool>,
+    /// The node was only just called: too early to say it is out of reach.
+    pub connecting: bool,
+    /// The sign-in ran out by itself, and nobody has signed in since.
+    pub sign_in_ended: bool,
     /// A sign-in is waiting for the browser.
     pub busy: bool,
     /// How the last attempt went, when it did not go well.
     pub message: Option<String>,
+}
+
+/// What one look at a connection finds, and what that amounts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Look {
+    /// It is open now.
+    online: bool,
+    /// It has been open since it was made.
+    answered: bool,
+    /// Every copy on this device is read, and the node answered for each.
+    synced: bool,
+    /// How long it has been looked at, leaving out while the device slept.
+    age: Duration,
+}
+
+impl Look {
+    /// Look at `live`, which had `answered` or not at the look before.
+    fn at(live: &Live, answered: bool, age: Duration) -> Look {
+        let online = live.online();
+        // With no time to wait it only asks.
+        #[cfg(not(target_arch = "wasm32"))]
+        let synced = live.wait_synced(Duration::ZERO);
+        // A page has nothing to ask that with: what the node sends when it
+        // answers is there by the next look.
+        #[cfg(target_arch = "wasm32")]
+        let synced = answered && online;
+        Look {
+            online,
+            answered: answered || online,
+            synced,
+            age,
+        }
+    }
+
+    /// Whether the node is reachable, once that can be said.
+    fn online(self) -> Option<bool> {
+        (self.answered || self.age >= ANSWER).then_some(self.online)
+    }
+
+    /// Whether an empty screen means there is nothing.
+    fn loaded(self) -> Loaded {
+        if self.synced || self.age >= READ {
+            Loaded::Ready
+        } else {
+            Loaded::Loading
+        }
+    }
 }
 
 /// The app's state, in signals every screen can read.
@@ -130,6 +191,9 @@ pub struct Controller {
     pub connected: Signal<Connected>,
     pub session: Signal<Session>,
     pub status: Signal<Status>,
+    /// Whether this device has the person's things yet, for the screens
+    /// (`kit::loaded::LoadedNow`). With no node it has: what is here is all.
+    pub loaded: Signal<Loaded>,
 }
 
 /// Whether the capture surface is open: set by the capture button and by the
@@ -140,14 +204,15 @@ pub struct Composing(pub Signal<bool>);
 impl Controller {
     /// In a component: signals that live as long as it does.
     pub fn new(session: Session, connected: Connected) -> Controller {
-        let online = connected.live.as_ref().map(|live| live.online());
+        let connecting = connected.live.is_some();
         Controller {
             connected: Signal::new(connected),
             session: Signal::new(session),
             status: Signal::new(Status {
-                online,
+                connecting,
                 ..Status::default()
             }),
+            loaded: Signal::new(if connecting { Loaded::Loading } else { Loaded::Ready }),
         }
     }
 
@@ -155,6 +220,14 @@ impl Controller {
     fn install(mut self, session: Session) {
         platform::save_session(&session);
         let next = Connected::open(&session, self.connected.peek().generation + 1);
+        // Before the screens start again on it: what was said of the last
+        // connection is not true of this one.
+        self.loaded.set(Loaded::Loading);
+        self.tell(|status| {
+            status.online = None;
+            status.connecting = true;
+            status.sign_in_ended = false;
+        });
         self.connected.set(next);
         self.session.set(session);
     }
@@ -277,17 +350,50 @@ impl Controller {
         }
     }
 
-    /// For as long as the app runs: say whether the node is reachable, and
-    /// refresh the access token before it runs out.
+    /// For as long as the app runs: say how the connection stands, and
+    /// whether this device has its things yet.
+    pub async fn watch(mut self) {
+        let mut watched = None;
+        let mut answered = false;
+        let mut age = Duration::ZERO;
+        loop {
+            let Connected { live, generation, .. } = self.connected.peek().clone();
+            if watched != Some(generation) {
+                watched = Some(generation);
+                answered = false;
+                age = Duration::ZERO;
+            }
+            let (online, loaded) = match &live {
+                None => (None, Loaded::Ready),
+                Some(live) => {
+                    let look = Look::at(live, answered, age);
+                    answered = look.answered;
+                    (look.online(), look.loaded())
+                }
+            };
+            let connecting = live.is_some() && online.is_none();
+            let said = (self.status.peek().online, self.status.peek().connecting);
+            if said != (online, connecting) {
+                self.tell(|status| {
+                    status.online = online;
+                    status.connecting = connecting;
+                });
+            }
+            set_if_changed(&mut self.loaded, loaded);
+            let settled = !connecting && loaded == Loaded::Ready;
+            let pause = if settled { LOOK_LATER } else { LOOK };
+            futures_timer::Delay::new(pause).await;
+            age += pause;
+        }
+    }
+
+    /// For as long as the app runs: refresh the access token before it runs
+    /// out.
     pub async fn keep_fresh(mut self) {
         self.refresh_orgs().await;
         let mut quiet_until = 0;
         loop {
             futures_timer::Delay::new(TICK).await;
-            let online = self.connected.peek().live.as_ref().map(|live| live.online());
-            if self.status.peek().online != online {
-                self.status.write().online = online;
-            }
             let now = platform::unix_seconds();
             let session = self.session.peek().clone();
             let Some(tokens) = &session.tokens else { continue };
@@ -319,6 +425,39 @@ impl Controller {
     /// The issuer ended the sign-in: say so, and go on working offline.
     fn end_sign_in(self) {
         self.sign_out();
-        self.tell(|status| status.message = Some("Your sign-in ended. Sign in again to keep syncing.".to_string()));
+        self.tell(|status| {
+            status.sign_in_ended = true;
+            status.message = Some("Your sign-in ended. Sign in again to keep syncing.".to_string());
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(online: bool, answered: bool, synced: bool, seconds: u64) -> Look {
+        Look {
+            online,
+            answered,
+            synced,
+            age: Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn a_new_connection_is_not_offline_until_it_had_its_time() {
+        assert_eq!(look(false, false, false, 0).online(), None);
+        assert_eq!(look(false, false, false, 4).online(), None);
+        assert_eq!(look(false, false, false, 5).online(), Some(false));
+        assert_eq!(look(true, true, false, 0).online(), Some(true));
+        assert_eq!(look(false, true, true, 1).online(), Some(false), "it was there, and went");
+    }
+
+    #[test]
+    fn an_empty_screen_is_believed_once_the_copies_are_read_or_time_is_up() {
+        assert_eq!(look(true, true, false, 1).loaded(), Loaded::Loading);
+        assert_eq!(look(true, true, true, 1).loaded(), Loaded::Ready);
+        assert_eq!(look(false, false, false, 4).loaded(), Loaded::Ready);
     }
 }

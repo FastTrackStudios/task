@@ -1,38 +1,62 @@
-//! The to-do screens: the grouped list, the board (kanban), the quick-add
-//! line with its live preview, and one to-do in full.
+//! The to-do screens: the list by section, the board (kanban), the add line
+//! with its live preview, and one to-do in full.
 //!
-//! Ported from old Task's `tasks.rs`, `task_board.rs`, `kanban.rs`,
-//! `task_detail.rs` and `task_sort.rs` (PARITY `ui.todo.*`). The meaning of
-//! every gesture (what a drop on a column does, what a key does, what the
-//! chips hold back) is a pure function in [`board`]; this file only draws
-//! and sends. "In progress" is a running timer, never a status.
+//! Ported from old Task's `tasks.rs`, `tasks_app.rs`, `list.rs`, `row.rs`,
+//! `kanban.rs`, `quick_add.rs` and `task_detail.rs` (PARITY `ui.todo.*`). The
+//! meaning of every gesture (what a drop on a column does, what a key does,
+//! what the chips hold back, what an Undo puts back) is a pure function in
+//! [`board`], and what is drawn is one in [`rows`]; the rest only draws and
+//! sends. "In progress" is a running timer, never a status.
+//!
+//! - **The screen** ([`TodoView`], here) holds the stores as last heard
+//!   outside reactive state, and the signals: what is drawn, the filters, the
+//!   layout, the folds, the menu that is open.
+//! - **Every change to a to-do goes one way**: a row, a card, a key or the
+//!   menu asks for an [`board::Act`], [`board::moves`] says what that is, and
+//!   the screen sends it, with an Undo where something was taken away.
+//! - **What a device remembers** of all this is [`remember`]'s.
 //!
 //! **Handed in:** [`TodoServices`], and `kit::KitProvider` above it.
-//! **The session lives outside reactive state** (the lists, in a hook); the
-//! signals are the things drawn: what the list shows, the open to-do, the
-//! chips.
 
+mod add;
 pub mod board;
 pub mod detail;
+mod header;
+mod kanban;
+mod keys;
+mod list;
+mod menu;
+mod panel;
+pub mod remember;
 pub mod rows;
 
 use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
 use kit::{
-    environment::{Environment, use_environment},
+    device::use_device,
+    environment::{Environment, use_environment, use_minute},
+    loaded::{Loaded, use_loaded},
     signals::{same_handle, set_if_changed, use_feed},
-    toast::use_toasts,
+    states::{EmptyState, LoadingState},
+    toast::{Toasts, Undo, use_toasts},
 };
-use lucide_dioxus::{Check, ChevronLeft, ChevronRight, Circle, Plus, Timer as TimerIcon};
 use people::Creator;
-use project::{ProjectId, ProjectsRef};
-use timer::{EntryId, For, TimerAction, TimerLog, TimersRef};
-use todo::{Todo, TodoAction, TodoId, TodoList, TodosRef};
+use project::{App, ProjectAction, ProjectId, Projects as _, ProjectsRef};
+use time::Date;
+use timer::{EntryId, For, TimerAction, Timers as _, TimersRef};
+use todo::{TodoAction, TodoId, Todos as _, TodosRef};
 
-use board::{Column, Filters, Here, Keyed, Move, Press, apply_key, drop_on, key_for, priority_pill, toast_for, undo_for};
+pub use add::preview_chips;
+use add::{QuickAdd, unknown_project};
+use board::{Act, Filters, Here, Move, key_for, landing, moves, toast_for, way_back};
 pub use detail::TodoDetail;
-use rows::{RowData, Shown, shown};
+use header::{ActiveFilters, DisplayPanel, FilterPanel, Header, HeaderPanel};
+use kanban::Board;
+use keys::{Listen, Pressed, Shortcuts};
+use list::{Hands, HeldBack, Nothing, SectionView};
+use menu::{MenuAt, Page, RowMenu};
+use rows::{Kind, Shown, Stores, shown};
 
 /// What the to-do screens read and write, handed in by the app.
 #[derive(Clone)]
@@ -61,50 +85,45 @@ pub enum Layout {
     Board,
 }
 
-/// The stores as last heard, held outside reactive state.
-#[derive(Default)]
-struct Session {
-    list: TodoList,
-    log: TimerLog,
-    names: Vec<(ProjectId, String)>,
-}
-
-impl Session {
-    fn shown(&self, filters: &Filters, environment: &Environment) -> Shown {
-        let zoned = environment.zoned_now();
-        let here = Here {
-            location: filters.location.clone(),
-            device: "computer".into(),
-            minute: u16::try_from(zoned.local().time.seconds_since_midnight() / 60).unwrap_or(0),
-        };
-        shown(&self.list, &self.log, &self.names, filters, zoned.date(), &here)
-    }
-}
-
-/// Send an action, and say what it did with an Undo where undoing is honest.
-fn send(services: &TodoServices, toasts: &mut kit::toast::Toasts, action: TodoAction) {
-    use todo::Todos as _;
+/// Send an action, and say what it did with an Undo where something was
+/// taken away.
+fn send(services: &TodoServices, toasts: &mut Toasts, action: TodoAction) {
     let before = match &action {
-        TodoAction::Complete { id, .. } | TodoAction::Cancel { id } | TodoAction::Delete { id } => services.todos.get(id.clone()),
+        TodoAction::Complete { id, .. } | TodoAction::Cancel { id } | TodoAction::Delete { id } => {
+            let list = services.todos.list();
+            list.get(id).cloned().map(|todo| (todo, list))
+        }
         _ => None,
     };
-    match services.todos.execute(action.clone()) {
-        Ok(()) => {
-            if let Some((before, title)) = before.and_then(|before| toast_for(&action, &before).map(|title| (before, title))) {
-                let back = services.clone();
-                let undo = Callback::new(move |()| {
-                    let _ = back.todos.execute(undo_for(&before));
-                });
-                toasts.show(&title, None, Some(undo));
-            }
-        }
-        Err(why) => toasts.show("Could not do that", Some(&why.to_string()), None),
+    if let Err(why) = services.todos.execute(action.clone()) {
+        toasts.show("Could not do that", Some(&why.to_string()), None);
+        return;
     }
+    let Some((todo, list)) = before else {
+        return;
+    };
+    let Some(title) = toast_for(&action, &todo) else {
+        return;
+    };
+    // Finished and still open: it repeats, so say when it comes round.
+    let next = services
+        .todos
+        .get(todo.id.clone())
+        .filter(|now| now.is_open())
+        .and_then(|now| now.occurrence_date())
+        .map(|day| format!("Next one {}", kit::format::date_short(day)));
+    let back = way_back(&list, &action);
+    let todos = services.todos.clone();
+    let undo = Undo::new(move || {
+        for action in &back {
+            let _ = todos.execute(action.clone());
+        }
+    });
+    toasts.show(&title, next.as_deref(), Some(undo));
 }
 
 /// Start or stop the clock on a to-do: switching from whatever ran.
 fn track(services: &TodoServices, environment: &Environment, id: &TodoId, title: &str, moving: bool) {
-    use timer::Timers as _;
     let at = environment.now();
     let action = if moving {
         TimerAction::Stop { at }
@@ -119,151 +138,84 @@ fn track(services: &TodoServices, environment: &Environment, id: &TodoId, title:
     let _ = services.timers.execute(action);
 }
 
-/// The to-do list screen: header with the layout and chips, the quick-add
-/// line, then the list or the board; a to-do opens in full over it.
-#[component]
-pub fn TodoView(services: TodoServices, #[props(default)] layout: Layout) -> Element {
-    use project::Projects as _;
-    use timer::Timers as _;
-    use todo::Todos as _;
-    let environment = use_environment();
-    let device = kit::device::use_device();
-    let session = use_hook(|| Rc::new(RefCell::new(Session::default())));
-    let filters = use_signal(|| Filters {
-        active: device.flag("todo.filter.active", true),
-        relevant: device.flag("todo.filter.relevant", true),
-        location: device.get("todo.location").unwrap_or_default(),
-        ..Filters::default()
-    });
-    let first = use_hook(|| {
-        let mut session = session.borrow_mut();
-        session.list = services.todos.list();
-        session.log = services.timers.log();
-        session.names = names_of(&services.projects.portfolio());
-        session.shown(&filters.peek(), &environment)
-    });
-    let mut drawn = use_signal(|| first.clone());
-    let mut open = use_signal(|| None::<String>);
-    let mut detail = use_signal(|| None::<Todo>);
-    let mut layout = use_signal(|| layout);
-
-    let redraw = {
-        let session = session.clone();
-        let environment = environment.clone();
-        move || {
-            let next = session.borrow().shown(&filters.peek(), &environment);
-            set_if_changed(&mut drawn, next);
-            let id = open.peek().clone();
-            let todo = id.and_then(|id| session.borrow().list.get(&TodoId(id)).cloned());
-            set_if_changed(&mut detail, todo);
-        }
+/// Make a project called `name`, and say its id if it could be made.
+fn new_project(services: &TodoServices, environment: &Environment, toasts: &mut Toasts, name: &str) -> Option<ProjectId> {
+    let id = ProjectId(environment.new_id());
+    let action = ProjectAction::Create {
+        id: id.clone(),
+        name: name.trim().to_string(),
+        kind: String::new(),
+        created: environment.now().0.saturating_mul(1000),
     };
-    let (mut on_todos, mut on_timers, mut on_projects) = (redraw.clone(), redraw.clone(), redraw.clone());
-    let (todos_session, timers_session, projects_session) = (session.clone(), session.clone(), session.clone());
-    let (a, b, c) = (services.clone(), services.clone(), services.clone());
-    use_feed(
-        move || a.todos.changes(),
-        move |list| {
-            todos_session.borrow_mut().list = list;
-            on_todos();
-        },
-    );
-    use_feed(
-        move || b.timers.changes(),
-        move |log| {
-            timers_session.borrow_mut().log = log;
-            on_timers();
-        },
-    );
-    use_feed(
-        move || c.projects.changes(),
-        move |portfolio| {
-            projects_session.borrow_mut().names = names_of(&portfolio);
-            on_projects();
-        },
-    );
-    let mut refilter = redraw.clone();
-    let set_filters = {
-        let device = device.clone();
-        let mut filters = filters;
-        move |next: Filters| {
-            device.set_flag("todo.filter.active", next.active);
-            device.set_flag("todo.filter.relevant", next.relevant);
-            device.set("todo.location", &next.location);
-            filters.set(next);
-            refilter();
+    match services.projects.execute(App::Task, action) {
+        Ok(()) => Some(id),
+        Err(why) => {
+            toasts.show("Could not make that project", Some(&why.to_string()), None);
+            None
         }
-    };
+    }
+}
 
-    if let Some(todo) = detail() {
-        return rsx! {
-            TodoDetail {
-                services: services.clone(),
-                todo,
-                on_close: move |()| {
-                    open.set(None);
-                    detail.set(None);
-                },
-            }
+/// Add the to-do these words describe, with its project if there is none by
+/// that name yet, and say where it went. False when it was refused, so the
+/// words stay.
+fn add_words(services: &TodoServices, environment: &Environment, toasts: &mut Toasts, look: &Look, words: &str) -> bool {
+    let today = environment.today();
+    let draft = capture_parser::parse(words, today);
+    let mut known = look.names.clone();
+    if let Some(name) = unknown_project(&draft, &known) {
+        let Some(id) = new_project(services, environment, toasts, &name) else {
+            return false;
         };
+        known.push((id, name));
     }
+    let todo = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
+    let id = todo.id.clone();
+    let said = format!("Added: {}", todo.title);
+    let went = landing(&todo, &known, &look.filters, today, &here(&look.filters, look.phone, environment));
+    if let Err(why) = services.todos.execute(TodoAction::Add { todo }) {
+        toasts.show("Could not add that", Some(&why.to_string()), None);
+        return false;
+    }
+    let todos = services.todos.clone();
+    let undo = Undo::new(move || {
+        let _ = todos.execute(TodoAction::Delete { id: id.clone() });
+    });
+    toasts.show(&said, Some(&went), Some(undo));
+    true
+}
 
-    let current = filters();
-    let held_note = drawn.read().held.note();
-    rsx! {
-        div { class: "mx-auto flex w-full max-w-5xl flex-col gap-3 px-4 pt-5 pb-6 sm:px-8",
-            div { class: "flex flex-wrap items-center gap-2",
-                h1 { class: "text-xl font-semibold", "To-dos" }
-                span { class: "flex-1" }
-                {
-                    let mut flip = set_filters.clone();
-                    let now = current.clone();
-                    rsx! {
-                        Chip { label: "Active", on: current.active, on_toggle: move |on| flip(Filters { active: on, ..now.clone() }) }
-                    }
-                }
-                {
-                    let mut flip = set_filters.clone();
-                    let now = current.clone();
-                    rsx! {
-                        Chip { label: "Relevant", on: current.relevant, on_toggle: move |on| flip(Filters { relevant: on, ..now.clone() }) }
-                    }
-                }
-                Chip { label: "List", on: layout() == Layout::List, on_toggle: move |_| layout.set(Layout::List) }
-                Chip { label: "Board", on: layout() == Layout::Board, on_toggle: move |_| layout.set(Layout::Board) }
-            }
-            if let Some(note) = held_note {
-                p { class: "text-xs text-muted-foreground", "{note}" }
-            }
-            QuickAdd { services: services.clone(), names: session.borrow().names.clone() }
-            if !drawn.read().triage.is_empty() {
-                div { class: "rounded-xl border border-border bg-card p-2",
-                    p { class: "px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground", "Unsorted" }
-                    for row in drawn.read().triage.iter().cloned() {
-                        TodoRow { key: "{row.id}", services: services.clone(), row, on_open: move |id| open.set(Some(id)) }
-                    }
-                }
-            }
-            if layout() == Layout::List {
-                if drawn.read().total == 0 {
-                    p { class: "py-24 text-center text-[15px] text-muted-foreground", "No to-dos yet. Add one above." }
-                }
-                for group in drawn.read().groups.iter().cloned() {
-                    section { key: "{group.label}", class: "flex flex-col",
-                        h2 { class: "px-2 pt-3 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground", "{group.label}" }
-                        for row in group.rows {
-                            TodoRow { key: "{row.id}", services: services.clone(), row, on_open: move |id| open.set(Some(id)) }
-                        }
-                    }
-                }
-                if let Some(phrase) = drawn.read().held.phrase() {
-                    p { class: "px-2 pt-3 text-xs text-muted-foreground", "{phrase}" }
-                }
-            } else {
-                Kanban { services: services.clone(), columns: drawn.read().board.clone(), on_open: move |id| open.set(Some(id)) }
+/// Give all of `ids` this day, with one Undo for the lot.
+fn all_due(services: &TodoServices, toasts: &mut Toasts, ids: Vec<TodoId>, day: Option<Date>) {
+    let before: Vec<(TodoId, Option<Date>)> = ids
+        .into_iter()
+        .filter_map(|id| services.todos.get(id).map(|todo| (todo.id, todo.due)))
+        .collect();
+    let mut moved = Vec::new();
+    for (id, due) in before {
+        match services.todos.execute(TodoAction::SetDue { id: id.clone(), due: day }) {
+            Ok(()) => moved.push((id, due)),
+            Err(why) => {
+                toasts.show("Could not move them all", Some(&why.to_string()), None);
+                break;
             }
         }
     }
+    if moved.is_empty() {
+        return;
+    }
+    let to = day.map_or_else(|| "no date".to_string(), kit::format::date_short);
+    let said = match moved.len() {
+        1 => format!("1 to-do moved to {to}"),
+        many => format!("{many} to-dos moved to {to}"),
+    };
+    let todos = services.todos.clone();
+    let undo = Undo::new(move || {
+        for (id, due) in &moved {
+            let _ = todos.execute(TodoAction::SetDue { id: id.clone(), due: *due });
+        }
+    });
+    toasts.show(&said, None, Some(undo));
 }
 
 fn names_of(portfolio: &project::Portfolio) -> Vec<(ProjectId, String)> {
@@ -274,306 +226,313 @@ fn names_of(portfolio: &project::Portfolio) -> Vec<(ProjectId, String)> {
         .collect()
 }
 
-/// A toggle chip in the header.
-#[component]
-fn Chip(label: String, on: bool, on_toggle: EventHandler<bool>) -> Element {
-    let tone = if on {
-        "bg-primary/15 text-primary border-primary/40"
-    } else {
-        "text-muted-foreground border-border"
-    };
-    rsx! {
-        button {
-            class: "rounded-full border px-3 py-1 text-xs {tone}",
-            "aria-pressed": "{on}",
-            onclick: move |_| on_toggle.call(!on),
-            "{label}"
-        }
+/// Where and when I am, on this device.
+fn here(filters: &Filters, phone: bool, environment: &Environment) -> Here {
+    let seconds = environment.zoned_now().local().time.seconds_since_midnight();
+    Here {
+        location: filters.location.clone(),
+        device: if phone { "phone" } else { "computer" }.to_string(),
+        minute: u16::try_from(seconds / 60).unwrap_or(0),
     }
 }
 
-/// The quick-add line: what is typed is read live (title, tags, contexts,
-/// project, priority, due, estimate) and shown as chips before Enter.
+/// What the screen is looking through: enough to say where a new to-do goes.
+struct Look {
+    names: Vec<(ProjectId, String)>,
+    filters: Filters,
+    phone: bool,
+}
+
+/// The line under the title on a desk: how many, and what is hidden.
+fn note_of(shown: &Shown, narrowed: bool) -> String {
+    let count = match shown.count {
+        _ if narrowed => String::new(),
+        1 => "1 to-do".to_string(),
+        many => format!("{many} to-dos"),
+    };
+    let held = shown.held.note().unwrap_or_default();
+    [count, held]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The to-dos: the header with its filters, the add line, then the list or
+/// the board.
 #[component]
-fn QuickAdd(services: TodoServices, names: Vec<(ProjectId, String)>) -> Element {
-    use todo::Todos as _;
+pub fn TodoView(
+    services: TodoServices,
+    /// List or board. Without it, as it was left on this device.
+    #[props(default)]
+    layout: Option<Layout>,
+    /// Opens a to-do in full. Without it, it opens here, over the list.
+    #[props(default)]
+    on_open: Option<EventHandler<TodoId>>,
+) -> Element {
     let environment = use_environment();
+    let device = use_device();
+    let loaded = use_loaded();
     let mut toasts = use_toasts();
-    let mut text = use_signal(String::new);
-    let today = environment.today();
-    let preview = capture_parser::parse(&text(), today);
-    let chips = preview_chips(&preview);
-    let known = names.clone();
-    let submit = {
-        let services = services.clone();
-        let environment = environment.clone();
-        move || {
-            let words = text.peek().trim().to_string();
-            if words.is_empty() {
-                return;
-            }
-            let draft = capture_parser::parse(&words, environment.today());
-            let todo = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
-            match services.todos.execute(TodoAction::Add { todo }) {
-                Ok(()) => text.set(String::new()),
-                Err(why) => toasts.show("Could not add that", Some(&why.to_string()), None),
-            }
-        }
-    };
-    let on_enter = submit.clone();
-    let mut on_click = submit;
-    rsx! {
-        div { class: "flex flex-col gap-1",
-            div { class: "flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2",
-                Plus { size: 16 }
-                input {
-                    class: "flex-1 bg-transparent text-[15px] outline-none",
-                    placeholder: "Add a to-do: pay rent !high ~30m tomorrow @home",
-                    value: "{text}",
-                    oninput: move |event| text.set(event.value()),
-                    onkeydown: move |event| {
-                        if event.key().to_string() == "Enter" {
-                            let mut go = on_enter.clone();
-                            go();
-                        }
-                    },
-                }
-                button { class: "text-xs text-primary", onclick: move |_| on_click(), "Add" }
-            }
-            if !chips.is_empty() {
-                div { class: "flex flex-wrap gap-1.5 px-1",
-                    for chip in chips {
-                        span { key: "{chip}", class: "rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground", "{chip}" }
-                    }
-                }
-            }
-        }
-    }
-}
+    let stores = use_hook(|| {
+        Rc::new(RefCell::new(Stores {
+            list: services.todos.list(),
+            log: services.timers.log(),
+            names: names_of(&services.projects.portfolio()),
+        }))
+    });
+    let mut filters = use_signal(|| remember::filters(&device));
+    let mut layout = use_signal(|| layout.unwrap_or_else(|| remember::layout(&device)));
+    let mut folds = use_signal(|| remember::folds(&device));
+    let mut phone = use_signal(|| false);
+    let mut names = use_signal(|| stores.borrow().names.clone());
+    let mut drawn = use_signal(|| {
+        let filters = filters.peek();
+        shown(
+            &stores.borrow(),
+            &filters,
+            *layout.peek(),
+            environment.today(),
+            &here(&filters, false, &environment),
+        )
+    });
+    let mut menu = use_signal(|| None::<MenuAt>);
+    let mut panel = use_signal(|| None::<HeaderPanel>);
+    let mut open = use_signal(|| None::<TodoId>);
+    let mut help = use_signal(|| false);
 
-/// What the quick-add line understood, as chips (nothing for plain words).
-pub fn preview_chips(draft: &capture_parser::Draft) -> Vec<String> {
-    let mut chips = Vec::new();
-    chips.extend(draft.tags.iter().map(|tag| format!("#{tag}")));
-    chips.extend(draft.contexts.iter().map(|context| format!("@{context}")));
-    chips.extend(draft.projects.iter().map(|project| format!("+{project}")));
-    if let Some(priority) = draft.priority {
-        chips.push(format!("!{}", board::priority_word(priority)));
-    }
-    if let Some(due) = draft.due {
-        chips.push(format!("due {}", kit::format::date_short(due)));
-    }
-    if let Some(estimate) = draft.estimate {
-        chips.push(format!("~{}", board::estimate_word(estimate)));
-    }
-    if let Some(repeat) = &draft.repeat {
-        chips.push(format!("repeats {}", repeat.rule));
-    }
-    chips
-}
-
-/// One row of the list.
-#[component]
-fn TodoRow(services: TodoServices, row: RowData, on_open: EventHandler<String>) -> Element {
-    let environment = use_environment();
-    let mut toasts = use_toasts();
-    let done = !matches!(row.status, todo::Status::Open | todo::Status::Waiting);
-    let indent = if row.depth > 0 { "pl-8" } else { "" };
-    let strike = if done { "line-through text-muted-foreground" } else { "" };
-    let id = row.id.clone();
-    let title = row.title.clone();
-    let moving = row.moving;
-    let toggle = {
-        let (services, id, environment) = (services.clone(), id.clone(), environment.clone());
-        move |_| {
-            use todo::Todos as _;
-            if let Some(todo) = services.todos.get(TodoId(id.clone())) {
-                send(&services, &mut toasts, todo::click(&todo, environment.today()));
-            }
-        }
-    };
-    let keys = {
-        let (services, id, environment) = (services.clone(), id.clone(), environment.clone());
-        move |event: KeyboardEvent| {
-            use todo::Todos as _;
-            let key = event.key().to_string();
-            let Some(key) = key_for(&key, event.modifiers().shift()) else {
-                return;
+    let redraw = use_callback({
+        let (stores, environment) = (stores.clone(), environment.clone());
+        move |()| {
+            let next = {
+                let filters = filters.peek();
+                shown(
+                    &stores.borrow(),
+                    &filters,
+                    *layout.peek(),
+                    environment.today(),
+                    &here(&filters, *phone.peek(), &environment),
+                )
             };
-            let Some(todo) = services.todos.get(TodoId(id.clone())) else {
-                return;
-            };
-            match apply_key(key, &todo, moving, environment.today()) {
-                Keyed::Todo(action) => send(&services, &mut toasts, action),
-                Keyed::Track => track(&services, &environment, &todo.id, &todo.title, moving),
-                Keyed::Open => on_open.call(id.clone()),
-                Keyed::Help | Keyed::Moves(_) => {}
-            }
+            set_if_changed(&mut drawn, next);
         }
-    };
-    rsx! {
-        div {
-            class: "group flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted/50 {indent}",
-            tabindex: "0",
-            onkeydown: keys,
-            button {
-                class: "shrink-0 text-muted-foreground",
-                "aria-label": if done { "Reopen" } else { "Complete" },
-                onclick: toggle,
-                if done { Check { size: 18 } } else { Circle { size: 18 } }
-            }
-            button { class: "flex min-w-0 flex-1 flex-col items-start text-left", onclick: move |_| on_open.call(id.clone()),
-                span { class: "truncate text-[15px] {strike}", "{title}" }
-                span { class: "flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground",
-                    if let Some(late) = row.late.clone() {
-                        span { class: "font-semibold text-rose-400", "{late}" }
-                    }
-                    if let Some((label, tone)) = row.due.clone() {
-                        if row.late.is_none() {
-                            span { class: "rounded-full px-1.5 {tone}", "{label}" }
-                        }
-                    }
-                    if let Some(project) = row.project.clone() {
-                        span { "{project}" }
-                    }
-                    for context in row.contexts.clone() {
-                        span { key: "{context}", "@{context}" }
-                    }
-                    if let Some(estimate) = row.estimate.clone() {
-                        span { "{estimate}" }
-                    }
-                    if let Some(waiting) = row.waiting.clone() {
-                        span { class: "text-amber-400", "{waiting}" }
-                    }
-                    if let Some((finished, all)) = row.subtasks {
-                        span { "{finished}/{all} subtasks" }
-                    }
-                }
-            }
-            if row.priority != todo::Priority::None && row.priority != todo::Priority::Normal {
-                span { class: "rounded-full px-2 py-0.5 text-xs {priority_pill(row.priority)}", "{board::priority_word(row.priority)}" }
-            }
-            button {
-                class: if moving { "text-sky-400" } else { "text-muted-foreground opacity-0 group-hover:opacity-100" },
-                "aria-label": if moving { "Stop the clock" } else { "Start the clock" },
-                onclick: {
-                    let (services, environment, title) = (services.clone(), environment.clone(), row.title.clone());
-                    let id = TodoId(row.id.clone());
-                    move |_| track(&services, &environment, &id, &title, moving)
-                },
-                TimerIcon { size: 16 }
-            }
+    });
+    let (todos, timers, projects) = (services.todos.clone(), services.timers.clone(), services.projects.clone());
+    use_feed(move || todos.changes(), {
+        let stores = stores.clone();
+        move |list| {
+            stores.borrow_mut().list = list;
+            redraw.call(());
         }
-    }
-}
+    });
+    use_feed(move || timers.changes(), {
+        let stores = stores.clone();
+        move |log| {
+            stores.borrow_mut().log = log;
+            redraw.call(());
+        }
+    });
+    use_feed(move || projects.changes(), {
+        let stores = stores.clone();
+        move |portfolio| {
+            let known = names_of(&portfolio);
+            stores.borrow_mut().names.clone_from(&known);
+            set_if_changed(&mut names, known);
+            redraw.call(());
+        }
+    });
+    // What is late, what is today and what fits now go by the clock.
+    let minute = use_minute();
+    use_effect(move || {
+        let _ = minute();
+        redraw.call(());
+    });
 
-/// The board: a column per status, cards that drag between them (or step
-/// with the arrows on a card). What a drop does is [`board::drop_on`].
-#[component]
-fn Kanban(services: TodoServices, columns: Vec<(Column, Vec<RowData>)>, on_open: EventHandler<String>) -> Element {
-    let environment = use_environment();
-    let mut toasts = use_toasts();
-    let mut press = use_signal(|| None::<Press>);
-    let mut lifted = use_signal(|| false);
-    let mut over = use_signal(|| None::<Column>);
-    let moved = {
+    let refilter = use_callback({
+        let device = device.clone();
+        move |next: Filters| {
+            remember::keep_filters(&device, &next);
+            filters.set(next);
+            redraw.call(());
+        }
+    });
+    let relayout = use_callback({
+        let device = device.clone();
+        move |next: Layout| {
+            remember::keep_layout(&device, next);
+            layout.set(next);
+            redraw.call(());
+        }
+    });
+    let refold = use_callback(move |(key, at_first): (String, bool)| {
+        let next = folds.peek().toggled(&key, at_first);
+        remember::keep_folds(&device, &next);
+        folds.set(next);
+    });
+    let act = use_callback({
         let (services, environment) = (services.clone(), environment.clone());
-        move |id: &str, from: Column, to: Column| {
-            use todo::Todos as _;
-            let Some(todo) = services.todos.get(TodoId(id.to_string())) else {
+        move |(id, act): (TodoId, Act)| {
+            if act == Act::Open {
+                match on_open {
+                    Some(on_open) => on_open.call(id),
+                    None => open.set(Some(id)),
+                }
+                return;
+            }
+            let Some(todo) = services.todos.get(id) else {
                 return;
             };
-            for step in drop_on(&todo, from, to, environment.today()) {
+            let moving = services.timers.log().in_progress(&For::Todo(todo.id.0.clone()));
+            for step in moves(&act, &todo, moving, environment.today()) {
                 match step {
                     Move::Todo(action) => send(&services, &mut toasts, action),
                     Move::Start(id) => track(&services, &environment, &id, &todo.title, false),
                     Move::Stop => track(&services, &environment, &todo.id, &todo.title, true),
-                    Move::NeedsPerson => on_open.call(todo.id.0.clone()),
+                    Move::NeedsPerson => menu.set(Some(MenuAt {
+                        id: todo.id.clone(),
+                        page: Page::Who,
+                        at: None,
+                    })),
                     Move::Stay => {}
                 }
             }
         }
-    };
-    let mut release = {
-        let mut moved = moved.clone();
-        move || {
-            if let Some(held) = press.peek().clone()
-                && let Some((from, to)) = held.released_over(*lifted.peek(), *over.peek())
-            {
-                moved(&held.card.0, from, to);
-            }
-            press.set(None);
-            lifted.set(false);
-            over.set(None);
+    });
+    let move_all = use_callback({
+        let services = services.clone();
+        move |(ids, day): (Vec<TodoId>, Option<Date>)| all_due(&services, &mut toasts, ids, day)
+    });
+    let add = use_callback({
+        let (services, environment) = (services.clone(), environment.clone());
+        move |words: String| -> bool {
+            let look = Look {
+                names: names.peek().clone(),
+                filters: filters.peek().clone(),
+                phone: *phone.peek(),
+            };
+            add_words(&services, &environment, &mut toasts, &look, &words)
         }
-    };
-    let mut release_up = release.clone();
+    });
+    let make_project = use_callback({
+        let (services, environment) = (services.clone(), environment.clone());
+        move |name: String| -> Option<ProjectId> { new_project(&services, &environment, &mut toasts, &name) }
+    });
+    let press = use_callback(move |(key, shift, id): Pressed| {
+        if key == "?" {
+            help.toggle();
+        } else if let Some(asked) = key_for(&key, shift, environment.today()) {
+            act.call((TodoId(id), asked));
+        }
+    });
+    let narrow = use_callback(move |now: bool| {
+        set_if_changed(&mut phone, now);
+        redraw.call(());
+    });
+    use_context_provider(|| Hands {
+        act,
+        menu,
+        folds,
+        fold: refold,
+        all_due: move_all,
+    });
+
+    if let Some(id) = open() {
+        return rsx! {
+            TodoDetail {
+                services,
+                id,
+                on_close: move |()| open.set(None),
+                on_open: move |id| open.set(Some(id)),
+            }
+        };
+    }
+
+    let current = filters();
+    let laid_out = layout();
+    let drawn = drawn.read();
+    let narrowed = current.on() > 0;
+    let width = if laid_out == Layout::Board { "max-w-none" } else { "max-w-5xl" };
+    let held = drawn.held.phrase();
+    let relevant = current.clone();
+    let nothing = if narrowed { "Nothing matches" } else { "Nothing to do right now" };
     rsx! {
         div {
-            class: "grid grid-cols-1 gap-3 md:grid-cols-5",
-            onmousemove: move |event| {
-                if let Some(held) = press.peek().clone() {
-                    let at = event.client_coordinates();
-                    if !*lifted.peek() && held.lifted_at(at.x, at.y) {
-                        lifted.set(true);
+            class: "relative mx-auto flex w-full flex-col gap-3 px-4 pt-5 pb-6 sm:px-8 {width}",
+            "data-todos": "true",
+            Listen { on_key: press, on_phone: narrow }
+            Header {
+                filters: current.clone(),
+                layout: laid_out,
+                note: note_of(&drawn, narrowed),
+                on_change: refilter,
+                on_layout: relayout,
+                on_panel: move |which| panel.set(Some(which)),
+                on_help: move |()| help.toggle(),
+            }
+            QuickAdd { names: names(), on_add: add }
+            if narrowed {
+                ActiveFilters { filters: current.clone(), names: names(), count: drawn.count, on_change: refilter }
+            }
+            if drawn.total == 0 && loaded == Loaded::Loading {
+                LoadingState { rows: 6 }
+            } else if drawn.total == 0 {
+                EmptyState { title: "No to-dos yet" }
+            } else if laid_out == Layout::Board {
+                Board { columns: drawn.board.clone() }
+            } else if drawn.sections.is_empty() {
+                Nothing { words: nothing }
+            } else {
+                for section in drawn.sections.iter().cloned() {
+                    SectionView {
+                        key: "{section.kind.label()}",
+                        late: if section.kind == Kind::Today { drawn.late.clone() } else { Vec::new() },
+                        section,
                     }
                 }
-            },
-            onmouseup: move |_| release_up(),
-            onmouseleave: move |_| release(),
-            for (column, cards) in columns {
-                div {
-                    key: "{column.label()}",
-                    class: "flex min-h-24 flex-col gap-2 rounded-xl border border-border bg-card/50 p-2",
-                    "data-column": "{column.label()}",
-                    onmouseenter: move |_| over.set(Some(column)),
-                    div { class: "flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground",
-                        span { class: "size-2 rounded-full {column.dot()}" }
-                        "{column.label()}"
-                        span { class: "ml-auto", "{cards.len()}" }
-                    }
-                    for card in cards {
-                        div {
-                            key: "{card.id}",
-                            class: "rounded-lg border border-border bg-background p-2 text-sm",
-                            onmousedown: {
-                                let id = card.id.clone();
-                                move |event| {
-                                    let at = event.client_coordinates();
-                                    press.set(Some(Press { card: TodoId(id.clone()), from: column, x: at.x, y: at.y }));
-                                }
-                            },
-                            div { class: "flex items-center gap-1",
-                                if let Some(back) = column.step(-1) {
-                                    button {
-                                        "aria-label": "Move to {back.label()}",
-                                        onclick: {
-                                            let id = card.id.clone();
-                                            let mut moved = moved.clone();
-                                            move |_| moved(&id, column, back)
-                                        },
-                                        ChevronLeft { size: 14 }
-                                    }
-                                }
-                                button { class: "min-w-0 flex-1 truncate text-left", onclick: { let id = card.id.clone(); move |_| on_open.call(id.clone()) }, "{card.title}" }
-                                if let Some(next) = column.step(1) {
-                                    button {
-                                        "aria-label": "Move to {next.label()}",
-                                        onclick: {
-                                            let id = card.id.clone();
-                                            let mut moved = moved.clone();
-                                            move |_| moved(&id, column, next)
-                                        },
-                                        ChevronRight { size: 14 }
-                                    }
-                                }
-                            }
-                            if let Some((label, tone)) = card.due.clone() {
-                                span { class: "mt-1 inline-block rounded-full px-1.5 text-xs {tone}", "{label}" }
-                            }
-                        }
-                    }
+            }
+            if let Some(words) = held {
+                HeldBack {
+                    words,
+                    on_show: move |()| {
+                        refilter
+                            .call(Filters {
+                                relevant: false,
+                                ..relevant.clone()
+                            });
+                    },
                 }
+            }
+            if panel() == Some(HeaderPanel::Filter) {
+                FilterPanel {
+                    filters: current.clone(),
+                    facets: drawn.facets.clone(),
+                    on_change: refilter,
+                    on_close: move |()| panel.set(None),
+                }
+            }
+            if panel() == Some(HeaderPanel::Display) {
+                DisplayPanel {
+                    filters: current.clone(),
+                    layout: laid_out,
+                    on_change: refilter,
+                    on_close: move |()| panel.set(None),
+                }
+            }
+            // Keyed, so a menu that asks for another starts that one afresh.
+            for at in menu().into_iter() {
+                RowMenu {
+                    key: "{at.id} {at.page:?}",
+                    services: services.clone(),
+                    at,
+                    on_board: laid_out == Layout::Board,
+                    names: names(),
+                    on_act: act,
+                    on_new_project: make_project,
+                    on_close: move |()| menu.set(None),
+                }
+            }
+            if help() {
+                Shortcuts { on_close: move |()| help.set(false) }
             }
         }
     }

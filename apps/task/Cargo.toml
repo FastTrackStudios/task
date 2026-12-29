@@ -44,6 +44,7 @@ event.workspace = true
 timer.workspace = true
 todo.workspace = true
 people.workspace = true
+reminder.workspace = true
 time.workspace = true
 sign-in.workspace = true
 dioxus = { workspace = true, features = ["router", "launch"] }
@@ -91,3 +92,4 @@ objc2-ui-kit = "0.3"
 app-items-fake.workspace = true
 dioxus-ssr.workspace = true
 process.workspace = true
+project.workspace = true
