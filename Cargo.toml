@@ -84,6 +84,7 @@ reminder = { path = "features/reminder/reminder/reminder" }
 reminder-conformance = { path = "features/reminder/reminder/reminder-conformance" }
 reminder-document = { path = "features/reminder/reminder/reminder-document" }
 reminder-fake = { path = "features/reminder/reminder/reminder-fake" }
+reminder-view = { path = "features/reminder/reminder/reminder-view" }
 task-assembly = { path = "apps/task-assembly" }
 telemetry = { path = "features/platform/telemetry/telemetry" }
 time = { path = "foundation/time" }

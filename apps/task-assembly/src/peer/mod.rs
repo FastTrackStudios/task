@@ -3,10 +3,10 @@
 //! [`connect`] opens Task's live services over Drive (with the IANA zone
 //! database, so a weekly event keeps its hour across a change of clocks) and
 //! the document only the peer reads: the outside calendar accounts. [`peer`]
-//! makes the routes and the three loops that run for
-//! as long as the program does: the issuer's keys kept fresh, the outside
-//! calendars synced, the reminder clock. It only names and wires; what each
-//! does is in `peer-server`.
+//! makes the routes and the three loops that run for as long as the program
+//! does: the issuer's keys kept fresh, the outside calendars synced, the
+//! reminder clock. It only names and wires; what each does is in
+//! `peer-server`.
 
 mod sync;
 use sync::CaldavSyncer;
