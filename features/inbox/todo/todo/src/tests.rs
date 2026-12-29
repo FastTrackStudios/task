@@ -1576,12 +1576,9 @@ fn whatever_the_fields_hold_the_list_read_from_them_keeps_the_rules() {
             assert_eq!(todo.status == Status::Waiting, todo.waiting.is_some(), "{case}");
             let any_open = list.children(&todo.id).iter().any(|child| child.is_open());
             assert!(todo.is_open() || !any_open, "{} hides open work, {case}", todo.id);
-            let done_for = todo.occurrence_date().is_some_and(|date| todo.completed.contains(&date));
-            assert!(
-                !(todo.is_open() && todo.repeat.is_some() && done_for),
-                "{} asks again, {case}",
-                todo.id
-            );
+            let done_for_it = todo.occurrence_date().is_some_and(|date| todo.completed.contains(&date));
+            let asks_again = todo.is_open() && todo.repeat.is_some() && done_for_it;
+            assert!(!asks_again, "{} was done for that date, {case}", todo.id);
         }
     }
 }
