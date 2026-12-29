@@ -9,8 +9,11 @@ sleep; the peer doesn't, so it is the one place that can:
 - **sync outside calendars** (Fastmail, iCloud, Nextcloud, Google): one peer
   talks to each account, so two devices never fight over one ETag;
 - **raise reminders** by writing them into Task's documents (a "later" capture
-  whose day has come, an event about to start, a timer left running). Nothing
-  outside Task is notified: devices read the reminders document.
+  whose day has come, an event or a to-do placed in the calendar about to
+  start, a timer left running), and take back one nobody has seen when what it
+  is about moves, is deleted or is done. Nothing outside Task is notified: the
+  app draws the reminders, and works out the same ones itself when no peer
+  runs. All-day events are not reminded.
 
 It is a peer, not a server in the old sense: it holds the same Loro documents
 every device holds, synced through a Drive node, and nothing is stored only
@@ -78,7 +81,7 @@ A TOML file (`--config <file>`, else `$TASK_PEER_CONFIG`, else
 | | `TASK_PEER_DRIVE_TOKEN` | none | the token itself (environment only, never the file) |
 | `sync.every_seconds` | `TASK_PEER_SYNC_SECONDS` | 300 | outside calendars |
 | `reminders.check_every_seconds` | | 30 | how often the clock looks |
-| `reminders.event_lead_minutes` | | 10 | an event is raised this long before it starts |
+| `reminders.event_lead_minutes` | | 10 | an event or a placed to-do is raised this long before it starts |
 | `reminders.event_grace_minutes` | | 15 | and up to this long after, for a peer that was down |
 | `reminders.timer_limit_hours` | | 8 | a timer running this long is raised |
 | `web.dir` | `TASK_PEER_WEB_DIR` | none | the web build to serve (needs an `index.html`) |
