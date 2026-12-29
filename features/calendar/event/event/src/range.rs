@@ -2,7 +2,10 @@
 //! meeting by meeting, one meeting moved. Drive's `calendar(from, to)`,
 //! extended to timed events and zones.
 
-use alloc::{collections::BTreeSet, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -133,12 +136,14 @@ impl Calendar {
     ///   meals), laid out the same way and never stored.
     pub fn range(&self, zones: &impl Zones, window: &Window, extra: &[Event]) -> Vec<Shown> {
         let wanted = window.interval();
-        let replaced: BTreeSet<(&EventId, Date)> = self
-            .events
-            .values()
-            .chain(extra)
-            .filter_map(|event| event.of.as_ref().map(|of| (&of.series, of.occurrence)))
-            .collect();
+        // Two devices can each have given one meeting a change of its own:
+        // the one with the first id stands for it, on every device.
+        let mut stands_for: BTreeMap<(&EventId, Date), &EventId> = BTreeMap::new();
+        for event in self.events.values().chain(extra) {
+            if let Some(of) = &event.of {
+                stands_for.entry((&of.series, of.occurrence)).or_insert(&event.id);
+            }
+        }
         let repeats: BTreeSet<&EventId> = self
             .events
             .values()
@@ -149,6 +154,11 @@ impl Calendar {
         let mut out: Vec<Shown> = Vec::new();
         for event in self.events.values().chain(extra) {
             if event.tombstone.is_some() && !window.include_tombstoned {
+                continue;
+            }
+            let beaten =
+                |of: &crate::Replaces| repeats.contains(&of.series) && stands_for.get(&(&of.series, of.occurrence)) != Some(&&event.id);
+            if event.of.as_ref().is_some_and(beaten) {
                 continue;
             }
             let Some(rule) = event.rule(zones) else {
@@ -178,7 +188,7 @@ impl Calendar {
                 continue;
             };
             for date in rule.dates(event.when.start_date(), from, to) {
-                if event.except.contains(&date) || replaced.contains(&(&event.id, date)) {
+                if event.except.contains(&date) || stands_for.contains_key(&(&event.id, date)) {
                     continue;
                 }
                 let shown = meeting(event, date, zones);
