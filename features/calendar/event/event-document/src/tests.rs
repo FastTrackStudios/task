@@ -6,7 +6,7 @@ use document_items::{
 };
 use event::{Change, Event, EventAction, EventId, Events, Scope, Window};
 use futures_util::{FutureExt, StreamExt};
-use time::{Date, Duration, Instant, Zone, Zoned};
+use time::{Date, Duration, FixedZones, Instant, Offset, Rules, When, Zone, ZoneTable, Zoned, Zones};
 
 use super::EventDocument;
 
@@ -473,4 +473,147 @@ fn whatever_three_devices_do_to_a_series_offline_its_notes_are_there_once() {
             assert_eq!(meeting.event.notes, "Bring the setlist", "seed {seed}: {}", meeting.id);
         }
     }
+}
+
+// ── a zone called `local`, from before the app knew its device's zone ────
+
+/// New York's zones for a person who lives there: `local` is New York.
+struct AtHome(ZoneTable);
+
+fn at_home() -> AtHome {
+    let rules = Rules {
+        initial: Offset::hours_minutes(-5, 0),
+        changes: vec![
+            (at("2026-03-08T07:00:00Z"), Offset::hours_minutes(-4, 0)),
+            (at("2026-11-01T06:00:00Z"), Offset::hours_minutes(-5, 0)),
+            (at("2027-03-14T07:00:00Z"), Offset::hours_minutes(-4, 0)),
+        ],
+    };
+    AtHome(ZoneTable::new().with("America/New_York", rules))
+}
+
+fn meant(zone: &Zone) -> Zone {
+    if zone.name() == "local" {
+        Zone::new("America/New_York")
+    } else {
+        zone.clone()
+    }
+}
+
+impl Zones for AtHome {
+    fn offset_at(&self, zone: &Zone, at: Instant) -> Option<Offset> {
+        self.0.offset_at(&meant(zone), at)
+    }
+
+    fn zoned(&self, zone: &Zone, at: Instant) -> Option<Zoned> {
+        self.0.zoned(&meant(zone), at)
+    }
+}
+
+/// An hour from `start`, stamped the way the app used to: the zone `local`,
+/// with the offset the device had.
+fn stamped_local(start: &str, offset: i32) -> When {
+    let start = Zoned::new(at(start), Zone::new("local"), Offset::hours_minutes(offset, 0));
+    When::Timed {
+        end: start.plus(Duration::hours(1)),
+        start,
+    }
+}
+
+/// A weekly rehearsal, Tuesdays at 19:00 in New York from 15 December, as an
+/// older app stored it; and the document it is in.
+fn an_older_apps_rehearsal(offset: i32) -> Document {
+    let document = Document::local();
+    let mut event = Event::new("rehearsal", "Rehearsal", stamped_local("2026-12-16T00:00:00Z", offset));
+    event.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
+    // That app's document knew only fixed offsets.
+    EventDocument::with_zones(document.clone(), FixedZones)
+        .execute(EventAction::Add { event })
+        .unwrap();
+    document
+}
+
+fn start_of(event: &Event) -> &Zoned {
+    match &event.when {
+        When::Timed { start, .. } => start,
+        When::AllDay { .. } => panic!("it has an hour"),
+    }
+}
+
+fn stored_zone(document: &Document) -> String {
+    let stored = document_items::deep(&document.doc);
+    stored["events"]["rehearsal"]["when"]["start"]["zone"]
+        .as_str()
+        .expect("a zone")
+        .to_string()
+}
+
+#[test]
+fn a_series_an_older_app_stamped_local_keeps_its_hour_across_the_change_of_clocks() {
+    let events = EventDocument::with_zones(an_older_apps_rehearsal(-5), at_home());
+    // The clocks go forward on 14 March: the Tuesdays either side.
+    let around = Window::new(at("2027-03-08T00:00:00Z"), at("2027-03-18T00:00:00Z"), Zone::utc());
+    let hours: Vec<(String, String)> = events
+        .range(around)
+        .iter()
+        .map(|shown| {
+            let start = start_of(&shown.event);
+            (start.instant.to_string(), start.zone.to_string())
+        })
+        .collect();
+    assert_eq!(
+        hours,
+        [
+            ("2027-03-10T00:00:00Z".to_string(), "America/New_York".to_string()),
+            ("2027-03-16T23:00:00Z".to_string(), "America/New_York".to_string()),
+        ],
+        "19:00 before, 19:00 after"
+    );
+}
+
+#[test]
+fn the_real_name_is_stored_when_the_time_is_changed_and_not_for_being_read() {
+    let document = an_older_apps_rehearsal(-5);
+    let events = EventDocument::with_zones(document.clone(), at_home());
+    let edit = |change: Change| {
+        events
+            .execute(EventAction::Edit {
+                id: id("rehearsal"),
+                scope: Scope::All,
+                occurrence: Some(day("2026-12-15")),
+                change,
+                new_id: None,
+            })
+            .unwrap();
+    };
+    let read = events.get(id("rehearsal")).expect("it is there");
+    assert_eq!(start_of(&read).zone.name(), "America/New_York");
+    // A new title writes the title only: another device may be moving it.
+    edit(retitle("Full rehearsal"));
+    assert_eq!(stored_zone(&document), "local");
+
+    // An hour later, still said as `local` by whoever asks.
+    edit(Change {
+        when: Some(stamped_local("2026-12-16T01:00:00Z", -5)),
+        ..Change::default()
+    });
+    assert_eq!(stored_zone(&document), "America/New_York");
+    let moved = events.get(id("rehearsal")).expect("it is there");
+    assert_eq!(start_of(&moved).local().to_string(), "2026-12-15T20:00");
+}
+
+#[test]
+fn a_local_time_from_somewhere_else_keeps_its_own_hour() {
+    // Stamped on a device an hour from UTC: the person lives in New York, so
+    // where that was isn't known, only what its clock said.
+    let events = EventDocument::with_zones(an_older_apps_rehearsal(1), at_home());
+    let read = events.get(id("rehearsal")).expect("it is there");
+    assert_eq!(start_of(&read).zone.name(), "Etc/GMT-1", "an hour ahead of UTC, all year");
+    assert_eq!(start_of(&read).instant, at("2026-12-16T00:00:00Z"));
+    let january = Window::new(at("2027-01-12T00:00:00Z"), at("2027-01-14T00:00:00Z"), Zone::utc());
+    let shown = events.range(january);
+    assert_eq!(
+        shown.iter().map(|shown| start_of(&shown.event).instant).collect::<Vec<_>>(),
+        [at("2027-01-13T00:00:00Z")]
+    );
 }
