@@ -1,14 +1,30 @@
-//! Time zones in iCalendar: a `VTIMEZONE` read into the rules `time` keeps,
-//! and a zone written out as a `VTIMEZONE` for the events that use it.
+//! Time zones in iCalendar: what a `TZID` means, a `VTIMEZONE` read into the
+//! rules `time` keeps, and a zone written out as a `VTIMEZONE` for the events
+//! that use it.
 //!
-//! A zone `Zones` knows (the tz database on the device) is used as it is. A
-//! zone only the file knows (Outlook's `Eastern Standard Time`, a mozilla
-//! `/mozilla.org/…` path) is read from the file's own `VTIMEZONE`.
+//! **An event is kept in a zone of the world whenever the file means one**
+//! ([`Layered::named`]), because only such a name still means something on
+//! another device and in another season. `Europe/Berlin` is one as it stands;
+//! `/mozilla.org/20050126_1/Europe/Berlin` ends in one; `W. Europe Standard
+//! Time` is Windows' name for one. For any other name (`Customized Time
+//! Zone 1`) the file's own rules are compared with the world's, and the first
+//! zone whose clocks go the same way is it.
+//!
+//! What is left is a zone only the file knows. Its events are read by the
+//! file's rules, and those rules are kept with the event, as they were
+//! written, so that they go back out and are never replaced by one offset.
+
+use std::collections::BTreeMap;
 
 use icalendar::parser::Component as Node;
-use time::{Date, DateTime, Instant, Offset, Rules, TimeOfDay, Weekday, Zone, ZoneTable, Zoned, Zones, month_length};
+use time::{
+    Date, DateTime, Instant, Offset, Rules, TimeOfDay, Weekday, Zone, ZoneTable, Zoned, Zones, iana_name, month_length, windows_zones,
+};
 
-use crate::read::{basic_date_time, utc_offset};
+use crate::{
+    lines::{component_lines, escape_text, folded},
+    read::{basic_date_time, utc_offset},
+};
 
 /// Years a `VTIMEZONE`'s rule is laid out to, when it has no end.
 const LAST_YEAR: i32 = 2050;
@@ -16,51 +32,176 @@ const LAST_YEAR: i32 = 2050;
 /// before 1970 matters to no event.
 const FIRST_YEAR: i32 = 1970;
 
+/// Any moment: a zone that has an offset then is one the device knows.
+const EPOCH: Instant = Instant(0);
+
+/// The zones most calendars are in, one for each way clocks go: a file's own
+/// rules are compared with these before every other zone, so that rules many
+/// zones share get the name a person expects.
+const COMMON: [&str; 25] = [
+    "UTC",
+    "America/New_York",
+    "America/Chicago",
+    "America/Denver",
+    "America/Los_Angeles",
+    "America/Phoenix",
+    "America/Anchorage",
+    "Pacific/Honolulu",
+    "America/Halifax",
+    "America/St_Johns",
+    "America/Sao_Paulo",
+    "Europe/London",
+    "Europe/Berlin",
+    "Europe/Athens",
+    "Europe/Moscow",
+    "Africa/Lagos",
+    "Africa/Johannesburg",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "Australia/Sydney",
+    "Australia/Brisbane",
+    "Australia/Adelaide",
+    "Pacific/Auckland",
+];
+
 /// The device's zones first, then what the file says.
 pub struct Layered<'a, Z> {
-    pub known: &'a Z,
-    pub document: ZoneTable,
+    known: &'a Z,
+    /// The file's rules, for the zones the device doesn't know.
+    document: ZoneTable,
+    /// The zone each `VTIMEZONE` of the file stands for, by its `TZID`.
+    names: BTreeMap<String, Zone>,
+    /// The `VTIMEZONE`s of the zones only the file knows, as written.
+    written: BTreeMap<Zone, String>,
 }
 
-impl<Z: Zones> Layered<'_, Z> {
-    /// `at` as `zone` reads it: by the device's rules if it knows the zone,
-    /// else by the file's.
-    pub fn zoned(&self, zone: &Zone, at: Instant) -> Option<Zoned> {
-        self.known.zoned(zone, at).or_else(|| self.document.zoned(zone, at))
-    }
-
-    /// What the wall clock `local` means in `zone`, by the same order.
-    pub fn at_local(&self, zone: &Zone, local: DateTime) -> Option<Zoned> {
-        self.known.at_local(zone, local).or_else(|| self.document.at_local(zone, local))
+impl<Z: Zones> Zones for Layered<'_, Z> {
+    fn offset_at(&self, zone: &Zone, at: Instant) -> Option<Offset> {
+        self.known.offset_at(zone, at).or_else(|| self.document.offset_at(zone, at))
     }
 }
 
-/// What a calendar's `VTIMEZONE`s say, by their `TZID`.
-pub fn table(timezones: &[&Node<'_>]) -> ZoneTable {
-    let mut table = ZoneTable::new();
-    for node in timezones {
-        let Some(name) = node.find_prop("TZID").map(|tzid| tzid.val.as_str().to_string()) else {
-            continue;
+impl<'a, Z: Zones> Layered<'a, Z> {
+    /// The zones of a file: its `VTIMEZONE`s, and `about`, the year it is
+    /// about (two years from it are where its rules are compared).
+    pub fn new(known: &'a Z, timezones: &[&Node<'_>], about: i32) -> Layered<'a, Z> {
+        let mut zones = Layered {
+            known,
+            document: ZoneTable::new(),
+            names: BTreeMap::new(),
+            written: BTreeMap::new(),
         };
-        let mut transitions: Vec<(Instant, Offset, Offset)> = Vec::new();
-        for part in node
-            .components
-            .iter()
-            .filter(|part| matches!(part.name.as_str(), "STANDARD" | "DAYLIGHT"))
-        {
-            observance(part, &mut transitions);
+        for node in timezones {
+            let Some((tzid, rules)) = rules_of(node) else { continue };
+            let zone = known_as(known, &tzid)
+                .or_else(|| named_by_windows(&tzid))
+                .or_else(|| going_the_same_way(known, &rules, about))
+                .unwrap_or_else(|| Zone::new(tzid.as_str()));
+            if known.offset_at(&zone, EPOCH).is_none() {
+                zones.written.insert(zone.clone(), written_as(node, &zone));
+                zones.document = std::mem::take(&mut zones.document).with(zone.name(), rules);
+            }
+            zones.names.insert(tzid, zone);
         }
-        transitions.sort_by_key(|(at, ..)| *at);
-        let Some(&(_, initial, _)) = transitions.first() else { continue };
-        table = table.with(
-            &name,
-            Rules {
-                initial,
-                changes: transitions.into_iter().map(|(at, _, to)| (at, to)).collect(),
-            },
-        );
+        zones
     }
-    table
+
+    /// The zone a `TZID` stands for, under the name an event is kept with.
+    /// None when neither the device nor the file knows it.
+    pub fn named(&self, tzid: &str) -> Option<Zone> {
+        self.names.get(tzid).cloned().or_else(|| known_as(self.known, tzid))
+    }
+
+    /// The `VTIMEZONE` of a zone only the file knows: its lines, between its
+    /// `BEGIN` and `END`.
+    pub fn only_here(&self, zone: &Zone) -> Option<&str> {
+        self.written.get(zone).map(String::as_str)
+    }
+}
+
+/// The zone `tzid` names, if it is one `known` has.
+fn known_as(known: &impl Zones, tzid: &str) -> Option<Zone> {
+    spellings(tzid)
+        .iter()
+        .map(|name| named_by_windows(name).unwrap_or_else(|| Zone::new(name.as_str())))
+        .find(|zone| known.offset_at(zone, EPOCH).is_some())
+}
+
+/// `Europe/Berlin` for `W. Europe Standard Time`.
+fn named_by_windows(name: &str) -> Option<Zone> {
+    // `UTC` is a name Windows has too, and needs no other.
+    if Zone::new(name).fixed_offset().is_some() {
+        return None;
+    }
+    iana_name(name).map(Zone::new)
+}
+
+/// The names a `TZID` may hold: itself, or the end of a path
+/// (`/mozilla.org/20050126_1/America/Argentina/Salta`), longest first.
+fn spellings(tzid: &str) -> Vec<String> {
+    let mut names = vec![tzid.trim().to_string()];
+    if tzid.starts_with('/') {
+        let segments: Vec<&str> = tzid.trim_matches('/').split('/').collect();
+        let longest = segments.len().min(3);
+        names.extend((1..=longest).rev().map(|length| segments[segments.len() - length..].join("/")));
+    }
+    names
+}
+
+/// The first zone of the world that has the offsets of `rules` in every week
+/// of the two years from `about`.
+fn going_the_same_way(known: &impl Zones, rules: &Rules, about: i32) -> Option<Zone> {
+    const WEEK: i64 = 7 * 86_400;
+    let own = Zone::new("the file's");
+    let table = ZoneTable::new().with(own.name(), rules.clone());
+    let from = year_start(about.clamp(FIRST_YEAR, LAST_YEAR - 2));
+    let weeks: Vec<(Instant, Option<Offset>)> = (0..105)
+        .map(|week| Instant(from.0 + week * WEEK))
+        .map(|at| (at, table.offset_at(&own, at)))
+        .collect();
+    COMMON
+        .into_iter()
+        .chain(windows_zones())
+        .map(Zone::new)
+        .find(|zone| weeks.iter().all(|(at, offset)| known.offset_at(zone, *at) == *offset))
+}
+
+/// A `VTIMEZONE`'s lines, named as the events that use it are.
+fn written_as(node: &Node<'_>, zone: &Zone) -> String {
+    component_lines(node)
+        .into_iter()
+        .map(|line| if line.starts_with("TZID:") { tzid_line(zone) } else { line })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tzid_line(zone: &Zone) -> String {
+    format!("TZID:{}", escape_text(zone.name()))
+}
+
+/// Whether `lines` (what [`Layered::only_here`] gave) are those of `zone`.
+pub fn is_of(lines: &str, zone: &Zone) -> bool {
+    let wanted = tzid_line(zone);
+    lines.split('\n').any(|line| line == wanted)
+}
+
+/// What a `VTIMEZONE` says, and the `TZID` it says it of.
+fn rules_of(node: &Node<'_>) -> Option<(String, Rules)> {
+    let name = node.find_prop("TZID")?.val.as_str().to_string();
+    let mut transitions: Vec<(Instant, Offset, Offset)> = Vec::new();
+    for part in node
+        .components
+        .iter()
+        .filter(|part| matches!(part.name.as_str(), "STANDARD" | "DAYLIGHT"))
+    {
+        observance(part, &mut transitions);
+    }
+    transitions.sort_by_key(|(at, ..)| *at);
+    let &(_, initial, _) = transitions.first()?;
+    let changes = transitions.into_iter().map(|(at, _, to)| (at, to)).collect();
+    Some((name, Rules { initial, changes }))
 }
 
 /// One `STANDARD` or `DAYLIGHT`: each time it starts, as (instant, offset
@@ -128,14 +269,14 @@ fn yearly(rule: &str, start: DateTime, from: Offset) -> Vec<DateTime> {
         if count.is_some_and(|count| out.len() + 1 >= count) {
             break;
         }
-        year += interval;
+        year = year.saturating_add(interval);
     }
     out
 }
 
 /// `2SU` is the second Sunday, `-1SU` the last, `SU` any: (n, weekday).
 fn weekday_of_month(text: &str) -> Option<(i8, Weekday)> {
-    let (n, code) = text.split_at(text.len().checked_sub(2)?);
+    let (n, code) = text.split_at_checked(text.len().checked_sub(2)?)?;
     let n = if n.is_empty() { 1 } else { n.parse().ok()? };
     Some((n, Weekday::from_code(code)?))
 }
@@ -165,43 +306,55 @@ fn day_in_month(year: i32, month: u8, day: i8) -> Option<Date> {
 
 /// A zone as a `VTIMEZONE` covering the years of `samples` (the moments of
 /// the events that use it) and one either side: what the zone's offset
-/// was, and each change of it. A zone `zones` doesn't know is written with
-/// the one offset its samples have. Ends with CRLF.
-pub fn write(zones: &impl Zones, zone: &Zone, samples: &[Zoned]) -> String {
-    let first = samples.iter().map(|at| at.instant).min().unwrap_or_default();
-    let last = samples.iter().map(|at| at.instant).max().unwrap_or_default();
-    let year = |at: Instant| at.utc().map_or(1970, |wall| wall.date.year());
-    let from = year_start(year(first) - 1);
-    let to = year_start(year(last) + 2);
-    let fallback = samples.first().map_or(Offset::UTC, |at| at.offset);
-    let initial = zones.offset_at(zone, from).unwrap_or(fallback);
-    let changes = if zones.offset_at(zone, from).is_some() {
-        transitions(zones, zone, from, to)
-    } else {
-        Vec::new()
-    };
-
-    let mut out = format!("BEGIN:VTIMEZONE\r\nTZID:{}\r\n", zone.name());
-    if changes.is_empty() {
-        component(
-            &mut out,
-            "STANDARD",
-            DateTime::new(Date::new(1970, 1, 1).expect("a date"), TimeOfDay::MIDNIGHT),
-            initial,
-            initial,
-        );
-    }
-    let lowest = changes.iter().map(|(_, _, to)| *to).chain([initial]).min().unwrap_or(initial);
-    for (at, before, after) in changes {
-        let wall = DateTime::from_wall_seconds(at.0 + i64::from(before.0)).expect("an instant inside the calendar");
-        component(&mut out, if after > lowest { "DAYLIGHT" } else { "STANDARD" }, wall, before, after);
+/// was, and each change of it. A zone `zones` doesn't know is written as the
+/// file it came in had it (`kept`, the lines of [`Layered::only_here`]), and
+/// with the one offset its samples have when nobody ever said more of it.
+/// Ends with CRLF.
+pub fn write(zones: &impl Zones, zone: &Zone, samples: &[Zoned], kept: Option<&str>) -> String {
+    let known = zones.offset_at(zone, EPOCH).is_some();
+    let mut out = String::from("BEGIN:VTIMEZONE\r\n");
+    match kept {
+        Some(lines) if !known => lines.split('\n').for_each(|line| out.push_str(&folded(line))),
+        _ => {
+            out.push_str(&folded(&tzid_line(zone)));
+            if known {
+                write_changes(&mut out, zones, zone, samples);
+            } else {
+                write_one_offset(&mut out, samples.first().map_or(Offset::UTC, |at| at.offset));
+            }
+        }
     }
     out.push_str("END:VTIMEZONE\r\n");
     out
 }
 
+fn write_changes(out: &mut String, zones: &impl Zones, zone: &Zone, samples: &[Zoned]) {
+    let year = |at: Instant| at.utc().map_or(FIRST_YEAR, |wall| wall.date.year());
+    let first = samples.iter().map(|at| at.instant).min().unwrap_or_default();
+    let last = samples.iter().map(|at| at.instant).max().unwrap_or_default();
+    let from = year_start(year(first) - 1);
+    let initial = zones.offset_at(zone, from).unwrap_or_default();
+    let changes = transitions(zones, zone, from, year_start(year(last) + 2));
+    if changes.is_empty() {
+        write_one_offset(out, initial);
+    }
+    let lowest = changes.iter().map(|(_, _, to)| *to).chain([initial]).min().unwrap_or(initial);
+    for (at, before, after) in changes {
+        if let Some(wall) = DateTime::from_wall_seconds(at.0 + i64::from(before.0)) {
+            component(out, if after > lowest { "DAYLIGHT" } else { "STANDARD" }, wall, before, after);
+        }
+    }
+}
+
+fn write_one_offset(out: &mut String, offset: Offset) {
+    let start = DateTime::new(Date::new(FIRST_YEAR, 1, 1).expect("a date"), TimeOfDay::MIDNIGHT);
+    component(out, "STANDARD", start, offset, offset);
+}
+
+/// The first moment of a year, or of the nearest one the calendar has: a
+/// mistyped `99990101` is a year too, with none after it.
 fn year_start(year: i32) -> Instant {
-    let first = Date::new(year, 1, 1).expect("a year inside the calendar");
+    let first = Date::new(year.clamp(1, 9999), 1, 1).expect("a year inside the calendar");
     Instant(DateTime::new(first, TimeOfDay::MIDNIGHT).wall_seconds())
 }
 
