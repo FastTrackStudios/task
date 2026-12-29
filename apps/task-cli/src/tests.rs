@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use commands::{Command, Env, Reply, Services, execute};
 use people::Creator;
-use time::{Date, Instant, Zone};
+use time::{Date, FixedZones, Instant, Zone};
 
 use crate::{
     parse::{Invocation, parse},
+    place::{Place, PlaceError, Said},
     render::render,
 };
 
@@ -12,6 +15,7 @@ fn env() -> Env {
     Env {
         now: Instant::parse_rfc3339("2026-12-11T12:00:00Z").expect("a time"),
         zone: Zone::utc(),
+        zones: Arc::new(FixedZones),
         creator: Creator::new("user:ana", "Ana"),
     }
 }
@@ -120,4 +124,64 @@ fn the_import_command_reads_its_folder_flags_and_zone() {
     assert!(read(&["import", "old-task", "a", "b"]).is_err(), "one folder");
     assert!(read(&["import", "new-task", "a"]).is_err(), "only old Task is imported");
     assert!(read(&["import", "old-task", "a", "--zone"]).is_err(), "--zone wants a value");
+}
+
+/// What the environment says, in a computer set to New York.
+fn said(offset: Option<&str>, zone: Option<&str>) -> Said {
+    Said {
+        offset: offset.map(str::to_string),
+        zone: zone.map(str::to_string),
+        computer: Some("America/New_York".to_string()),
+    }
+}
+
+/// The day at `now` for someone in `place`.
+fn today_in(place: &Place, now: &str) -> Date {
+    let env = Env {
+        now: Instant::parse_rfc3339(now).expect("a time"),
+        zone: place.days.clone(),
+        zones: Arc::new(place.zones.clone()),
+        ..env()
+    };
+    env.today()
+}
+
+#[test]
+fn the_day_is_the_one_where_the_computer_is_summer_and_winter() {
+    let here = Place::read(&said(None, None)).expect("a place");
+    // 20:30 on 11 December, and 00:30 on 11 July (an hour nearer to UTC).
+    assert_eq!(today_in(&here, "2026-12-12T01:30:00Z"), day("2026-12-11"));
+    assert_eq!(today_in(&here, "2026-07-11T04:30:00Z"), day("2026-07-11"));
+}
+
+#[test]
+fn a_zone_that_is_set_wins_over_the_computers_and_an_offset_over_both() {
+    let evening = "2026-12-12T01:30:00Z";
+    let london = Place::read(&said(None, Some("Europe/London"))).expect("a place");
+    assert_eq!(today_in(&london, evening), day("2026-12-12"));
+    assert_eq!(london.zones.home(), Some(&Zone::new("Europe/London")));
+
+    let offset = Place::read(&said(Some("+02:00"), None)).expect("a place");
+    assert_eq!(offset.days, Zone::new("+02:00"));
+    assert_eq!(
+        offset.zones.home(),
+        Some(&Zone::new("America/New_York")),
+        "an event that says `local` was made where the computer is, all the same"
+    );
+    // Set to nothing is not set.
+    assert_eq!(Place::read(&said(Some(""), Some(""))), Place::read(&said(None, None)));
+}
+
+#[test]
+fn a_zone_nobody_has_is_said_and_a_computer_with_no_zone_reads_utc() {
+    assert_eq!(
+        Place::read(&said(None, Some("Mars/Olympus"))),
+        Err(PlaceError::Zone("Mars/Olympus".into()))
+    );
+    assert_eq!(
+        Place::read(&said(Some("two hours"), None)),
+        Err(PlaceError::Offset("two hours".into()))
+    );
+    let nowhere = Place::read(&Said::default()).expect("a place");
+    assert_eq!(nowhere.days, Zone::utc());
 }

@@ -47,7 +47,9 @@ pub const USAGE: &str = "usage: task [--json] <command>
 
 Dates are YYYY-MM-DD. It reads and writes the documents in Drive, as org
 $TASK_ORG (default `personal`), through the node at $TASK_NODE (default: this
-computer's own). $TASK_OFFSET (+02:00) is the zone days are read in.";
+computer's own). Days are read in the zone this computer is in, or the one in
+$TASK_ZONE (Europe/London); $TASK_OFFSET (+02:00) reads them that far from UTC
+instead, summer and winter.";
 
 /// A mistake in the arguments, said in words.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

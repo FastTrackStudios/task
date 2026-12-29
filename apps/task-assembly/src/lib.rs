@@ -15,8 +15,11 @@
 //!
 //! Also here, for the always-on peer and the command line:
 //!
-//! - [`build_with_zones`] and [`live_with_zones`]: the same, with a time zone
-//!   database for the calendar (the plain ones know UTC and fixed offsets).
+//! - [`build_with_zones`]: the same, with a time zone database for the
+//!   calendar ([`build`] knows UTC and fixed offsets).
+//! - [`PersonZones`]: that database for one person, whose own zone is also the
+//!   one called `local`: what [`live`] is handed, and a screen's clock or a
+//!   command asks. [`computer_zone`] says which zone a computer is in.
 //! - [`Live::source`]: the documents themselves, so another assembly can open
 //!   `task:caldav` or `task:reminder` through the same connection.
 //! - [`reminders`]: the reminders document, for a screen that shows them.
@@ -53,6 +56,10 @@ use timer::TimersRef;
 use timer_document::TimerDocument;
 use todo::TodosRef;
 use todo_document::TodoDocument;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use zone_database::computer_zone;
+pub use zone_database::{LOCAL, PersonZones};
 
 /// The five services, and what other apps have scheduled. Cheap to clone:
 /// every clone is the same services.
@@ -154,14 +161,11 @@ pub struct Live {
 /// read on a thread of their own for as long as the process runs. Returns at
 /// once, with this device's own copies; the node's changes arrive as they
 /// come, offline too.
-pub fn live(options: Options) -> Live {
-    // The IANA database, compiled in (on wasm too), so a weekly event keeps
-    // its wall time across a change of clocks on every device.
-    live_with_zones(options, zone_database::ZoneDatabase)
-}
-
-/// [`live`], with `zones` for the calendar ([`build_with_zones`]).
-pub fn live_with_zones(options: Options, zones: impl Zones + Send + Sync + 'static) -> Live {
+///
+/// `zones` are the person's ([`PersonZones`]: the IANA database, compiled in,
+/// on wasm too), so a weekly event keeps its wall time across a change of
+/// clocks on every device, whichever app wrote it.
+pub fn live(options: Options, zones: impl Zones + Send + Sync + 'static) -> Live {
     let drive = DriveDocuments::connect(&options.org, options.node, options.token);
     drive.follow_events();
     let services = build_with_zones(Arc::new(drive.clone()), zones);

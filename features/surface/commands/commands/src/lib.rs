@@ -13,7 +13,10 @@
 
 pub mod mcp;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use capture::{Capture, CaptureAction, CaptureError, CaptureId, Captures, CapturesRef, Response, Source, Status as CaptureStatus};
 use event::{Event, EventAction, EventError, Events, EventsRef, Window};
@@ -22,7 +25,7 @@ use process::{Card, Outcome, ProcessError, Sink, Write, WriteError, carry_out, p
 use project::{ProjectId, Projects, ProjectsRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, Duration, FixedZones, Instant, Interval, Zone, Zones};
+use time::{Date, Duration, Instant, Interval, Offset, Zone, Zones};
 use timer::{EntryId, For, TimerAction, TimerError, Timers, TimersRef};
 use todo::{Status as TodoStatus, Todo, TodoAction, TodoError, TodoId, Todos, TodosRef};
 
@@ -132,19 +135,30 @@ pub enum Decision {
     Delete,
 }
 
-/// When and who: what a command needs from the world, given by the caller so
-/// a test can say what time it is.
-#[derive(Debug, Clone)]
+/// When, where and who: what a command needs from the world, given by the
+/// caller so a test can say what time it is.
+#[derive(Clone)]
 pub struct Env {
     pub now: Instant,
+    /// The zone days are read in, by its name (`America/New_York`): what an
+    /// event added here is stored in.
     pub zone: Zone,
+    /// What a zone's clock says on any day: today's offset is not the one a
+    /// report of last month, or a meeting since October, needs.
+    pub zones: Arc<dyn Zones + Send + Sync>,
     pub creator: Creator,
+}
+
+impl Zones for Env {
+    fn offset_at(&self, zone: &Zone, at: Instant) -> Option<Offset> {
+        self.zones.offset_at(zone, at)
+    }
 }
 
 impl Env {
     /// The day it is, where `zone` is.
     pub fn today(&self) -> Date {
-        FixedZones.zoned(&self.zone, self.now).map_or_else(
+        self.zoned(&self.zone, self.now).map_or_else(
             || Date::from_days(self.now.0.div_euclid(86_400)).expect("a date"),
             |zoned| zoned.date(),
         )
@@ -402,7 +416,7 @@ fn today(services: &Services, env: &Env) -> Reply {
         today: env.today(),
         now: env.now,
         zone: env.zone.clone(),
-        zones: &FixedZones,
+        zones: env,
     };
     let shown = today::today(&todos, &captures, &timers, &calendar, &clock);
     Reply::Today {
@@ -433,7 +447,7 @@ fn report(services: &Services, env: &Env, from: Date, to: Date) -> Result<Reply,
         }
     }
     let log = services.timers.log().settled();
-    let report = time_report::report(&log, interval, env.now, &env.zone, &FixedZones, &directory);
+    let report = time_report::report(&log, interval, env.now, &env.zone, env, &directory);
     Ok(Reply::Report {
         total_seconds: report.total.as_seconds(),
         by_day: report
@@ -462,8 +476,8 @@ fn days(env: &Env, from: Date, to: Date) -> Result<Window, Failure> {
     if to < from {
         return Err(Failure::Input("the range runs backwards".into()));
     }
-    let first = today::day_window(from, &env.zone, &FixedZones);
-    let last = today::day_window(to, &env.zone, &FixedZones);
+    let first = today::day_window(from, &env.zone, env);
+    let last = today::day_window(to, &env.zone, env);
     Ok(Window::new(first.from, last.to, env.zone.clone()))
 }
 
@@ -475,7 +489,7 @@ fn when(env: &Env, start: &str, end: &str) -> Result<time::When, Failure> {
     if end < start {
         return Err(Failure::Input("the event ends before it starts".into()));
     }
-    let zoned = |at: Instant| FixedZones.zoned(&env.zone, at).unwrap_or_else(|| time::Zoned::utc(at));
+    let zoned = |at: Instant| env.zoned(&env.zone, at).unwrap_or_else(|| time::Zoned::utc(at));
     Ok(time::When::Timed {
         start: zoned(start),
         end: zoned(end),

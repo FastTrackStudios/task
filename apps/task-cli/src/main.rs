@@ -13,9 +13,10 @@ use commands::{Env, Services, execute, mcp::Commands};
 use people::Creator;
 use task_cli::{
     parse::{Invocation, parse},
+    place::{Place, Said},
     render::render,
 };
-use time::{Instant, Offset, Zone};
+use time::Instant;
 
 /// How long to wait for Drive before working from this device's copy.
 const CONNECT: Duration = Duration::from_secs(3);
@@ -34,23 +35,38 @@ fn main() -> ExitCode {
     run()
 }
 
-fn environment() -> Env {
+/// What this shell and this computer say about where the person is.
+fn said() -> Said {
+    Said {
+        offset: std::env::var("TASK_OFFSET").ok(),
+        zone: std::env::var("TASK_ZONE").ok(),
+        computer: task_assembly::computer_zone(),
+    }
+}
+
+/// Now, for whoever is at this computer, in `place`. Asked for at each
+/// command: `task mcp` runs past midnight and across a change of clocks.
+fn environment(place: &Place) -> Env {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let zone = std::env::var("TASK_OFFSET")
-        .ok()
-        .and_then(|offset| offset.parse::<Offset>().ok())
-        .map_or_else(Zone::utc, Zone::fixed);
     let who = std::env::var("USER").unwrap_or_else(|_| "me".to_string());
     Env {
         now: Instant(i64::try_from(now).unwrap_or(i64::MAX)),
-        zone,
+        zone: place.days.clone(),
+        zones: Arc::new(place.zones.clone()),
         creator: Creator::new(&format!("user:{who}"), &who),
     }
 }
 
 fn run() -> ExitCode {
+    let place = match Place::read(&said()) {
+        Ok(place) => place,
+        Err(why) => {
+            eprintln!("{why}");
+            return ExitCode::from(2);
+        }
+    };
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let invocation = match parse(&args, &environment()) {
+    let invocation = match parse(&args, &environment(&place)) {
         Ok(invocation) => invocation,
         Err(usage) => {
             eprintln!("{usage}");
@@ -61,11 +77,12 @@ fn run() -> ExitCode {
         println!("{}", task_cli::parse::USAGE);
         return ExitCode::SUCCESS;
     }
-    let live = task_assembly::live(task_assembly::Options {
+    let options = task_assembly::Options {
         org: std::env::var("TASK_ORG").unwrap_or_else(|_| "personal".to_string()),
         node: std::env::var("TASK_NODE").ok(),
         token: std::env::var("TASK_TOKEN").ok(),
-    });
+    };
+    let live = task_assembly::live(options, place.zones.clone());
     // Offline, what is read is this device's copy, and what is written is
     // sent on the next connection.
     live.wait_synced(CONNECT);
@@ -78,7 +95,7 @@ fn run() -> ExitCode {
             zone,
             json,
         } => import(&live, &folder, dry_run, zone, json),
-        Invocation::Run { command, json } => match execute(&services, &environment(), command) {
+        Invocation::Run { command, json } => match execute(&services, &environment(&place), command) {
             Ok(reply) if json => {
                 println!("{}", serde_json::to_string_pretty(&reply).expect("a reply is JSON"));
                 ExitCode::SUCCESS
@@ -92,7 +109,7 @@ fn run() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Invocation::Mcp => serve(&services),
+        Invocation::Mcp => serve(&services, place),
     };
     if !live.flush(FLUSH) {
         eprintln!("not on the Drive node yet: kept on this device, sent when it connects");
@@ -123,8 +140,8 @@ fn import(live: &task_assembly::Live, folder: &str, dry_run: bool, zone: Option<
     }
 }
 
-fn serve(services: &Services) -> ExitCode {
-    let surface = Commands::new(services.clone(), Arc::new(environment));
+fn serve(services: &Services, place: Place) -> ExitCode {
+    let surface = Commands::new(services.clone(), Arc::new(move || environment(&place)));
     let server = Server::new("task", env!("CARGO_PKG_VERSION"), Arc::new(surface));
     let stdin = io::stdin();
     let mut stdout = io::stdout();

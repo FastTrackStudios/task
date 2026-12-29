@@ -68,7 +68,7 @@ A TOML file (`--config <file>`, else `$TASK_PEER_CONFIG`, else
 |---|---|---|---|
 | `org` | `TASK_PEER_ORG` | `personal` | whose documents (`<org>/task:event`) |
 | `owner` | `TASK_PEER_OWNER` | `me` | the name calendar apps see; the author of what MCP writes |
-| `zone` | `TASK_PEER_ZONE` | `UTC` | the owner's IANA zone: which day it is, what a time with no zone means |
+| `zone` | `TASK_PEER_ZONE` | `UTC` | the owner's IANA zone: which day it is, what a time with no zone means, and the zone of an event an older app stamped only `local` |
 | `bind` | `TASK_PEER_BIND` | `127.0.0.1:8780` | where it listens |
 | `data_dir` | `TASK_PEER_DATA_DIR` | `/var/lib/task-peer` | its copies of the documents, the issuer's keys |
 | `issuer` | `TASK_PEER_ISSUER` | `https://auth.fasttrackstudio.app` | whose published keys check bearer tokens |

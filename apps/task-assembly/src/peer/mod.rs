@@ -1,7 +1,8 @@
 //! The always-on Task peer, built.
 //!
-//! [`connect`] opens Task's live services over Drive (with the IANA zone
-//! database, so a weekly event keeps its hour across a change of clocks) and
+//! [`connect`] opens Task's live services over Drive (with the owner's zones:
+//! the IANA database, so a weekly event keeps its hour across a change of
+//! clocks, and the configured zone for an event that only says `local`) and
 //! the two documents only the peer reads: the outside calendar accounts and
 //! the reminders. [`peer`] makes the routes and the three loops that run for
 //! as long as the program does: the issuer's keys kept fresh, the outside
@@ -13,7 +14,7 @@ use sync::CaldavSyncer;
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
-use crate::{Live, Options, Services, live_with_zones, reminders};
+use crate::{Live, Options, PersonZones, Services, live, reminders};
 use architect::Traced;
 use architect_mcp::Server;
 use axum::Router;
@@ -36,7 +37,6 @@ use peer_server::{
 use people::Creator;
 use reminder::{RemindersRef, Rules};
 use time::{Duration as Span, Instant, Zone, Zones};
-use zone_database::ZoneDatabase;
 
 /// What the peer's own part of the program is told, to say what is wrong.
 #[derive(Debug, thiserror::Error)]
@@ -66,18 +66,19 @@ pub struct Connection {
 ///
 /// [`StartError::Zone`] when the configured zone isn't in the database.
 pub fn connect(config: &Config, token: Option<String>) -> Result<Connection, StartError> {
-    if !ZoneDatabase.knows(&Zone::new(config.zone.clone())) {
+    let zones = zones_of(config);
+    if zones.home().is_none() {
         return Err(StartError::Zone(config.zone.clone()));
     }
     // The client's folder is one for the whole process: before connecting.
     keep_copies_in(&config.documents_dir());
-    let live = live_with_zones(
+    let live = live(
         Options {
             org: config.org.clone(),
             node: config.drive.node.clone(),
             token,
         },
-        ZoneDatabase,
+        zones,
     );
     let source: Arc<dyn DocumentSource> = live.source();
     Ok(Connection {
@@ -86,6 +87,11 @@ pub fn connect(config: &Config, token: Option<String>) -> Result<Connection, Sta
         reminders: reminders(&*source),
         live,
     })
+}
+
+/// The zones as the owner means them, from the one zone the settings name.
+fn zones_of(config: &Config) -> PersonZones {
+    PersonZones::new(Some(Zone::new(config.zone.clone())))
 }
 
 /// A loop that runs for as long as the program does.
@@ -151,7 +157,7 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
         connection.services.events.clone(),
         Arc::new(SharedSecrets::open(&config.credentials_file)?),
         || caldav_client::ReqwestTransport::new().map_err(|why| why.to_string()),
-        ZoneDatabase,
+        zones_of(config),
     ))
 }
 
@@ -159,7 +165,8 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
 /// services every other front end does.
 fn routes(config: &Config, services: &Services, auth: Arc<Authenticator>, online: Arc<dyn Fn() -> bool + Send + Sync>) -> Router {
     let zone = Zone::new(config.zone.clone());
-    let store = TaskStore::new(services.events.clone(), ZoneDatabase, now)
+    let zones = zones_of(config);
+    let store = TaskStore::new(services.events.clone(), zones.clone(), now)
         .shown(Shown::default())
         .floating(zone.clone());
     let dav = caldav_server::router(
@@ -174,15 +181,14 @@ fn routes(config: &Config, services: &Services, auth: Arc<Authenticator>, online
         },
     );
     let creator = Creator::new(&format!("user:{}", config.owner), &config.owner);
+    let zones: Arc<dyn Zones + Send + Sync> = Arc::new(zones);
     let commands = Commands::new(
         services.into(),
-        Arc::new(move || {
-            let now = now();
-            Env {
-                now,
-                zone: ZoneDatabase.offset_at(&zone, now).map_or_else(Zone::utc, Zone::fixed),
-                creator: creator.clone(),
-            }
+        Arc::new(move || Env {
+            now: now(),
+            zone: zone.clone(),
+            zones: zones.clone(),
+            creator: creator.clone(),
         }),
     );
     router(Parts {
@@ -206,7 +212,7 @@ fn now() -> Instant {
 /// [`StartError`] for a secrets file that can't be read, or a TLS setup that
 /// can't be made.
 pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError> {
-    let zone = Zone::new(config.zone.clone());
+    let (zone, zones) = (Zone::new(config.zone.clone()), zones_of(config));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let secrets = Arc::new(SharedSecrets::open(&config.credentials_file)?);
     let keys = Arc::new(KeyCache::from_file(&config.issuer_keys_file()));
@@ -238,7 +244,7 @@ pub fn peer(config: &Config, connection: &Connection) -> Result<Peer, StartError
             timers: &watching.timers,
             reminders: &reminders,
         };
-        let done = tick(&watched, now(), &zone, &ZoneDatabase, &rules);
+        let done = tick(&watched, now(), &zone, &zones, &rules);
         if done.raised + done.pruned > 0 || !done.refused.is_empty() {
             tracing::info!(
                 reminders.raised = done.raised,

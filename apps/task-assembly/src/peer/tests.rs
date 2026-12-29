@@ -112,21 +112,34 @@ mod routes {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
+    use document_items::MemoryDocuments;
+    use event::{Event, EventAction, Recurrence};
     use peer_server::{
         auth::Authenticator,
         clock::{Clock, SystemClock},
         files::SharedSecrets,
         keys::KeyCache,
     };
+    use time::{Duration, Offset, When, Zone, Zoned};
     use tower::ServiceExt;
 
     use super::*;
-    use crate::peer::routes;
+    use crate::{
+        Services, build, build_with_zones,
+        peer::{routes, zones_of},
+    };
 
     const PASSWORD: &str = "phone-secret-pass";
 
+    fn settings(zone: &str) -> peer_config::Config {
+        peer_config::Config::parse(&format!("zone = \"{zone}\"\n"), &Default::default()).expect("settings")
+    }
+
     fn app() -> axum::Router {
-        let config = peer_config::Config::parse("zone = \"Europe/London\"\n", &Default::default()).expect("settings");
+        app_over(&settings("Europe/London"), &crate::in_memory())
+    }
+
+    fn app_over(config: &peer_config::Config, services: &Services) -> axum::Router {
         let mut secrets = Secrets::default();
         secrets.add_app_password("iphone", PASSWORD).expect("added");
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -138,7 +151,7 @@ mod routes {
             Arc::new(KeyCache::new()),
             clock,
         );
-        routes(&config, &crate::in_memory(), Arc::new(auth), Arc::new(|| true))
+        routes(config, services, Arc::new(auth), Arc::new(|| true))
     }
 
     fn basic(password: &str) -> String {
@@ -238,6 +251,50 @@ mod routes {
             let (status, _, body) = send(&app, propfind("/dav/principals/me/", Some(&good), "<B:calendar-home-set/>")).await;
             assert_eq!(status.as_u16(), 207, "{body}");
             assert!(body.contains("/dav/calendars/me/"), "{body}");
+        });
+    }
+
+    /// Tuesdays at 19:00 from 15 December, stamped as the app did before it
+    /// knew its device's zone by name: `local`, five hours behind UTC.
+    fn stamped_local() -> Event {
+        let start = Zoned::new(
+            Instant::parse_rfc3339("2026-12-16T00:00:00Z").expect("a time"),
+            Zone::new("local"),
+            Offset::hours_minutes(-5, 0),
+        );
+        let when = When::Timed {
+            end: start.plus(Duration::hours(1)),
+            start,
+        };
+        let mut event = Event::new("rehearsal", "Rehearsal", when);
+        event.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+        event
+    }
+
+    #[test]
+    fn a_phone_is_told_the_owners_zone_for_an_event_an_older_app_stamped_local() {
+        let documents = Arc::new(MemoryDocuments::new());
+        // Stored by an app that knew no zone by name.
+        build(documents.clone())
+            .events
+            .execute(EventAction::Add { event: stamped_local() })
+            .expect("added");
+        let config = settings("America/New_York");
+        let services = build_with_zones(documents, zones_of(&config));
+        runtime().block_on(async {
+            let get = Request::builder()
+                .uri("/dav/calendars/me/task/rehearsal.ics")
+                .header("Authorization", basic(PASSWORD))
+                .body(Body::empty())
+                .expect("a request");
+            let (status, _, body) = send(&app_over(&config, &services), get).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("DTSTART;TZID=America/New_York:20261215T190000"), "{body}");
+            assert!(!body.contains("TZID=local"), "{body}");
+            assert!(
+                body.contains("TZOFFSETTO:-0400"),
+                "the phone is told when the clocks change: {body}"
+            );
         });
     }
 

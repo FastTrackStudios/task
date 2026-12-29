@@ -18,6 +18,7 @@ use task_assembly::{Live, Options, Services};
 
 use crate::{
     account,
+    clock::DeviceZones,
     platform::{self, Browser},
 };
 
@@ -84,11 +85,12 @@ impl Connected {
     /// copies; the node's changes arrive as they come.
     pub fn open(session: &Session, generation: u64) -> Connected {
         platform::prepare();
-        let live = task_assembly::live(Options {
+        let options = Options {
             org: org_of(session),
             node: Some(sync_url(&node_of(session))),
             token: session.tokens.as_ref().map(|tokens| tokens.access_token.clone()),
-        });
+        };
+        let live = task_assembly::live(options, DeviceZones);
         Connected {
             services: live.services.clone(),
             live: Some(live.clone()),
