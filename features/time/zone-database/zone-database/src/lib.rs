@@ -6,6 +6,20 @@
 //! zones (the always-on peer laying out a weekly event across a change of
 //! clocks, the importer reading old Task's days) hands it to the services.
 //! Only an assembly depends on it.
+//!
+//! - [`ZoneDatabase`]: the database itself.
+//! - [`PersonZones`]: the database for one person, who also has a zone called
+//!   `local` ([`LOCAL`]): what every front end and the peer hand their
+//!   services.
+//! - [`computer_zone`]: the name of the zone this computer is in.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod computer;
+mod person;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use computer::computer_zone;
+pub use person::{LOCAL, PersonZones};
 
 use jiff::{Timestamp, tz::TimeZone};
 use time::{Instant, Offset, Zone, Zones, iana_name};
@@ -22,10 +36,13 @@ impl ZoneDatabase {
     }
 }
 
+/// The rules of a zone by its name. `Etc/Unknown`, which a browser says when
+/// it can't tell where it is, is no zone.
 fn rules_of(zone: &Zone) -> Option<TimeZone> {
     TimeZone::get(zone.name())
         .ok()
         .or_else(|| TimeZone::get(iana_name(zone.name())?).ok())
+        .filter(|rules| !rules.is_unknown())
 }
 
 impl Zones for ZoneDatabase {

@@ -1,6 +1,6 @@
 use time::{Date, DateTime, Instant, Offset, Resolution, TimeOfDay, Zone, Zones};
 
-use super::ZoneDatabase;
+use super::{LOCAL, PersonZones, ZoneDatabase, computer::named_by, computer_zone};
 
 fn instant(text: &str) -> Instant {
     Instant::parse_rfc3339(text).expect("an instant")
@@ -82,4 +82,52 @@ fn outlooks_zone_names_are_the_databases_own() {
     for name in time::windows_zones() {
         assert!(ZoneDatabase.knows(&zone(name)), "{name}");
     }
+}
+
+#[test]
+fn local_is_the_zone_the_person_is_in_and_is_answered_by_its_real_name() {
+    let zones = PersonZones::new(Some(zone("America/New_York")));
+    let (winter, summer) = (instant("2026-01-15T12:00:00Z"), instant("2026-07-15T12:00:00Z"));
+    assert_eq!(zones.offset_at(&zone(LOCAL), winter), Some(Offset(-5 * 3600)));
+    assert_eq!(zones.offset_at(&zone(LOCAL), summer), Some(Offset(-4 * 3600)));
+
+    let read = zones.zoned(&zone(LOCAL), summer).expect("a moment there");
+    assert_eq!((read.zone.name(), read.instant), ("America/New_York", summer));
+    let seven = DateTime::new(
+        "2026-07-14".parse().expect("a date"),
+        TimeOfDay::new(19, 0, 0).expect("a time of day"),
+    );
+    let written = zones.at_local(&zone(LOCAL), seven).expect("a moment there");
+    assert_eq!(
+        (written.zone.name(), written.instant),
+        ("America/New_York", instant("2026-07-14T23:00:00Z"))
+    );
+
+    // Every other zone is the database's.
+    assert_eq!(
+        zones.zoned(&zone("Europe/London"), summer),
+        ZoneDatabase.zoned(&zone("Europe/London"), summer)
+    );
+    assert_eq!(zones.offset_at(&zone("Mars/Olympus"), summer), None);
+}
+
+#[test]
+fn local_means_nothing_when_nobody_knows_where_the_person_is() {
+    let at = instant("2026-07-15T12:00:00Z");
+    for home in [None, Some(zone("Mars/Olympus")), Some(zone("Etc/Unknown")), Some(zone(LOCAL))] {
+        let zones = PersonZones::new(home);
+        assert_eq!(zones.home(), None);
+        assert_eq!(zones.zoned(&zone(LOCAL), at), None);
+        assert!(zones.zoned(&zone("Europe/London"), at).is_some());
+    }
+}
+
+#[test]
+fn the_computers_own_zone_is_read_by_name() {
+    assert_eq!(named_by("America/New_York").as_deref(), Some("America/New_York"));
+    assert_eq!(named_by(":Europe/London").as_deref(), Some("Europe/London"));
+    assert_eq!(named_by(":/etc/localtime"), None, "a file is not a name");
+    assert_eq!(named_by(""), None);
+    // Whatever this computer says, it is a name or nothing.
+    assert!(computer_zone().is_none_or(|name| !name.is_empty()));
 }
