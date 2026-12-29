@@ -84,7 +84,11 @@ pub fn decide(
 
 /// Stop the clock of a to-do done now, and complete it or leave it open.
 pub fn follow(services: &InboxServices, how: &process::Follow) -> Result<(), String> {
-    services.run(&process::follow(how).writes).map_err(|failed| words_for(&failed))
+    use timer::Timers as _;
+    let timers = services.timers.log();
+    services
+        .run(&process::follow(how, &timers).writes)
+        .map_err(|failed| words_for(&failed))
 }
 
 /// Take a decision back: write the capture as it was.
