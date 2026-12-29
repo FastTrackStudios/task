@@ -173,3 +173,42 @@ fn a_capture_deleted_on_one_device_and_edited_on_another_ends_the_same_everywher
     meet(&mut network);
     assert_eq!(phone.list(), laptop.list());
 }
+
+#[test]
+fn an_assistants_capture_is_still_the_assistants_on_every_device_after_a_lossy_network() {
+    let (devices, mut network) = devices(3);
+    let assistant = Creator::new("bot:helper", "Helper");
+    devices[0]
+        .execute(add(Capture::new(
+            "a",
+            "Renew the domain",
+            Source::Mcp,
+            Instant(1),
+            assistant.clone(),
+        )
+        .suggested()))
+        .unwrap();
+    devices[1].execute(add(capture("b", "call the dentist", 2))).unwrap();
+    network.send();
+    meet(&mut network);
+
+    // The person keeps it on one device and rewords it on another, at once.
+    devices[1].execute(CaptureAction::Keep { id: id("a") }).unwrap();
+    devices[2]
+        .execute(CaptureAction::Edit {
+            id: id("a"),
+            words: "Renew the domain by friday".into(),
+        })
+        .unwrap();
+    network.send();
+    network.deliver(Weather::STORMY);
+    meet(&mut network);
+
+    for device in &devices {
+        let suggested = device.get(id("a")).unwrap();
+        assert_eq!(suggested.status, Status::Open, "kept: an ordinary capture now");
+        assert_eq!((suggested.source, suggested.creator), (Source::Mcp, assistant.clone()));
+        let own = device.get(id("b")).unwrap();
+        assert_eq!((own.source, own.creator), (Source::Ui, Creator::new("user:1", "Ana")));
+    }
+}

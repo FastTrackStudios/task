@@ -90,7 +90,9 @@ pub enum Kind {
     Lecture,
 }
 
-/// The surface a capture came from. An assistant says `mcp`, never `agent`.
+/// The surface a capture came from. An assistant says `mcp`, never `agent`,
+/// and never `cli`, whatever program carries its words: it is how the inbox
+/// tells an assistant's capture from the person's own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "String", into = "String")]
 #[schemars(with = "String")]
@@ -243,8 +245,24 @@ impl Capture {
         }
     }
 
+    /// The same capture offered for a yes or a no instead of taken as read:
+    /// what an assistant adds when it suggests something.
+    pub fn suggested(self) -> Capture {
+        Capture {
+            status: Status::Suggested,
+            ..self
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.status == Status::Open
+    }
+
+    /// What was written beyond the first line: the first names the thing,
+    /// and this is the rest of what the person had to say about it. Empty
+    /// when there is one line.
+    pub fn beyond_first_line(&self) -> &str {
+        self.words.trim().split_once('\n').map_or("", |(_, rest)| rest.trim())
     }
 
     /// In the review queue on `today`: open, and never snoozed or snoozed to

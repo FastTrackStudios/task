@@ -95,7 +95,9 @@ pub fn it_refuses_what_the_rule_refuses<S: Captures>(new: impl Fn() -> S) {
             words: "  ".into(),
             ..capture("c", 3)
         }),
-        CaptureAction::Keep { id: id("a") },
+        CaptureAction::Keep { id: id("done") },
+        CaptureAction::StillWaiting { id: id("done") },
+        CaptureAction::StillWaiting { id: id("zz") },
         CaptureAction::Delete { id: id("zz") },
         CaptureAction::Edit {
             id: id("done"),
@@ -141,6 +143,57 @@ pub fn a_subscriber_hears_every_change<S: Captures>(new: impl Fn() -> S) {
     assert_eq!(store.changes().next().now_or_never().flatten(), Some(store.list()));
 }
 
+/// An action that leaves the captures as they were (asking whether one still
+/// waits, keeping one that is already kept) is allowed, and nobody is told of
+/// a change that did not happen.
+pub fn nobody_hears_of_a_change_that_changed_nothing<S: Captures>(new: impl Fn() -> S) {
+    let store = new();
+    store.execute(add(capture("a", 1))).expect("it's added");
+    let before = store.list();
+    let mut changes = store.changes();
+    assert_eq!(changes.next().now_or_never().flatten(), Some(before.clone()));
+    for action in [CaptureAction::StillWaiting { id: id("a") }, CaptureAction::Keep { id: id("a") }] {
+        assert_eq!(store.execute(action.clone()), Ok(()), "{action:?}");
+        assert_eq!(store.list(), before, "{action:?}");
+        assert!(changes.next().now_or_never().is_none(), "{action:?} is not a change");
+    }
+}
+
+/// A capture an assistant made says so, with its own name on it, and goes on
+/// saying so whatever a person then does with it.
+pub fn an_assistants_capture_stays_its_own<S: Captures>(new: impl Fn() -> S) {
+    let store = new();
+    let assistant = Creator::new("bot:helper", "Helper");
+    store
+        .execute(add(Capture::new(
+            "a",
+            "Renew the domain",
+            Source::Mcp,
+            Instant(1),
+            assistant.clone(),
+        )
+        .suggested()))
+        .expect("it's offered");
+    let decisions = [
+        CaptureAction::Keep { id: id("a") },
+        CaptureAction::Edit {
+            id: id("a"),
+            words: "Renew the domain by friday".into(),
+        },
+        CaptureAction::Later {
+            id: id("a"),
+            response: Response::Good,
+            today: day("2026-12-11"),
+        },
+        CaptureAction::Process { id: id("a"), into: None },
+    ];
+    for action in decisions {
+        store.execute(action.clone()).expect("allowed");
+        let kept = store.get(id("a")).expect("it's there");
+        assert_eq!((kept.source, kept.creator), (Source::Mcp, assistant.clone()), "after {action:?}");
+    }
+}
+
 /// Every promise above as a `#[test]` of its own, in a module called
 /// `conformance`. Give it `Fn() -> impl Captures`. One call per test file.
 #[macro_export]
@@ -164,6 +217,16 @@ macro_rules! suite {
             #[test]
             fn a_subscriber_hears_every_change() {
                 $crate::a_subscriber_hears_every_change($new);
+            }
+
+            #[test]
+            fn nobody_hears_of_a_change_that_changed_nothing() {
+                $crate::nobody_hears_of_a_change_that_changed_nothing($new);
+            }
+
+            #[test]
+            fn an_assistants_capture_stays_its_own() {
+                $crate::an_assistants_capture_stays_its_own($new);
             }
         }
     };

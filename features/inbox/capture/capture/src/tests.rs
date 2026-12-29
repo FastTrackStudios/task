@@ -268,13 +268,63 @@ fn a_suggestion_is_kept_or_accepted_in_passing() {
         },
     );
     assert_eq!(later.get(&id("s")).unwrap().status, Status::Open, "any decision accepts it");
+}
+
+#[test]
+fn keeping_a_suggestion_twice_leaves_an_ordinary_capture_and_is_no_error() {
+    let suggested = Capture {
+        source: Source::Mcp,
+        ..capture("s", 1)
+    }
+    .suggested();
+    let list = run(&CaptureList::new(), add(suggested));
+    let kept = run(&list, CaptureAction::Keep { id: id("s") });
+    assert_eq!(kept.get(&id("s")).unwrap().status, Status::Open);
     assert_eq!(
-        refused(
-            &run(&list, CaptureAction::Keep { id: id("s") }),
-            CaptureAction::Keep { id: id("s") }
-        ),
-        CaptureError::NotSuggested { id: id("s") }
+        run(&kept, CaptureAction::Keep { id: id("s") }),
+        kept,
+        "the second yes changes nothing"
     );
+    // One decided since is not opened again by a late yes.
+    let done = run(&kept, CaptureAction::Process { id: id("s"), into: None });
+    assert_eq!(
+        refused(&done, CaptureAction::Keep { id: id("s") }),
+        CaptureError::NotWaiting {
+            id: id("s"),
+            status: Status::Processed
+        }
+    );
+}
+
+#[test]
+fn asking_whether_a_capture_still_waits_changes_nothing_and_refuses_plainly() {
+    let list = run(&CaptureList::new(), add(capture("a", 1)));
+    assert_eq!(run(&list, CaptureAction::StillWaiting { id: id("a") }), list);
+    let done = run(&list, CaptureAction::Process { id: id("a"), into: None });
+    assert_eq!(
+        refused(&done, CaptureAction::StillWaiting { id: id("a") }).to_string(),
+        "this capture was already processed"
+    );
+    let put_away = run(&list, CaptureAction::Archive { id: id("a") });
+    assert_eq!(
+        refused(&put_away, CaptureAction::StillWaiting { id: id("a") }).to_string(),
+        "this capture was already put away"
+    );
+    assert_eq!(
+        refused(&CaptureList::new(), CaptureAction::StillWaiting { id: id("a") }),
+        CaptureError::NoSuchCapture { id: id("a") }
+    );
+}
+
+#[test]
+fn what_is_written_beyond_the_first_line_is_read_apart_from_it() {
+    let words = |words: &str| Capture::new("a", words, Source::Ui, Instant(1), Creator::nobody());
+    assert_eq!(
+        words("Dentist\n14 High St\nbring the x-rays \n").beyond_first_line(),
+        "14 High St\nbring the x-rays"
+    );
+    assert_eq!(words("\n\n  Dentist \r\n\r\n14 High St").beyond_first_line(), "14 High St");
+    assert_eq!(words("  Dentist\n").beyond_first_line(), "", "one line has nothing beyond it");
 }
 
 #[test]

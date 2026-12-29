@@ -418,14 +418,16 @@ fn keep_opens_a_suggestion() {
     let (mut world, card) = suggested();
     process(&mut world, &card, &Outcome::Keep);
     assert_eq!(world.captures.get(&card.capture.id).unwrap().status, Status::Open);
-    // An ordinary capture has no suggestion to keep.
-    let (_, ordinary) = stored();
-    assert_eq!(
-        plan(&ordinary, &Outcome::Keep, day("2026-12-11")),
-        Err(ProcessError::Capture(CaptureError::NotSuggested {
-            id: ordinary.capture.id.clone()
-        }))
-    );
+}
+
+#[test]
+fn keeping_a_suggestion_twice_is_no_error() {
+    // The laptop's card still shows the suggestion the phone has kept.
+    let (mut world, card) = suggested();
+    process(&mut world, &card, &Outcome::Keep);
+    let kept = world.captures.clone();
+    process(&mut world, &card, &Outcome::Keep);
+    assert_eq!(world.captures, kept, "it was an ordinary capture already, and stays one");
 }
 
 #[test]
