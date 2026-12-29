@@ -282,3 +282,84 @@ fn replicas_over_a_network_that_loses_repeats_and_reorders_end_up_the_same() {
         assert_eq!(ids, expected, "and every edit ever made");
     }
 }
+
+// ── texts ───────────────────────────────────────────────────────────────
+
+/// The same items, by a version of Task that merges what is written in `title`.
+fn written(document: &Document) -> Items {
+    items(document).with_texts(&["title"])
+}
+
+fn retitled(items: &Items, title: &str) {
+    let before = items.read::<Note>();
+    let after: Vec<Note> = before
+        .iter()
+        .cloned()
+        .map(|note| Note {
+            title: title.into(),
+            ..note
+        })
+        .collect();
+    put(items, &before, &after);
+}
+
+fn title(items: &Items) -> String {
+    items.read::<Note>().remove(0).title
+}
+
+#[test]
+fn two_devices_writing_in_the_same_text_both_keep_their_words() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Bring the cable")]);
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "Bring the cable\ncall before five");
+    retitled(&written(&laptop), "Bring the blue cable\nbudget 200");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert!(now.starts_with("Bring the blue cable\n"), "{now}");
+    assert!(now.contains("call before five") && now.contains("budget 200"), "{now}");
+}
+
+#[test]
+fn two_devices_starting_the_same_empty_text_both_keep_their_words() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "")]);
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "call before five");
+    retitled(&written(&laptop), "budget 200");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert!(now.contains("call before five") && now.contains("budget 200"), "{now}");
+}
+
+#[test]
+fn a_text_and_a_version_that_knows_only_strings_read_each_other() {
+    let (new, old) = (Document::local_peer(1), Document::local_peer(2));
+    // Written by the old version, read and edited by the new one…
+    put(&items(&old), &[], &[note("a", "Bring the cable")]);
+    exchange(&new, &old);
+    retitled(&written(&new), "Bring the blue cable");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Bring the blue cable");
+    // …edited by the old one, and by the new one again.
+    retitled(&items(&old), "Bring both cables");
+    exchange(&new, &old);
+    assert_eq!(title(&written(&new)), "Bring both cables");
+    retitled(&written(&new), "Bring both cables and tape");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Bring both cables and tape");
+    assert_eq!(title(&written(&new)), "Bring both cables and tape");
+}
+
+#[test]
+fn a_text_can_be_emptied_and_written_again() {
+    let document = Document::local();
+    let items = written(&document);
+    put(&items, &[], &[note("a", "Bring the cable")]);
+    retitled(&items, "");
+    assert_eq!(title(&items), "");
+    retitled(&items, "Nothing to bring");
+    assert_eq!(title(&items), "Nothing to bring");
+}

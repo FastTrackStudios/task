@@ -47,7 +47,7 @@ pub struct TodoDocument {
 impl TodoDocument {
     /// The to-dos in `document`, which may be empty or already hold some.
     pub fn new(document: Document) -> TodoDocument {
-        let items = Items::new(document, ROOT, SETS);
+        let items = Items::new(document, ROOT, SETS).with_texts(&["notes"]);
         TodoDocument {
             feed: items.feed(),
             items,

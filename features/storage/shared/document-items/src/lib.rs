@@ -9,6 +9,7 @@
 //!   <item id>: a mergeable map
 //!     <field>: a value (null, bool, number, string, or a whole nested value)
 //!     <set field>: a map of <element as JSON> → true      (tags, contexts, …)
+//!     <text field>: a text, once somebody wrote in it     (notes)
 //! ```
 //!
 //! - **Field by field.** Two devices editing different fields of one item
@@ -19,6 +20,11 @@
 //! - **Sets are sets.** A field the document is told is a set is a map of its
 //!   elements, so two devices adding different tags both keep theirs, and a
 //!   date completed on two devices is one date.
+//! - **Texts are texts.** Two devices writing in the same notes both keep what
+//!   they wrote ([`Items::with_texts`]). It reads as the string it is, so a
+//!   version of Task that keeps notes as one value still reads them, and the
+//!   string such a version writes is read here and is a text again after the
+//!   next edit.
 //! - **Mergeable maps.** An item is created with `ensure_mergeable_map`, so
 //!   two devices that create the same id offline meet in one item instead of
 //!   one hiding the other.
@@ -49,7 +55,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use loro::{LoroDoc, LoroMap, LoroValue};
+use loro::{LoroDoc, LoroMap, LoroValue, UpdateOptions};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -178,13 +184,27 @@ pub struct Items {
     document: Document,
     root: &'static str,
     sets: &'static [&'static str],
+    texts: &'static [&'static str],
 }
 
 impl Items {
     /// The items under the root map `root` of `document`; `sets` are the
     /// fields that are sets.
     pub fn new(document: Document, root: &'static str, sets: &'static [&'static str]) -> Items {
-        Items { document, root, sets }
+        Items {
+            document,
+            root,
+            sets,
+            texts: &[],
+        }
+    }
+
+    /// The same items, with `texts` the fields people write longer words in:
+    /// what two devices write in one of them at the same time is merged, not
+    /// one kept and the other lost.
+    #[must_use]
+    pub fn with_texts(self, texts: &'static [&'static str]) -> Items {
+        Items { texts, ..self }
     }
 
     /// Every item that is one of `T`.
@@ -259,11 +279,14 @@ impl Items {
             if was == Some(value) {
                 continue;
             }
-            if self.sets.contains(&name.as_str()) {
-                write_set(&item, name, was, value);
-            } else {
-                item.insert(name, LoroValue::from(value.clone()))
-                    .expect("a map of an open document takes a value");
+            match value {
+                _ if self.sets.contains(&name.as_str()) => write_set(&item, name, was, value),
+                Value::String(words) if self.texts.contains(&name.as_str()) && !(was.is_none() && words.is_empty()) => {
+                    write_text(&item, name, words);
+                }
+                _ => item
+                    .insert(name, LoroValue::from(value.clone()))
+                    .expect("a map of an open document takes a value"),
             }
         }
     }
@@ -308,6 +331,19 @@ fn write_set(item: &LoroMap, name: &str, was: Option<&Value>, now: &Value) {
     for added in now.difference(&was) {
         set.insert(added, true).expect("a map of an open document takes a value");
     }
+}
+
+/// Make the text at `name` say `now`, writing only where it differs, so what
+/// another device writes in the same text at the same time stays.
+fn write_text(item: &LoroMap, name: &str, now: &str) {
+    let text = item.ensure_mergeable_text(name).unwrap_or_else(|_| {
+        // A plain string: nobody wrote in it yet, or an older version did.
+        item.delete(name).expect("a map of an open document takes a delete");
+        item.ensure_mergeable_text(name)
+            .expect("a key with nothing at it takes a mergeable text")
+    });
+    text.update(now, UpdateOptions::default())
+        .expect("a text of an open document takes an edit, however long that takes");
 }
 
 /// Told of every change to a document, whoever made it.

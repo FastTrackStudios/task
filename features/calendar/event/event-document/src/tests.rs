@@ -307,3 +307,27 @@ fn whatever_three_devices_do_to_a_series_offline_they_agree_on_it_afterwards() {
         }
     }
 }
+
+#[test]
+fn notes_written_on_two_devices_are_both_there() {
+    let (devices, mut network) = with_service();
+    for (device, line) in devices.iter().zip(["Bring the setlist", "Doors at seven"]) {
+        device
+            .execute(EventAction::Edit {
+                id: id("service"),
+                scope: Scope::All,
+                occurrence: None,
+                change: Change {
+                    notes: Some(line.into()),
+                    ..Change::default()
+                },
+                new_id: None,
+            })
+            .unwrap();
+    }
+    network.send();
+    meet(&mut network);
+    let notes = devices[0].get(id("service")).unwrap().notes;
+    assert!(notes.contains("Bring the setlist") && notes.contains("Doors at seven"), "{notes}");
+    assert_eq!(devices[1].get(id("service")).unwrap().notes, notes);
+}

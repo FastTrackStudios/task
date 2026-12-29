@@ -63,7 +63,7 @@ impl EventDocument<FixedZones> {
 impl<Z: Zones> EventDocument<Z> {
     /// The events in `document`, with `zones` to say what the clock means.
     pub fn with_zones(document: Document, zones: Z) -> EventDocument<Z> {
-        let items = Items::new(document, ROOT, SETS);
+        let items = Items::new(document, ROOT, SETS).with_texts(&["notes"]);
         EventDocument {
             feed: items.feed(),
             items,
