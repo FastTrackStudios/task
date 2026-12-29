@@ -99,6 +99,7 @@ pub fn shown(list: &TodoList, log: &TimerLog, names: &[(ProjectId, String)], fil
         }
     };
     push("Today".into(), &sections.today);
+    push("Waiting".into(), &sections.waiting);
     push("Upcoming".into(), &sections.upcoming);
     for (project, todos) in &sections.anytime {
         push(project.clone().unwrap_or_else(|| "Anytime".into()), todos);

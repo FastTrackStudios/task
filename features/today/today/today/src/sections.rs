@@ -1,4 +1,4 @@
-//! The sections of the to-do list: Today, Upcoming, Anytime, Done.
+//! The sections of the to-do list: Today, Waiting, Upcoming, Anytime, Done.
 
 use alloc::{
     collections::BTreeMap,
@@ -9,14 +9,19 @@ use alloc::{
 use project::ProjectId;
 use time::Date;
 use timer::TimerLog;
-use todo::{Todo, TodoList};
+use todo::{Status, Todo, TodoList};
 
-use crate::{is_moving, is_today_work, name_of};
+use crate::{is_moving, is_today_work, name_of, sort_queue, waiting};
+
+/// The heading of a project whose name this device has not heard yet.
+const UNNAMED: &str = "Unnamed project";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     /// Overdue, due today, and being done now.
     Today,
+    /// Waiting on someone: nothing to do about it now, whatever its date.
+    Waiting,
     /// Dated, later.
     Upcoming,
     /// No date.
@@ -29,6 +34,7 @@ impl Section {
     pub fn label(self) -> &'static str {
         match self {
             Section::Today => "Today",
+            Section::Waiting => "Waiting",
             Section::Upcoming => "Upcoming",
             Section::Anytime => "Anytime",
             Section::Done => "Done",
@@ -37,10 +43,13 @@ impl Section {
 }
 
 /// Which section a to-do is in. Overdue work is Today's, never folded under
-/// "no date"; work being done now is Today's whatever its date.
+/// "no date"; work being done now is Today's whatever its date. What is in
+/// Today here is exactly the due queue ([`crate::queue`]).
 pub fn classify(todo: &Todo, moving: bool, today: Date) -> Section {
     if !todo.is_open() {
         Section::Done
+    } else if todo.status == Status::Waiting {
+        Section::Waiting
     } else if is_today_work(todo, moving, today) {
         Section::Today
     } else if todo.due.is_some() {
@@ -50,7 +59,8 @@ pub fn classify(todo: &Todo, moving: bool, today: Date) -> Section {
     }
 }
 
-/// Within a section: dated before undated, the oldest date first, work in
+/// Within a section other than Today (which has the due queue's order,
+/// [`sort_queue`]) and Waiting (the longest wait first): dated before undated, the oldest date first, work in
 /// hand before idle, then priority, then title ignoring case, then id.
 pub fn sort_bucket(bucket: &mut [&Todo], timers: &TimerLog) {
     bucket.sort_by(|a, b| {
@@ -68,7 +78,10 @@ pub fn sort_bucket(bucket: &mut [&Todo], timers: &TimerLog) {
 /// The list as sections.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sections<'a> {
+    /// The due queue, in its order.
     pub today: Vec<&'a Todo>,
+    /// The longest wait first.
+    pub waiting: Vec<&'a Todo>,
     pub upcoming: Vec<&'a Todo>,
     /// By project name (ignoring case), the unfiled last.
     pub anytime: Vec<(Option<String>, Vec<&'a Todo>)>,
@@ -79,6 +92,7 @@ pub struct Sections<'a> {
 pub fn sections<'a>(todos: &'a TodoList, timers: &TimerLog, today: Date, names: &[(ProjectId, String)]) -> Sections<'a> {
     let mut out = Sections {
         today: Vec::new(),
+        waiting: waiting(todos, today).into_iter().map(|(todo, _)| todo).collect(),
         upcoming: Vec::new(),
         anytime: Vec::new(),
         done: Vec::new(),
@@ -87,12 +101,14 @@ pub fn sections<'a>(todos: &'a TodoList, timers: &TimerLog, today: Date, names: 
     for todo in todos.iter() {
         match classify(todo, is_moving(todo, timers), today) {
             Section::Today => out.today.push(todo),
+            Section::Waiting => {}
             Section::Upcoming => out.upcoming.push(todo),
             Section::Anytime => anytime.push(todo),
             Section::Done => out.done.push(todo),
         }
     }
-    for bucket in [&mut out.today, &mut out.upcoming, &mut out.done] {
+    sort_queue(&mut out.today, todos, timers);
+    for bucket in [&mut out.upcoming, &mut out.done] {
         sort_bucket(bucket, timers);
     }
     sort_bucket(&mut anytime, timers);
@@ -104,11 +120,7 @@ fn by_project<'a>(todos: &[&'a Todo], names: &[(ProjectId, String)]) -> Vec<(Opt
     let mut named: BTreeMap<String, (String, Vec<&Todo>)> = BTreeMap::new();
     let mut loose = Vec::new();
     for todo in todos {
-        match todo
-            .project
-            .as_ref()
-            .map(|id| name_of(names, id).map_or_else(|| id.0.clone(), ToString::to_string))
-        {
+        match todo.project.as_ref().map(|id| name_of(names, id).unwrap_or(UNNAMED).to_string()) {
             Some(name) => named.entry(name.to_lowercase()).or_insert_with(|| (name, Vec::new())).1.push(*todo),
             None => loose.push(*todo),
         }
