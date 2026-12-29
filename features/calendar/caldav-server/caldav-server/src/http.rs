@@ -149,7 +149,7 @@ where
         headers,
         body: body.to_vec(),
     };
-    answer(&handle(&*app.store, &Session { user, prefix }, &request))
+    answer(&handle(&app.store.one_answer(), &Session { user, prefix }, &request))
 }
 
 /// What an `Authorization` header holds.
