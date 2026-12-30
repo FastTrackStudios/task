@@ -8,7 +8,7 @@
 use capture::CaptureAction;
 use event::EventAction;
 use project::ProjectAction;
-use time::{Zone, Zones};
+use time::{Instant, Zone, Zones};
 use timer::TimerAction;
 use todo::TodoAction;
 
