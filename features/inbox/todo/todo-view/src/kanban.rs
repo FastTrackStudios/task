@@ -11,7 +11,7 @@ use todo::{Status, TodoId};
 
 use crate::{
     board::{Act, Column, Press},
-    list::{Hands, Marks, edge, use_hold},
+    list::{FactsLine, Hands, Marks, edge, use_hold},
     menu::{MenuAt, Page},
     rows::RowData,
 };
@@ -225,8 +225,8 @@ fn CardView(card: RowData, column: Column, drag: Drag) -> Element {
         "cursor-pointer border-border shadow-sm hover:border-primary/50 has-[[data-row-focus]:focus-visible]:border-primary has-[[data-row-focus]:focus-visible]:ring-1 has-[[data-row-focus]:focus-visible]:ring-primary"
     };
     let bar = match edge(card.priority) {
-        kit::check::Edge::Critical => "border-l-2 border-l-rose-400",
-        kit::check::Edge::High => "border-l-2 border-l-amber-400",
+        kit::check::Edge::Critical => "md:border-l-2 md:border-l-rose-400",
+        kit::check::Edge::High => "md:border-l-2 md:border-l-amber-400",
         kit::check::Edge::Low | kit::check::Edge::Plain => "",
     };
     let strike = if matches!(card.status, Status::Done | Status::Cancelled) {
@@ -305,7 +305,8 @@ fn CardView(card: RowData, column: Column, drag: Drag) -> Element {
                 aria_keyshortcuts: "Shift+ArrowLeft Shift+ArrowRight",
                 span { class: "line-clamp-3 break-words text-[17px] leading-[22px] md:text-sm md:leading-5 {strike}", "{card.title}" }
             }
-            div { class: "flex flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden", Marks { row: card.clone() } }
+            FactsLine { row: card.clone() }
+            div { class: "hidden flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden md:flex", Marks { row: card.clone() } }
             // Always there for a finger: the way a card moves without a
             // mouse.
             div { class: "absolute right-1 top-1",

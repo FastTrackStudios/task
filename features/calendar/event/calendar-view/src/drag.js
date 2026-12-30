@@ -209,14 +209,14 @@ if (root) {
       if (kind === 'todo') say(like, 'title', node.dataset.title || node.textContent);
       copy.block = face(like);
       copy.pill = pattern('time');
-      copy.pill.style.cssText = 'position:absolute;left:0;top:0;white-space:nowrap;';
+      copy.pill.style.cssText = 'position:absolute;left:0;top:0;z-index:2;white-space:nowrap;';
     }
     layer.append(...[copy.flat, copy.block, copy.pill].filter(Boolean));
     document.body.append(layer);
     if (held.touch) {
       // Up off the page, to say it has been picked up.
       requestAnimationFrame(() => {
-        for (const at of [copy.flat, copy.block]) if (at) at.style.transform = 'scale(1.03)';
+        for (const at of [copy.flat, copy.block]) if (at && !at.style.clipPath) at.style.transform = 'scale(1.03)';
       });
     }
     return copy;
@@ -265,6 +265,8 @@ if (root) {
     const over = seen ? Math.max(seen.top - y, 0) : 0;
     const under = seen ? Math.max(y + h - seen.bottom, 0) : 0;
     copy.block.style.clipPath = over || under ? `inset(${over || -40}px -40px ${under || -40}px -40px)` : '';
+    // Cut to the hours it cannot be larger than them too.
+    if (over || under) copy.block.style.transform = '';
     const words = stretch(to.start, to.end);
     const time = say(copy.block, 'time', words);
     // A finger covers what it holds, and a small block has no room, or was

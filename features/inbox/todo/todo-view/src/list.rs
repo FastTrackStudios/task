@@ -309,6 +309,28 @@ pub(crate) fn Marks(row: RowData, #[props(default)] folded: Option<bool>) -> Ele
 
 /// One to-do of the list. The row opens it, the circle finishes it, and a
 /// long press or a right click opens its menu.
+/// What a phone says under a title, on a row and on a card: one plain line,
+/// where a desk has its marks.
+#[component]
+pub(crate) fn FactsLine(row: RowData) -> Element {
+    let facts = facts(&row);
+    if facts.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        span { class: "truncate text-[14px] leading-5 tabular-nums text-foreground/45 md:hidden",
+            for (at , (word , warns)) in facts.into_iter().enumerate() {
+                span { key: "{at}",
+                    if at > 0 {
+                        " · "
+                    }
+                    span { class: if warns { "text-rose-400" }, "{word}" }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
     let hands = use_context::<Hands>();
@@ -316,7 +338,6 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
     let hold = use_hold();
     let mut menu = hands.menu;
     let done = row.status.is_terminal();
-    let facts = facts(&row);
     let place = match row.depth {
         0 => "pl-5 md:pl-2",
         1 => "pl-[3.5rem] md:ml-[19px] md:rounded-l-none md:border-l md:border-border/60 md:pl-3",
@@ -398,18 +419,7 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
                     class: "min-w-0 rounded-sm text-left focus-visible:outline-none",
                     span { class: "line-clamp-1 break-words text-[17px] leading-[22px] md:line-clamp-2 md:text-[14px] {strike}", "{row.title}" }
                 }
-                if !facts.is_empty() {
-                    span { class: "truncate text-[14px] leading-5 tabular-nums text-foreground/45 md:hidden",
-                        for (at, (word, warns)) in facts.into_iter().enumerate() {
-                            span { key: "{at}",
-                                if at > 0 {
-                                    " · "
-                                }
-                                span { class: if warns { "text-rose-400" }, "{word}" }
-                            }
-                        }
-                    }
-                }
+                FactsLine { row: row.clone() }
                 div { class: "hidden min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden md:flex lg:ml-auto lg:max-w-[60%] lg:shrink-0 lg:justify-end",
                     Marks { row: row.clone(), folded }
                     if row.unsorted {
