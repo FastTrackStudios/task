@@ -307,8 +307,6 @@ pub(crate) fn Marks(row: RowData, #[props(default)] folded: Option<bool>) -> Ele
     }
 }
 
-/// One to-do of the list. The row opens it, the circle finishes it, and a
-/// long press or a right click opens its menu.
 /// What a phone says under a title, on a row and on a card: one plain line,
 /// where a desk has its marks.
 #[component]
@@ -331,6 +329,8 @@ pub(crate) fn FactsLine(row: RowData) -> Element {
     }
 }
 
+/// One to-do of the list. The row opens it, the circle finishes it, and a
+/// long press or a right click opens its menu.
 #[component]
 pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
     let hands = use_context::<Hands>();
