@@ -68,6 +68,9 @@ pub struct Item {
     pub start: Moment,
     /// Not in it: an all-day item ends at midnight after its last day.
     pub end: Moment,
+    /// When its event is, in the event's own zones, which needn't be the
+    /// viewer's. A drag is written in those. None for what is no event.
+    pub when: Option<When>,
 }
 
 impl Item {
@@ -133,6 +136,7 @@ pub fn from_shown(shown: &Shown, zone: &Zone, zones: &impl Zones) -> Option<Item
         all_day,
         start,
         end,
+        when: Some(shown.event.when.clone()),
     })
 }
 
@@ -149,6 +153,7 @@ pub fn from_todo(todo: &Todo, zone: &Zone, zones: &impl Zones) -> Option<Item> {
         all_day: false,
         start,
         end,
+        when: None,
     })
 }
 
@@ -180,6 +185,7 @@ impl AppItem {
             all_day,
             start,
             end,
+            when: None,
         })
     }
 }

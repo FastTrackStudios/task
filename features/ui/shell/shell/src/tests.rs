@@ -301,3 +301,74 @@ fn a_failed_sign_in_says_why_and_a_waiting_one_says_so() {
     });
     assert!(waiting.contains("Waiting for the browser"));
 }
+
+#[test]
+fn the_question_about_earlier_changes_says_how_many_and_from_when() {
+    use crate::earlier::earlier_words;
+    assert_eq!(
+        earlier_words(3, Some("Dec 3")),
+        "This device has 3 offline changes from an earlier sign-in, the last from Dec 3."
+    );
+    assert_eq!(
+        earlier_words(1, Some("Dec 3")),
+        "This device has 1 offline change from an earlier sign-in, from Dec 3."
+    );
+    assert_eq!(earlier_words(2, None), "This device has 2 offline changes from an earlier sign-in.");
+}
+
+#[component]
+fn Asked(busy: bool, problem: Option<String>) -> Element {
+    rsx! {
+        KitProvider { environment: Environment::fixed(NOW), device: Device::in_memory(),
+            EarlierChanges { items: 2, last: None, busy, problem, on_add: |()| {}, on_aside: |()| {} }
+        }
+    }
+}
+
+fn asked(busy: bool, problem: Option<&str>) -> String {
+    let mut dom = VirtualDom::new_with_props(
+        Asked,
+        AskedProps {
+            busy,
+            problem: problem.map(String::from),
+        },
+    );
+    dom.rebuild_in_place();
+    dioxus_ssr::render(&dom)
+}
+
+#[test]
+fn earlier_changes_can_be_added_or_kept_aside() {
+    let html = asked(false, None);
+    assert!(html.contains("Add them here") && html.contains("Keep them aside"), "{html}");
+    assert!(asked(true, None).contains("Adding..."));
+    assert!(asked(false, Some("no room")).contains("Not all of them could be added: no room"));
+}
+
+#[test]
+fn settings_shows_what_was_kept_aside_only_when_there_is_something() {
+    let account = Account {
+        aside: true,
+        ended: true,
+        ..Account::default()
+    };
+    // Without a way to show it there is nothing to press.
+    assert!(!settings_html(account.clone()).contains("kept aside"));
+    assert!(settings_html(account).contains("Sign out"), "an ended sign-in can be signed out of");
+}
+
+#[test]
+fn that_nothing_is_kept_is_said_with_the_reason() {
+    fn said() -> Element {
+        rsx! {
+            crate::NotKept { why: "The copies on this device do not say whose they are." }
+        }
+    }
+    let mut dom = VirtualDom::new(said);
+    dom.rebuild_in_place();
+    let html = dioxus_ssr::render(&dom);
+    assert!(
+        html.contains("Changes are not kept on this device. The copies on this device"),
+        "{html}"
+    );
+}

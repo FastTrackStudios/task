@@ -2,7 +2,7 @@
 //! `timer_conformance::suite!(<make an empty one>)` in a test (the Loro
 //! document carried by Drive, the fake in memory), so no implementation can
 //! drift from [`TimerLog::apply`]: one running at most, stopping, switching,
-//! logging past time.
+//! finishing what the clock runs on, logging past time.
 
 use futures_util::{FutureExt, StreamExt};
 use time::Instant;
@@ -25,6 +25,15 @@ fn start(name: &str, at: i64) -> TimerAction {
     }
 }
 
+/// Stop whatever runs.
+fn stop(at: i64) -> TimerAction {
+    TimerAction::Stop {
+        at: t(at),
+        id: None,
+        on: None,
+    }
+}
+
 /// Every action does what [`TimerLog::apply`] says: what's read back is the
 /// rule's answer, step by step.
 pub fn it_keeps_what_the_rule_decides<S: Timers>(new: impl Fn() -> S) {
@@ -32,7 +41,7 @@ pub fn it_keeps_what_the_rule_decides<S: Timers>(new: impl Fn() -> S) {
     assert!(store.log().is_empty(), "a new store has no entries");
     let steps = [
         start("a", 0),
-        TimerAction::Stop { at: t(60) },
+        stop(60),
         TimerAction::Log {
             id: id("past"),
             start: t(-600),
@@ -54,7 +63,28 @@ pub fn it_keeps_what_the_rule_decides<S: Timers>(new: impl Fn() -> S) {
                 ..EntryChange::default()
             },
         },
-        TimerAction::Stop { at: t(200) },
+        TimerAction::Stop {
+            at: t(200),
+            id: Some(id("c")),
+            on: Some(For::Event("e".into())),
+        },
+        start("d", 300),
+        TimerAction::Finish {
+            on: For::Todo("t1".into()),
+            at: t(360),
+        },
+        // Nothing runs on it: the moment is kept, and nothing refused.
+        TimerAction::Finish {
+            on: For::Todo("t2".into()),
+            at: t(400),
+        },
+        TimerAction::Reopen {
+            on: For::Todo("t2".into()),
+        },
+        TimerAction::KeepProject {
+            on: For::Todo("t1".into()),
+            project: "p".into(),
+        },
         TimerAction::Delete { id: id("past") },
     ];
     let mut expected = TimerLog::new();
@@ -65,19 +95,29 @@ pub fn it_keeps_what_the_rule_decides<S: Timers>(new: impl Fn() -> S) {
     }
     assert_eq!(store.get(id("a")).map(|entry| entry.description), Some("renamed".into()));
     assert_eq!(store.get(id("past")), None);
+    assert_eq!(
+        store.get(id("d")).and_then(|entry| entry.end),
+        Some(t(360)),
+        "finishing the to-do stopped its clock"
+    );
     assert!(store.log().running().is_none());
 }
 
 /// What the rule refuses is refused with the rule's error, and nothing changes.
 pub fn it_refuses_what_the_rule_refuses<S: Timers>(new: impl Fn() -> S) {
     let store = new();
-    assert_eq!(store.execute(TimerAction::Stop { at: t(0) }), Err(TimerError::NotRunning));
+    assert_eq!(store.execute(stop(0)), Err(TimerError::NotRunning));
     store.execute(start("a", 10)).expect("it starts");
     let before = store.log();
     let refused = [
         start("b", 20),
         start("a", 20),
-        TimerAction::Stop { at: t(5) },
+        TimerAction::Stop {
+            at: t(20),
+            id: None,
+            on: Some(For::Todo("t2".into())),
+        },
+        TimerAction::Finish { on: For::None, at: t(20) },
         TimerAction::Delete { id: id("zz") },
         TimerAction::Edit {
             id: id("a"),
@@ -110,7 +150,7 @@ pub fn a_subscriber_hears_every_change<S: Timers>(new: impl Fn() -> S) {
     let _ = store.execute(start("b", 5));
     assert!(changes.next().now_or_never().is_none(), "a refused action is not a change");
 
-    store.execute(TimerAction::Stop { at: t(30) }).expect("allowed");
+    store.execute(stop(30)).expect("allowed");
     let stopped = changes.next().now_or_never().flatten().expect("told of the stop");
     assert!(
         stopped.running().is_none(),

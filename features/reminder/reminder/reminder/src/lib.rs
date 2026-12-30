@@ -1,24 +1,33 @@
-//! Reminders: what came due while every device slept.
+//! Reminders: what came due, on whichever device a person looks.
 //!
 //! A phone that is asleep can't notice that a "later" capture's day has come
 //! or that a meeting is about to start. The always-on peer can: a clock there
-//! looks at the captures, the calendar and the timer, and **writes what is
-//! due into the reminders document**. Every device shows it, live, the same
-//! way it shows everything else. Nothing is sent outside Task (no push, no
-//! mail): a reminder is a record, and the app that has it open draws it.
+//! looks at the captures, the calendar, the placed to-dos and the timer, and
+//! **writes what is due into the reminders document**. A device that is awake
+//! works the same thing out itself, so a reminder shows with no peer at all.
+//! Nothing is sent outside Task (no push, no mail): the app that is open
+//! draws it.
 //!
-//! - [`Reminder`]: what it is about ([`About`]), the words to show, when it
-//!   was due and when it was raised, and whether a person has seen it.
+//! - [`Reminder`]: what it is about ([`About`]), the words to show
+//!   ([`Reminder::words`]), when it was due and when it was raised, and
+//!   whether a person has seen it.
+//! - [`due`]: what is due, as a pure function of the captures, the events and
+//!   to-dos about to start and the timer, the time and the rules ([`Rules`]).
+//! - [`standing`]: **what to show now**: what is written and what is due here,
+//!   one per thing and moment, without what a person dismissed on any device
+//!   and without what is no longer so (a meeting moved or deleted, a capture
+//!   processed, a to-do finished, a timer stopped).
+//! - [`upkeep`]: what the peer writes so the document says the same: raise
+//!   what is due, withdraw what is no longer so, forget old dismissals.
 //! - [`ReminderAction`] and [`ReminderList::apply`]: the one rule for each
 //!   change. **Raising is idempotent**: a reminder has an id made from what it
-//!   is about (the capture and the day, the event and its start, the timer
-//!   and how many times over its limit), so a clock that runs twice, or two
-//!   peers, leave one reminder. A reminder dismissed stays dismissed.
-//! - [`due`]: what is due, as a pure function of the captures, the events
-//!   about to start and the timer, the time and the rules ([`Rules`]).
-//!   Nothing here reads a clock.
+//!   is about (the capture and the day, the event or to-do and its start, the
+//!   timer and how many times over its limit), so a clock that runs twice, or
+//!   two devices, leave one reminder. A reminder dismissed stays dismissed.
 //! - [`Reminders`]: where they are kept (a Loro document carried by Drive; or
 //!   a fake).
+//!
+//! Nothing here reads a clock.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -26,6 +35,8 @@ extern crate alloc;
 
 mod due;
 mod list;
+mod standing;
+mod words;
 
 use alloc::string::String;
 
@@ -33,8 +44,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::Instant;
 
-pub use due::{Inputs, Rules, due, window};
+pub use due::{Inputs, Rules, day_of, due};
 pub use list::{ReminderAction, ReminderError, ReminderList};
+pub use standing::{forget, standing, upkeep, window};
 
 /// A reminder's id: made from what it is about, so the same thing due twice
 /// is one reminder.
@@ -57,6 +69,8 @@ pub enum About {
     /// An event about to start (or just started): the stored event's id, and
     /// when this meeting of it starts.
     Event { event: String, starts: Instant },
+    /// A to-do with a slot in the calendar, about to start (or just started).
+    Todo { todo: String, starts: Instant },
     /// A timer left running past the limit.
     Timer { entry: String },
 }

@@ -26,19 +26,26 @@ fn from_path(path: &str) -> String {
 }
 
 /// When a record was made: the first of `keys` that holds a moment, then
-/// the file's last change, then the start of 1970. The note says which
-/// of the last two it was.
-pub(crate) fn created<Z: Zones>(map: &Mapping, keys: &[&str], modified: Option<Instant>, clock: &Clock<'_, Z>) -> (Instant, Option<Note>) {
-    if let Some(at) = keys
-        .iter()
-        .find_map(|key| front::str_at(map, key).and_then(|text| clock.instant(&text)))
-    {
-        return (at, None);
+/// the file's last change, then the start of 1970. The notes say which of
+/// the last two it was, and name each key whose text is no moment.
+pub(crate) fn created<Z: Zones>(map: &Mapping, keys: &[&str], modified: Option<Instant>, clock: &Clock<'_, Z>) -> (Instant, Vec<Note>) {
+    let mut notes = Vec::new();
+    for key in keys {
+        let Some(text) = front::str_at(map, key) else { continue };
+        match clock.instant(&text) {
+            Some(at) => return (at, notes),
+            None => notes.push(Note::BadDate {
+                field: (*key).into(),
+                text,
+            }),
+        }
     }
-    match modified {
-        Some(at) => (at, Some(Note::CreatedFromLastChange)),
-        None => (Instant(0), Some(Note::CreatedUnknown)),
-    }
+    let (at, note) = match modified {
+        Some(at) => (at, Note::CreatedFromLastChange),
+        None => (Instant(0), Note::CreatedUnknown),
+    };
+    notes.push(note);
+    (at, notes)
 }
 
 /// Who made a record, from its two keys. Written once, and only what the

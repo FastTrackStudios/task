@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::TimeError;
 
-/// A day of the week, Monday first (the order of RFC 5545 `WKST=MO`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+/// A day of the week, Monday first (the order of RFC 5545 `WKST=MO`, and
+/// the default there).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Weekday {
+    #[default]
     Monday,
     Tuesday,
     Wednesday,
@@ -84,6 +86,15 @@ pub struct Date {
 }
 
 impl Date {
+    /// The calendar's first day.
+    pub(crate) const FIRST: Date = Date { year: 1, month: 1, day: 1 };
+    /// The calendar's last day.
+    pub(crate) const LAST: Date = Date {
+        year: 9999,
+        month: 12,
+        day: 31,
+    };
+
     /// The day, if the calendar has it.
     pub fn new(year: i32, month: u8, day: u8) -> Option<Date> {
         if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > month_length(year, month) {
@@ -184,7 +195,7 @@ impl FromStr for Date {
         let bad = || TimeError::NotADate(text.to_string());
         let text = text.trim();
         let (year, month, day) = if text.len() >= 10 && text.as_bytes().get(4) == Some(&b'-') && text.as_bytes().get(7) == Some(&b'-') {
-            (&text[..4], &text[5..7], &text[8..10])
+            (&text[..4], &text[5..7], text.get(8..10).ok_or_else(bad)?)
         } else if text.len() == 8 && text.bytes().all(|b| b.is_ascii_digit()) {
             (&text[..4], &text[4..6], &text[6..8])
         } else {

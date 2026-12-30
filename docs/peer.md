@@ -9,8 +9,12 @@ sleep; the peer doesn't, so it is the one place that can:
 - **sync outside calendars** (Fastmail, iCloud, Nextcloud, Google): one peer
   talks to each account, so two devices never fight over one ETag;
 - **raise reminders** by writing them into Task's documents (a "later" capture
-  whose day has come, an event about to start, a timer left running). Nothing
-  outside Task is notified: devices read the reminders document.
+  whose day has come, an event or a to-do placed in the calendar about to
+  start, a timer left running), and take back one nobody has seen when its
+  capture is processed, its timer stops, or a day after its start: no screen
+  shows it from the moment what it is about moves, is deleted or is done.
+  Nothing outside Task is notified: the app works out the same reminders
+  itself when no peer runs. All-day events are not reminded.
 
 It is a peer, not a server in the old sense: it holds the same Loro documents
 every device holds, synced through a Drive node, and nothing is stored only
@@ -67,8 +71,8 @@ A TOML file (`--config <file>`, else `$TASK_PEER_CONFIG`, else
 | Key | Variable | Default | Is |
 |---|---|---|---|
 | `org` | `TASK_PEER_ORG` | `personal` | whose documents (`<org>/task:event`) |
-| `owner` | `TASK_PEER_OWNER` | `me` | the name calendar apps see; the author of what MCP writes |
-| `zone` | `TASK_PEER_ZONE` | `UTC` | the owner's IANA zone: which day it is, what a time with no zone means |
+| `owner` | `TASK_PEER_OWNER` | `me` | the name calendar apps see (what is made over MCP says it was made by `Assistant`, not by the owner) |
+| `zone` | `TASK_PEER_ZONE` | `UTC` | the owner's IANA zone: which day it is, what a time with no zone means, and the zone of an event an older app stamped only `local` |
 | `bind` | `TASK_PEER_BIND` | `127.0.0.1:8780` | where it listens |
 | `data_dir` | `TASK_PEER_DATA_DIR` | `/var/lib/task-peer` | its copies of the documents, the issuer's keys |
 | `issuer` | `TASK_PEER_ISSUER` | `https://auth.fasttrackstudio.app` | whose published keys check bearer tokens |
@@ -78,7 +82,7 @@ A TOML file (`--config <file>`, else `$TASK_PEER_CONFIG`, else
 | | `TASK_PEER_DRIVE_TOKEN` | none | the token itself (environment only, never the file) |
 | `sync.every_seconds` | `TASK_PEER_SYNC_SECONDS` | 300 | outside calendars |
 | `reminders.check_every_seconds` | | 30 | how often the clock looks |
-| `reminders.event_lead_minutes` | | 10 | an event is raised this long before it starts |
+| `reminders.event_lead_minutes` | | 10 | an event or a placed to-do is raised this long before it starts |
 | `reminders.event_grace_minutes` | | 15 | and up to this long after, for a peer that was down |
 | `reminders.timer_limit_hours` | | 8 | a timer running this long is raised |
 | `web.dir` | `TASK_PEER_WEB_DIR` | none | the web build to serve (needs an `index.html`) |
@@ -130,9 +134,20 @@ task-peer caldav sync                   # every account, now
 
 The password is read from standard input (`--bearer` for an OAuth token),
 never from an argument. Adding an account again changes its credential and
-keeps the calendars chosen. `caldav remove` forgets the account and its
-credential; the events it brought in stay. The peer syncs every enabled
-calendar every `sync.every_seconds`.
+keeps its name, its `--integration` and the calendars chosen. `caldav remove`
+forgets the account and its credential; the events it brought in stay. The
+peer syncs every enabled calendar every `sync.every_seconds`.
+
+An event is removed from an outside calendar only when it was deleted in Task:
+one that is merely missing here stays there. Nothing is synced until Task's
+documents have loaded. More than five deletions at once (or more than half of a
+calendar) are not sent at all. `task-peer caldav sync` says in words what it
+left alone and why.
+
+An event edited in both places keeps both edits when they are of different
+parts of it (a new time here, a guest's answer there). When both changed the
+same part, the outside calendar's stays, and what was dropped is written in the
+event's history.
 
 ## Routes
 

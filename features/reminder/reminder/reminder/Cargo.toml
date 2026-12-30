@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Reminders the always-on peer writes when a later capture, an event's start or a forgotten timer comes due, and the rule for what is due"
+description = "Reminders for a later capture, an event or a placed to-do about to start and a forgotten timer: what is due, which of them stand now, and what the always-on peer keeps in order"
 
 [package.metadata.style]
 kind = "contract"
@@ -17,6 +17,7 @@ fake = ["architect/fake"]
 time.workspace = true
 capture.workspace = true
 event.workspace = true
+todo.workspace = true
 timer.workspace = true
 architect.workspace = true
 serde.workspace = true

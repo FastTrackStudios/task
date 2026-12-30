@@ -8,7 +8,7 @@
 use capture::CaptureAction;
 use event::EventAction;
 use project::ProjectAction;
-use time::{Zone, Zones};
+use time::{Instant, Zone, Zones};
 use timer::TimerAction;
 use todo::TodoAction;
 
@@ -33,6 +33,8 @@ pub struct Options {
     pub zone: Zone,
     /// Read the stores and say what would happen; write nothing.
     pub dry_run: bool,
+    /// The moment of the import: how long a clock still running has run.
+    pub now: Instant,
 }
 
 /// One old record and the actions that bring it across. The first action
@@ -55,7 +57,7 @@ pub struct Plan {
     pub todos: Vec<Item<TodoAction>>,
     pub captures: Vec<Item<CaptureAction>>,
     pub events: Vec<Item<EventAction>>,
-    /// Finished stretches first, then the running ones, oldest first.
+    /// Finished stretches first, oldest first, then the one still running.
     pub timers: Vec<Item<TimerAction>>,
     /// What reading found: counts read, records skipped, fields lost,
     /// guesses. The replay adds what was imported.
@@ -136,8 +138,10 @@ pub fn plan<Z: Zones>(org: &OldOrg, options: &Options, zones: &Z) -> Plan {
         &todos.rows,
         &Targets {
             todos_by_path: &todos.by_path,
+            todo_projects: &todos.projects,
             projects: &projects.index,
         },
+        options.now,
         &mut report,
     );
 

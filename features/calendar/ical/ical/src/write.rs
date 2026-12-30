@@ -2,19 +2,55 @@
 
 use std::collections::BTreeMap;
 
-use event::{Calendar, Event};
+use event::{Calendar, Event, EventId, Recurrence};
 use time::{Date, Instant, Offset, When, Zone, Zoned, Zones};
 
 use crate::{
-    IcalError, Writing,
-    lines::{escape_text, folded, quote_param},
-    zones::{basic, write as vtimezone},
+    IcalError, Writing, added,
+    lines::{escape_text, folded, is_property, param_in, quote_param},
+    read::basic_date_time,
+    zones::{basic, is_of, write as vtimezone},
 };
 
-/// The zones a calendar's moments are written in, with those moments: each
-/// needs a `VTIMEZONE`.
+/// The zones a calendar's moments are written in, each of which needs a
+/// `VTIMEZONE`.
 #[derive(Default)]
-struct Used(BTreeMap<Zone, Vec<Zoned>>);
+struct Used {
+    /// With the moments written in it.
+    zones: BTreeMap<Zone, Vec<Zoned>>,
+    /// The rules kept with an event, of a zone only its file knew.
+    kept: Vec<String>,
+}
+
+impl Used {
+    fn see(&mut self, at: &Zoned) {
+        self.zones.entry(at.zone.clone()).or_default().push(at.clone());
+    }
+
+    /// A property that goes out as it came may name a zone too
+    /// (`RDATE;TZID=Europe/Berlin:20261212T100000`).
+    fn see_kept(&mut self, name: &str, value: &str, zones: &impl Zones) {
+        let Some(zone) = param_in(name, "TZID").map(Zone::new) else {
+            return;
+        };
+        let moments = value
+            .split([',', '/'])
+            .filter_map(|text| zones.at_local(&zone, basic_date_time(text.trim())?));
+        self.zones.entry(zone.clone()).or_default().extend(moments);
+    }
+
+    fn written(&self, zones: &impl Zones) -> String {
+        let mut out = String::new();
+        for (zone, samples) in &self.zones {
+            let kept = self.kept.iter().find(|lines| is_of(lines, zone)).map(String::as_str);
+            // A zone nobody can say anything of is better left without.
+            if kept.is_some() || !samples.is_empty() {
+                out.push_str(&vtimezone(zones, zone, samples, kept));
+            }
+        }
+        out
+    }
+}
 
 pub fn render<Z: Zones>(events: &[Event], writing: &Writing<'_, Z>) -> Result<String, IcalError> {
     let first = events.first().ok_or(IcalError::NothingToWrite)?;
@@ -27,13 +63,19 @@ pub fn render<Z: Zones>(events: &[Event], writing: &Writing<'_, Z>) -> Result<St
         });
     }
 
+    let given = extra_dates(&calendar, writing.zones);
     let mut used = Used::default();
     let mut body = String::new();
     // The series first, then its changed meetings, whatever order they came in.
     let mut ordered: Vec<&Event> = events.iter().collect();
     ordered.sort_by_key(|event| (event.of.is_some(), event.id.clone()));
     for event in ordered {
-        vevent(&mut body, event, &uid, &calendar, writing, &mut used)?;
+        if says_what_its_series_does(event, &given, &calendar) {
+            continue;
+        }
+        for line in vevent(event, &uid, &calendar, writing, &mut used)? {
+            body.push_str(&folded(&line));
+        }
     }
 
     let mut out = String::new();
@@ -45,9 +87,7 @@ pub fn render<Z: Zones>(events: &[Event], writing: &Writing<'_, Z>) -> Result<St
     ] {
         out.push_str(&folded(line));
     }
-    for (zone, samples) in &used.0 {
-        out.push_str(&vtimezone(writing.zones, zone, samples));
-    }
+    out.push_str(&used.written(writing.zones));
     out.push_str(&body);
     out.push_str("END:VCALENDAR\r\n");
     Ok(out)
@@ -65,103 +105,189 @@ fn uid_of(event: &Event, calendar: &Calendar) -> String {
     }
 }
 
+/// The meetings the `RDATE`s of each series give, by the series and the day.
+fn extra_dates(calendar: &Calendar, zones: &impl Zones) -> BTreeMap<(EventId, Date), Event> {
+    calendar
+        .iter()
+        .filter(|event| event.of.is_none())
+        .flat_map(|series| added::meetings(series, zones))
+        .filter_map(|meeting| {
+            let of = meeting.of.clone()?;
+            Some(((of.series, of.occurrence), meeting))
+        })
+        .collect()
+}
+
+/// Whether an event is an extra date of its series and nothing more: the
+/// series' own `RDATE` says it already.
+fn says_what_its_series_does(event: &Event, given: &BTreeMap<(EventId, Date), Event>, calendar: &Calendar) -> bool {
+    event
+        .of
+        .as_ref()
+        .and_then(|of| given.get(&(of.series.clone(), of.occurrence)))
+        .is_some_and(|given| {
+            event.title == given.title
+                && event.when == given.when
+                && event.place == given.place
+                && event.notes == given.notes
+                && extra(event, calendar) == extra(given, calendar)
+        })
+}
+
+/// The lines of one event.
 fn vevent<Z: Zones>(
-    out: &mut String,
     event: &Event,
     uid: &str,
     calendar: &Calendar,
     writing: &Writing<'_, Z>,
     used: &mut Used,
-) -> Result<(), IcalError> {
-    let mut line = |text: String| out.push_str(&folded(&text));
-    line("BEGIN:VEVENT".into());
-    line(format!("UID:{}", escape_text(uid)));
-    line(format!("DTSTAMP:{}", basic_utc(writing.stamp)));
-    line(format!("SUMMARY:{}", escape_text(&event.title)));
-    match &event.when {
-        When::AllDay { first, .. } => {
-            line(format!("DTSTART;VALUE=DATE:{}", day(*first)));
-            line(format!("DTEND;VALUE=DATE:{}", day(event.when.end_date())));
-        }
-        When::Timed { start, end } => {
-            line(moment("DTSTART", start, used));
-            line(moment("DTEND", end, used));
-        }
-    }
+) -> Result<Vec<String>, IcalError> {
+    let mut lines = vec![
+        "BEGIN:VEVENT".to_string(),
+        format!("UID:{}", escape_text(uid)),
+        format!("DTSTAMP:{}", basic_utc(writing.stamp)),
+        format!("SUMMARY:{}", escape_text(&event.title)),
+    ];
+    lines.extend(start_and_end(&event.when, used));
     if let Some(recurrence) = &event.recurrence {
-        line(format!("RRULE:{}", recurrence.raw()));
+        lines.push(format!("RRULE:{}", rule(recurrence, &event.when, writing.zones)));
     }
-    if event.is_recurring() && !event.except.is_empty() {
-        match &event.when {
-            When::AllDay { .. } => {
-                let dates: Vec<String> = event.except.iter().map(|date| day(*date)).collect();
-                line(format!("EXDATE;VALUE=DATE:{}", dates.join(",")));
-            }
-            When::Timed { .. } => {
-                // Each left-out meeting, at the series' time on its day.
-                let at = calendar.exdates(writing.zones, &event.id);
-                if let Some(first) = at.first() {
-                    let (name, _) = split(moment("EXDATE", first, used));
-                    let values: Vec<String> = at.iter().map(|at| split(moment("EXDATE", at, used)).1).collect();
-                    line(format!("{name}:{}", values.join(",")));
-                }
-            }
-        }
-    }
-    if let Some(of) = &event.of {
-        // A meeting of an all-day series has no time to name.
-        if calendar.get(&of.series).is_some_and(|series| series.when.is_all_day()) {
-            line(format!("RECURRENCE-ID;VALUE=DATE:{}", day(of.occurrence)));
-        } else {
-            let at = calendar
-                .recurrence_id(writing.zones, &event.id)
-                .ok_or_else(|| IcalError::SeriesMissing {
-                    id: event.id.0.clone(),
-                    series: of.series.0.clone(),
-                })?;
-            line(moment("RECURRENCE-ID", &at, used));
-        }
-    }
+    lines.extend(left_out(event, calendar, writing.zones, used));
+    lines.extend(recurrence_id(event, calendar, writing.zones, used)?);
     if !event.place.is_empty() {
-        line(format!("LOCATION:{}", escape_text(&event.place)));
+        lines.push(format!("LOCATION:{}", escape_text(&event.place)));
     }
     if !event.notes.is_empty() {
-        line(format!("DESCRIPTION:{}", escape_text(&event.notes)));
+        lines.push(format!("DESCRIPTION:{}", escape_text(&event.notes)));
     }
-    if let Some(outside) = &event.outside {
-        for (name, value) in &outside.extra {
-            match name.strip_prefix("BEGIN:") {
-                Some(component) => {
-                    line(format!("BEGIN:{component}"));
-                    for inner in value.split('\n').filter(|inner| !inner.is_empty()) {
-                        line(inner.to_string());
-                    }
-                    line(format!("END:{component}"));
-                }
-                None => line(format!("{name}:{value}")),
+    for (name, value) in extra(event, calendar) {
+        match name.strip_prefix("BEGIN:") {
+            Some("VTIMEZONE") => used.kept.push(value.clone()),
+            Some(component) => {
+                lines.push(format!("BEGIN:{component}"));
+                lines.extend(value.split('\n').filter(|inner| !inner.is_empty()).map(str::to_string));
+                lines.push(format!("END:{component}"));
+            }
+            None => {
+                used.see_kept(name, value, writing.zones);
+                lines.push(format!("{name}:{value}"));
             }
         }
     }
-    line("END:VEVENT".into());
-    Ok(())
+    lines.push("END:VEVENT".to_string());
+    Ok(lines)
 }
 
-/// `DTSTART;TZID=America/New_York:20261211T120000`, or in UTC
-/// `DTSTART:20261211T170000Z`. A zone that is only an offset has no name a
-/// file could use, so it is written in UTC.
-fn moment(name: &str, at: &Zoned, used: &mut Used) -> String {
-    if at.zone.fixed_offset().is_some() {
-        let utc = Zoned::utc(at.instant);
-        return format!("{name}:{}Z", basic(utc.local()));
+fn start_and_end(when: &When, used: &mut Used) -> [String; 2] {
+    match when {
+        When::AllDay { first, .. } => [
+            format!("DTSTART;VALUE=DATE:{}", day(*first)),
+            format!("DTEND;VALUE=DATE:{}", day(when.end_date())),
+        ],
+        When::Timed { start, end } => [line(moment("DTSTART", start, used)), line(moment("DTEND", end, used))],
     }
-    used.0.entry(at.zone.clone()).or_default().push(at.clone());
-    format!("{name};TZID={}:{}", quote_param(at.zone.name()), basic(at.local()))
 }
 
-/// A `name;params:value` line as its name and its value.
-fn split(line: String) -> (String, String) {
-    let (name, value) = line.split_once(':').expect("a content line has a colon");
-    (name.to_string(), value.to_string())
+/// The rule as it was written, but for an end that another calendar would
+/// read a day early: a series with a time ends at a moment, not on a date.
+fn rule(recurrence: &Recurrence, when: &When, zones: &impl Zones) -> String {
+    match recurrence.rule().map(|rule| (rule, rule.written_for(when, zones))) {
+        Some((rule, written)) if written != *rule => written.to_string(),
+        _ => recurrence.raw().to_string(),
+    }
+}
+
+/// `EXDATE`: each meeting left out, at the time it would have been.
+fn left_out(series: &Event, calendar: &Calendar, zones: &impl Zones, used: &mut Used) -> Option<String> {
+    if series.except.is_empty() || !(series.is_recurring() || added::has_dates(series)) {
+        return None;
+    }
+    if series.when.is_all_day() {
+        let days: Vec<String> = series.except.iter().map(|date| day(*date)).collect();
+        return Some(format!("EXDATE;VALUE=DATE:{}", days.join(",")));
+    }
+    let extra = added::dates(series, zones);
+    let (names, values): (Vec<String>, Vec<String>) = series
+        .except
+        .iter()
+        .zip(calendar.exdates(zones, &series.id))
+        .map(|(date, at)| moment("EXDATE", extra.get(date).and_then(start_of).unwrap_or(&at), used))
+        .unzip();
+    Some(line((names.into_iter().next()?, values.join(","))))
+}
+
+/// `RECURRENCE-ID`: which meeting of its series an event stands for.
+fn recurrence_id(event: &Event, calendar: &Calendar, zones: &impl Zones, used: &mut Used) -> Result<Option<String>, IcalError> {
+    let Some(of) = &event.of else { return Ok(None) };
+    let kept = kept_recurrence_id(event);
+    let series = calendar.get(&of.series).filter(|series| kept_recurrence_id(series).is_none());
+    let missing = || IcalError::SeriesMissing {
+        id: event.id.0.clone(),
+        series: of.series.0.clone(),
+    };
+    let Some(series) = series else {
+        // One of several meetings of somebody else's series: as it came.
+        let (name, value) = kept.ok_or_else(missing)?;
+        used.see_kept(name, value, zones);
+        return Ok(Some(format!("{name}:{value}")));
+    };
+    let name = if kept.is_some_and(|(name, _)| param_in(name, "RANGE").is_some()) {
+        "RECURRENCE-ID;RANGE=THISANDFUTURE"
+    } else {
+        "RECURRENCE-ID"
+    };
+    // A meeting of an all-day series has no time to name.
+    if series.when.is_all_day() {
+        return Ok(Some(format!("{name};VALUE=DATE:{}", day(of.occurrence))));
+    }
+    let extra = added::dates(series, zones);
+    let at = match extra.get(&of.occurrence).and_then(start_of) {
+        Some(at) => at.clone(),
+        None => calendar.recurrence_id(zones, &event.id).ok_or_else(missing)?,
+    };
+    Ok(Some(line(moment(name, &at, used))))
+}
+
+/// The `RECURRENCE-ID` an event keeps as it came: its series isn't here, or
+/// it stands for every later meeting too.
+fn kept_recurrence_id(event: &Event) -> Option<&(String, String)> {
+    let outside = event.outside.as_ref()?;
+    outside.extra.iter().find(|(name, _)| is_property(name, "RECURRENCE-ID"))
+}
+
+/// What came with an event that Task has no place for. A meeting changed
+/// here has nothing of its own yet: the guests, the organizer and the alarms
+/// are its series'.
+fn extra<'a>(event: &'a Event, calendar: &'a Calendar) -> Vec<&'a (String, String)> {
+    let series = event.of.as_ref().and_then(|of| calendar.get(&of.series));
+    let outside = event.outside.as_ref().or_else(|| series?.outside.as_ref());
+    outside
+        .into_iter()
+        .flat_map(|outside| &outside.extra)
+        .filter(|(name, _)| event.of.is_none() || !(added::is_the_series_own(name) || is_property(name, "RECURRENCE-ID")))
+        .collect()
+}
+
+fn start_of(when: &When) -> Option<&Zoned> {
+    match when {
+        When::Timed { start, .. } => Some(start),
+        When::AllDay { .. } => None,
+    }
+}
+
+/// `DTSTART;TZID=America/New_York` and `20261211T120000`, or in UTC `DTSTART`
+/// and `20261211T170000Z`. A zone that is only an offset has no name a file
+/// could use, so it is written in UTC.
+fn moment(name: &str, at: &Zoned, used: &mut Used) -> (String, String) {
+    if at.zone.fixed_offset().is_some() {
+        return (name.to_string(), basic_utc(at.instant));
+    }
+    used.see(at);
+    (format!("{name};TZID={}", quote_param(at.zone.name())), basic(at.local()))
+}
+
+fn line((name, value): (String, String)) -> String {
+    format!("{name}:{value}")
 }
 
 fn day(date: Date) -> String {

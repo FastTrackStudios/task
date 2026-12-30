@@ -149,6 +149,9 @@ pub struct Work {
 pub enum State {
     #[default]
     Active,
+    /// Meant to happen, not begun: it has a name, perhaps a date, and to-dos
+    /// can be filed under it, but nobody is working on it yet.
+    Planned,
     /// Paused on purpose, meaning to come back.
     OnHold,
     Done,
@@ -161,6 +164,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             State::Active => "active",
+            State::Planned => "planned",
             State::OnHold => "on_hold",
             State::Done => "done",
             State::Cancelled => "cancelled",
@@ -172,6 +176,7 @@ impl State {
     pub fn parse(word: &str) -> Option<State> {
         Some(match word.trim().to_ascii_lowercase().as_str() {
             "active" | "open" | "in_progress" => State::Active,
+            "planned" | "planning" | "proposed" | "backlog" | "someday" => State::Planned,
             "on_hold" | "on-hold" | "paused" | "waiting" => State::OnHold,
             "done" | "complete" | "completed" | "shipped" => State::Done,
             "cancelled" | "canceled" | "abandoned" => State::Cancelled,
@@ -185,10 +190,35 @@ impl State {
         matches!(self, State::Done | State::Cancelled)
     }
 
-    /// Whether the default list shows it: active, or paused on purpose. A
-    /// stale project is neither finished nor something to look at.
+    /// Whether the default list shows it: active, planned, or paused on
+    /// purpose. A stale project is neither finished nor something to look at.
     pub fn is_current(self) -> bool {
-        matches!(self, State::Active | State::OnHold)
+        matches!(self, State::Active | State::Planned | State::OnHold)
+    }
+
+    /// Which of two projects of one name new work goes to, the lower first:
+    /// the one being worked on, then one that is planned or paused, then a
+    /// stale one.
+    fn rank(self) -> u8 {
+        match self {
+            State::Active => 0,
+            State::Planned | State::OnHold => 1,
+            State::Stale => 2,
+            State::Done | State::Cancelled => 3,
+        }
+    }
+}
+
+impl Work {
+    /// The work with dates that agree. Two devices can each move one date
+    /// while apart, and the two then meet with the start after the target.
+    /// The target is the promise, so the work is read as starting that day.
+    pub fn settled(self) -> Work {
+        let start = match (self.start, self.target) {
+            (Some(start), Some(target)) if target < start => Some(target),
+            (start, _) => start,
+        };
+        Work { start, ..self }
     }
 }
 
@@ -532,6 +562,17 @@ impl Portfolio {
     /// Only those the default list shows ([`State::is_current`]).
     pub fn current(&self) -> Vec<&Project> {
         self.list().into_iter().filter(|project| project.work.state.is_current()).collect()
+    }
+
+    /// The projects new work can be filed under: every one that isn't done
+    /// or cancelled, the active ones first, then those planned or paused,
+    /// then the stale, each group by name. A picker and a reader of
+    /// `+Album` both use it, so they know the same projects and agree on
+    /// which of two with one name is meant (the first).
+    pub fn open(&self) -> Vec<&Project> {
+        let mut open: Vec<&Project> = self.list().into_iter().filter(|project| !project.work.state.is_closed()).collect();
+        open.sort_by_key(|project| project.work.state.rank());
+        open
     }
 
     /// The portfolio after `by` does `action`, or why it can't.

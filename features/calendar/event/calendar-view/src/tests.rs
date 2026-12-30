@@ -6,7 +6,7 @@ use std::sync::Arc;
 use event::{AppLink, Color, Event, EventAction, Events as _, Recurrence};
 use event_fake::MemoryEvents;
 use kit::{Device, KitProvider};
-use time::{Instant, When, Zone, Zoned};
+use time::{Instant, Offset, Rules, When, Zone, ZoneTable, Zoned, Zones as _};
 use todo::{Placed, Todo, TodoAction, Todos as _};
 use todo_fake::MemoryTodos;
 
@@ -269,6 +269,93 @@ fn moving_this_and_following_splits_the_series() {
         "before the split is untouched: {starts:?}"
     );
     assert!(starts.contains(&(day("2026-12-18"), 14 * 60)), "after the split moves: {starts:?}");
+}
+
+fn window(from: &str, to: &str, zone: &Zone) -> Window {
+    Window::new(at(from), at(to), zone.clone())
+}
+
+/// Two walls: New York with its summer of 2026, and Tokyo.
+fn new_york_and_tokyo() -> ZoneTable {
+    let summer = Rules {
+        initial: Offset(-5 * 3600),
+        changes: vec![
+            (at("2026-03-08T07:00:00Z"), Offset(-4 * 3600)),
+            (at("2026-11-01T06:00:00Z"), Offset(-5 * 3600)),
+        ],
+    };
+    let tokyo = Rules {
+        initial: Offset(9 * 3600),
+        changes: vec![],
+    };
+    ZoneTable::new().with("America/New_York", summer).with("Asia/Tokyo", tokyo)
+}
+
+#[test]
+fn a_new_york_series_made_longer_from_tokyo_stays_on_new_yorks_days_and_clock() {
+    let zones = new_york_and_tokyo();
+    let (new_york, tokyo) = (Zone::new("America/New_York"), Zone::new("Asia/Tokyo"));
+    // The first Tuesday, 19:00 to 20:00 in New York.
+    let from = zones.zoned(&new_york, at("2026-06-02T23:00:00Z")).expect("known");
+    let to = zones.zoned(&new_york, at("2026-06-03T00:00:00Z")).expect("known");
+    let mut board = Event::new("board", "Board", When::timed(from, to).expect("a span"));
+    board.recurrence = Some(Recurrence::new("FREQ=MONTHLY;BYDAY=1TU"));
+    let calendar = Calendar::from_events([board]);
+    let june = calendar.range(&zones, &window("2026-06-01T00:00:00Z", "2026-06-10T00:00:00Z", &tokyo), &[]);
+    let item = item::from_shown(&june[0], &tokyo, &zones).expect("an item");
+    // Its end, 09:00 on Wednesday there, is dragged to 09:30.
+    let range = dropped(&item, Grab::Resize, day("2026-06-03"), 9 * 60 + 30);
+    let Some(EditOf::Event(action)) = move_action(&item, range, Scope::All, "unused", &tokyo, &zones) else {
+        panic!("an edit")
+    };
+    let after = calendar.apply(&zones, &action).expect("allowed");
+    let spans = |from: &str, to: &str| -> Vec<(Instant, Instant)> {
+        after
+            .range(&zones, &window(from, to, &tokyo), &[])
+            .iter()
+            .map(|shown| shown.event.interval(&zones, &tokyo))
+            .map(|span| (span.start, span.end))
+            .collect()
+    };
+    assert_eq!(
+        spans("2026-06-25T00:00:00Z", "2026-07-15T00:00:00Z"),
+        [(at("2026-07-07T23:00:00Z"), at("2026-07-08T00:30:00Z"))]
+    );
+    assert_eq!(
+        spans("2026-11-01T00:00:00Z", "2026-11-15T00:00:00Z"),
+        [(at("2026-11-04T00:00:00Z"), at("2026-11-04T01:30:00Z"))],
+        "still 19:00 there once the clocks went back"
+    );
+}
+
+#[test]
+fn a_night_shift_dragged_onto_the_night_the_clocks_change_keeps_its_length() {
+    let zones = new_york_and_tokyo();
+    let zone = Zone::new("America/New_York");
+    // Friday 22:00 to Saturday 06:00.
+    let from = zones.zoned(&zone, at("2026-02-21T03:00:00Z")).expect("known");
+    let to = zones.zoned(&zone, at("2026-02-21T11:00:00Z")).expect("known");
+    let mut shift = Event::new("shift", "Night shift", When::timed(from, to).expect("a span"));
+    shift.recurrence = Some(Recurrence::new("FREQ=WEEKLY;BYDAY=FR"));
+    let calendar = Calendar::from_events([shift]);
+    let friday = calendar.range(&zones, &window("2026-03-06T12:00:00Z", "2026-03-07T04:00:00Z", &zone), &[]);
+    let item = item::from_shown(&friday[0], &zone, &zones).expect("an item");
+    let range = dropped(&item, Grab::Move { offset: 0 }, day("2026-03-07"), 22 * 60);
+    let Some(EditOf::Event(action)) = move_action(&item, range, Scope::All, "unused", &zone, &zones) else {
+        panic!("an edit")
+    };
+    let after = calendar.apply(&zones, &action).expect("allowed");
+    let later = after.range(&zones, &window("2026-03-10T00:00:00Z", "2026-03-20T00:00:00Z", &zone), &[]);
+    let spans: Vec<_> = later
+        .iter()
+        .map(|shown| shown.event.interval(&zones, &zone))
+        .map(|span| (span.start, span.end))
+        .collect();
+    assert_eq!(
+        spans,
+        [(at("2026-03-15T02:00:00Z"), at("2026-03-15T10:00:00Z"))],
+        "Saturday 22:00 to 06:00"
+    );
 }
 
 #[test]

@@ -103,8 +103,8 @@ pub(crate) fn plan<Z: Zones>(
         }
         firsts.insert(id.clone(), page.path.clone());
 
-        let (created, note) = common::created(map, &["created"], page.modified, clock);
-        if let Some(note) = note {
+        let (created, notes) = common::created(map, &["created"], page.modified, clock);
+        for note in notes {
             report.note(Kind::Capture, &id, note);
         }
         let source = front::str_at(map, "source").map_or_else(|| Source::Other("unknown".into()), |text| Source::parse(&text));

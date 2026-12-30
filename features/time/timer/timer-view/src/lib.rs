@@ -326,7 +326,7 @@ fn StartCard(services: TimerServices, running: Option<(String, Instant)>) -> Ele
                 button {
                     class: "rounded-lg bg-primary p-2 text-primary-foreground",
                     "aria-label": "Stop",
-                    onclick: move |_| stop(TimerAction::Stop { at: environment.now() }),
+                    onclick: move |_| stop(TimerAction::Stop { at: environment.now(), id: None, on: None }),
                     Square { size: 16 }
                 }
             }
@@ -455,7 +455,7 @@ fn Focus(services: TimerServices, shown: Shown, on_close: EventHandler<()>) -> E
                 button {
                     class: "flex h-14 items-center justify-center gap-2 rounded-2xl bg-popover text-[17px] font-semibold",
                     onclick: move |_| {
-                        let _ = stopper.timers.execute(TimerAction::Stop { at: stop_env.now() });
+                        let _ = stopper.timers.execute(TimerAction::Stop { at: stop_env.now(), id: None, on: None });
                     },
                     Pause { size: 20 }
                     "Pause"
@@ -463,7 +463,7 @@ fn Focus(services: TimerServices, shown: Shown, on_close: EventHandler<()>) -> E
                 button {
                     class: "flex h-14 items-center justify-center gap-2 rounded-2xl bg-primary text-[17px] font-semibold text-primary-foreground",
                     onclick: move |_| {
-                        let _ = services.timers.execute(TimerAction::Stop { at: environment.now() });
+                        let _ = services.timers.execute(TimerAction::Stop { at: environment.now(), id: None, on: None });
                         on_close.call(());
                     },
                     Check { size: 20 }

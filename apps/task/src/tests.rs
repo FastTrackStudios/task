@@ -14,7 +14,7 @@ use dioxus::{
 use kit::{Device, Environment, KitProvider};
 use people::Creator;
 use process::{Card, Outcome};
-use sign_in::Session;
+use sign_in::{Register, Session};
 use task_assembly::Services;
 use time::{Instant, TimeOfDay};
 use todo::{Todo, Todos as _};
@@ -40,7 +40,13 @@ fn me() -> Creator {
 /// The app's own frame over `services`, at `path`.
 fn harness() -> Element {
     let services = use_context::<Services>();
-    let controller = use_hook(|| Controller::new(Session::default(), Connected::local(services, me())));
+    let controller = use_hook(|| {
+        Controller::new(
+            Session::default(),
+            Connected::local(services, me()),
+            Register::begin("", None, false, 1),
+        )
+    });
     use_context_provider(|| controller);
     rsx! {
         KitProvider { environment: Environment::fixed(now()), device: Device::in_memory(),

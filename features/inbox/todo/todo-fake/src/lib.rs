@@ -1,6 +1,8 @@
 //! A to-do store in memory, for tests, kept by the contract's rule
 //! ([`TodoList::apply`]), so it keeps the same promises as the documents
-//! (`todo-conformance`).
+//! (`todo-conformance`). What `apply` gives is settled
+//! ([`TodoList::settled`]), and nothing merges here, so what it holds is
+//! what everyone reads.
 
 use todo::{Todo, TodoAction, TodoError, TodoId, TodoList, Todos};
 use tokio::sync::watch;

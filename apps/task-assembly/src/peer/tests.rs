@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use caldav::{Account, AccountId, Accounts, CalendarState};
 use caldav_fake::{MemoryAccounts, MemoryServer};
-use event::{EventId, Events};
+use document_items::Document;
+use event::{EventAction, EventId, Events, EventsRef, Scope};
+use event_document::EventDocument;
 use event_fake::MemoryEvents;
 use futures_executor::block_on;
 use peer_config::{Secret, Secrets};
 use peer_server::{files::SharedSecrets, sync::Syncer};
-use time::{FixedZones, Instant};
+use time::{FixedZones, Instant, Zone};
 
-use super::CaldavSyncer;
+use super::{CaldavSyncer, Held};
 
 const SERVER: &str = "https://fake.test/";
 
@@ -54,7 +56,24 @@ fn world() -> World {
     }
 }
 
+fn held(events: Document, loaded: bool) -> Held {
+    Held {
+        events,
+        loaded: Box::new(move || loaded),
+    }
+}
+
 fn syncer(world: &World, kept: bool) -> CaldavSyncer<impl Fn() -> Result<caldav_fake::Http, String> + Send + Sync + 'static, FixedZones> {
+    syncer_over(world, world.events.clone(), held(Document::local(), true), kept)
+}
+
+/// The syncer over other events than the world's own.
+fn syncer_over(
+    world: &World,
+    events: EventsRef,
+    held: Held,
+    kept: bool,
+) -> CaldavSyncer<impl Fn() -> Result<caldav_fake::Http, String> + Send + Sync + 'static, FixedZones> {
     let mut secrets = Secrets::default();
     if kept {
         secrets.set_account(
@@ -68,11 +87,50 @@ fn syncer(world: &World, kept: bool) -> CaldavSyncer<impl Fn() -> Result<caldav_
     let server = world.server.clone();
     CaldavSyncer::new(
         world.accounts.clone(),
-        world.events.clone(),
+        events,
         Arc::new(SharedSecrets::fixed(secrets)),
         move || Ok(server.http()),
         FixedZones,
+        Zone::utc(),
+        held,
     )
+}
+
+#[test]
+fn an_event_deleted_here_is_removed_there_and_one_a_new_computer_has_not_got_is_not() {
+    let world = world();
+    world.server.put_raw("work", "u1.ics", &ics("u1", "Council"));
+    world.server.put_raw("work", "u2.ics", &ics("u2", "Rehearsal"));
+    let document = Document::local();
+    let events = Arc::new(EventDocument::new(document.clone()));
+    let here = syncer_over(&world, events.clone(), held(document, true), true);
+    assert_eq!(block_on(here.sync(&world.id, Instant(1_797_100_000))).expect("synced").created, 2);
+    events
+        .execute(EventAction::Delete {
+            id: EventId("u1".into()),
+            scope: Scope::All,
+            occurrence: None,
+        })
+        .expect("deleted");
+    assert_eq!(block_on(here.sync(&world.id, Instant(1_797_100_300))).expect("synced").deleted, 1);
+    assert_eq!(world.server.names("work"), ["u2.ics"]);
+
+    // The same account, over events that lost u2 without anyone deleting it.
+    let empty = Document::local();
+    let events = Arc::new(EventDocument::new(empty.clone()));
+    let new = syncer_over(&world, events, held(empty, true), true);
+    let summary = block_on(new.sync(&world.id, Instant(1_797_100_600))).expect("synced");
+    assert_eq!((summary.deleted, summary.said.len()), (0, 1), "{summary:?}");
+    assert_eq!(world.server.names("work"), ["u2.ics"]);
+}
+
+#[test]
+fn nothing_is_asked_of_the_server_until_tasks_documents_are_loaded() {
+    let world = world();
+    let loading = syncer_over(&world, world.events.clone(), held(Document::local(), false), true);
+    let why = block_on(loading.sync(&world.id, Instant(1_797_100_000))).expect_err("not yet");
+    assert!(why.contains("loaded"), "{why}");
+    assert!(world.server.requests().is_empty());
 }
 
 #[test]
@@ -112,21 +170,34 @@ mod routes {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
+    use document_items::MemoryDocuments;
+    use event::{Event, EventAction, Recurrence};
     use peer_server::{
         auth::Authenticator,
         clock::{Clock, SystemClock},
         files::SharedSecrets,
         keys::KeyCache,
     };
+    use time::{Duration, Offset, When, Zone, Zoned};
     use tower::ServiceExt;
 
     use super::*;
-    use crate::peer::routes;
+    use crate::{
+        Services, build, build_with_zones,
+        peer::{routes, zones_of},
+    };
 
     const PASSWORD: &str = "phone-secret-pass";
 
+    fn settings(zone: &str) -> peer_config::Config {
+        peer_config::Config::parse(&format!("zone = \"{zone}\"\n"), &Default::default()).expect("settings")
+    }
+
     fn app() -> axum::Router {
-        let config = peer_config::Config::parse("zone = \"Europe/London\"\n", &Default::default()).expect("settings");
+        app_over(&settings("Europe/London"), &crate::in_memory())
+    }
+
+    fn app_over(config: &peer_config::Config, services: &Services) -> axum::Router {
         let mut secrets = Secrets::default();
         secrets.add_app_password("iphone", PASSWORD).expect("added");
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -138,7 +209,7 @@ mod routes {
             Arc::new(KeyCache::new()),
             clock,
         );
-        routes(&config, &crate::in_memory(), Arc::new(auth), Arc::new(|| true))
+        routes(config, services, Arc::new(auth), Arc::new(|| true))
     }
 
     fn basic(password: &str) -> String {
@@ -238,6 +309,96 @@ mod routes {
             let (status, _, body) = send(&app, propfind("/dav/principals/me/", Some(&good), "<B:calendar-home-set/>")).await;
             assert_eq!(status.as_u16(), 207, "{body}");
             assert!(body.contains("/dav/calendars/me/"), "{body}");
+        });
+    }
+
+    /// Tuesdays at 19:00 from 15 December, stamped as the app did before it
+    /// knew its device's zone by name: `local`, five hours behind UTC.
+    fn stamped_local() -> Event {
+        let start = Zoned::new(
+            Instant::parse_rfc3339("2026-12-16T00:00:00Z").expect("a time"),
+            Zone::new("local"),
+            Offset::hours_minutes(-5, 0),
+        );
+        let when = When::Timed {
+            end: start.plus(Duration::hours(1)),
+            start,
+        };
+        let mut event = Event::new("rehearsal", "Rehearsal", when);
+        event.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+        event
+    }
+
+    #[test]
+    fn a_file_whose_local_is_another_citys_is_read_by_the_file() {
+        let config = settings("America/New_York");
+        let services = build_with_zones(Arc::new(MemoryDocuments::new()), zones_of(&config));
+        // Nine hours ahead of UTC, says the file.
+        let file = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//FastTrackStudios//Task//EN",
+            "BEGIN:VTIMEZONE",
+            "TZID:local",
+            "BEGIN:STANDARD",
+            "DTSTART:19700101T000000",
+            "TZOFFSETFROM:+0900",
+            "TZOFFSETTO:+0900",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "UID:rehearsal",
+            "DTSTAMP:20261201T000000Z",
+            "DTSTART;TZID=local:20261216T090000",
+            "DTEND;TZID=local:20261216T100000",
+            "SUMMARY:Rehearsal",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+        .join("\r\n");
+        runtime().block_on(async {
+            let put = Request::builder()
+                .method("PUT")
+                .uri("/dav/calendars/me/task/rehearsal.ics")
+                .header("Authorization", basic(PASSWORD))
+                .header("Content-Type", "text/calendar")
+                .body(Body::from(file))
+                .expect("a request");
+            let (status, _, body) = send(&app_over(&config, &services), put).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        });
+        let event = services.events.get(event::EventId("rehearsal".into())).expect("it was kept");
+        let When::Timed { start, .. } = &event.when else {
+            panic!("it has an hour")
+        };
+        assert_eq!(start.instant, Instant::parse_rfc3339("2026-12-16T00:00:00Z").expect("a time"));
+    }
+
+    #[test]
+    fn a_phone_is_told_the_owners_zone_for_an_event_an_older_app_stamped_local() {
+        let documents = Arc::new(MemoryDocuments::new());
+        // Stored by an app that knew no zone by name.
+        build(documents.clone())
+            .events
+            .execute(EventAction::Add { event: stamped_local() })
+            .expect("added");
+        let config = settings("America/New_York");
+        let services = build_with_zones(documents, zones_of(&config));
+        runtime().block_on(async {
+            let get = Request::builder()
+                .uri("/dav/calendars/me/task/rehearsal.ics")
+                .header("Authorization", basic(PASSWORD))
+                .body(Body::empty())
+                .expect("a request");
+            let (status, _, body) = send(&app_over(&config, &services), get).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("DTSTART;TZID=America/New_York:20261215T190000"), "{body}");
+            assert!(!body.contains("TZID=local"), "{body}");
+            assert!(
+                body.contains("TZOFFSETTO:-0400"),
+                "the phone is told when the clocks change: {body}"
+            );
         });
     }
 

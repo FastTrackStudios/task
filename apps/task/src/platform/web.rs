@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 use kit::device::{Device, DeviceStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sign_in::{APP, Attempt, Issuer, Session, WebConfig, api_base, authorize_url, callback_url, parse_config};
+use sign_in::{APP, Attempt, Issuer, Register, Session, WebConfig, api_base, authorize_url, callback_url, parse_config};
 use web_sys::Storage;
 
 use super::Browser;
+use crate::copies::Unreadable;
 
 const SESSION: &str = "task:session";
+const COPIES: &str = "task:copies";
 const PENDING: &str = "task:sign-in";
 const DEVICE: &str = "task:device";
 
@@ -53,6 +55,29 @@ pub fn load_session() -> Session {
 pub fn save_session(session: &Session) {
     if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(session)) {
         let _ = storage.set_item(SESSION, &text);
+    }
+}
+
+/// Whether this browser ever kept a session.
+pub fn has_session() -> bool {
+    storage().is_some_and(|storage| storage.get_item(SESSION).ok().flatten().is_some())
+}
+
+/// What this browser remembers about whose copies it has; `None` before it
+/// kept anything.
+///
+/// # Errors
+///
+/// When it is there and can't be read.
+pub fn load_register() -> Result<Option<Register>, Unreadable> {
+    let kept = storage().and_then(|storage| storage.get_item(COPIES).ok().flatten());
+    kept.map(|text| serde_json::from_str(&text).map_err(|_| Unreadable)).transpose()
+}
+
+/// Keep it.
+pub fn save_register(register: &Register) {
+    if let (Some(storage), Ok(text)) = (storage(), serde_json::to_string(register)) {
+        let _ = storage.set_item(COPIES, &text);
     }
 }
 
@@ -167,6 +192,15 @@ pub fn open_url(url: &str) {
     if let Some(location) = location() {
         let _ = location.assign(url);
     }
+}
+
+/// The name of the zone the browser is in (`Europe/London`), as `Intl` says
+/// it: every browser and web view of the last years does.
+pub fn zone_name() -> Option<String> {
+    let format = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new());
+    js_sys::Reflect::get(&format.resolved_options(), &wasm_bindgen::JsValue::from_str("timeZone"))
+        .ok()?
+        .as_string()
 }
 
 /// The browser's offset from UTC at `at` (seconds since the epoch), in seconds.

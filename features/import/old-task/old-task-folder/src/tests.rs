@@ -202,6 +202,7 @@ fn run(folder: &Path, stores: &Stores, dry_run: bool) -> Report {
     let options = Options {
         zone: Zone::utc(),
         dry_run,
+        now: time::Instant(0),
     };
     import(folder, &stores.sinks(), &options, &FixedZones).expect("import")
 }
@@ -286,7 +287,7 @@ fn the_state_matches_what_the_files_said() {
         ["mixing"],
         "the task marker goes, the # goes"
     );
-    assert_eq!(mix.contexts.iter().cloned().collect::<Vec<_>>(), ["@studio"]);
+    assert_eq!(mix.contexts.iter().cloned().collect::<Vec<_>>(), ["studio"]);
     assert_eq!(mix.project, Some(project::ProjectId(CRESCENDUM.into())));
     assert_eq!(mix.creator.name.as_deref(), Some("Cody"));
     assert!(

@@ -508,15 +508,17 @@ fn TimeGrid(
                                         style: "top: {block.top}px; height: {block.height}px; left: calc({block.column} * 100% / {block.cluster}); width: calc(100% / {block.cluster})",
                                         onmousedown: {
                                             let (key, editable) = (item.key.clone(), plan::can_edit(&item));
+                                            // From its start, also where this is a later day's part of it.
+                                            let above = Moment::new(day, block.top).minutes_after(item.start);
                                             move |event| {
                                                 if editable {
-                                                    held.set(Some(Held::Item { key: key.clone(), grab: Grab::Move { offset: event.element_coordinates().y.round() as i64 } }));
+                                                    held.set(Some(Held::Item { key: key.clone(), grab: Grab::Move { offset: above + event.element_coordinates().y.round() as i64 } }));
                                                 }
                                             }
                                         },
                                         onclick: { let item = item.clone(); move |_| if item.is_read_only() { on_open.call(item.clone()) } },
                                         span { class: "block truncate", "{item.title}" }
-                                        if plan::can_edit(&item) {
+                                        if plan::can_resize(&item, day) {
                                             span {
                                                 class: "absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize",
                                                 "aria-label": "Resize",

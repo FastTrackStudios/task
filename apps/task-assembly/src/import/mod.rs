@@ -7,10 +7,13 @@
 //! already there and skipped with the reason; the fields with no place in the
 //! new contracts; the guesses it made.
 //!
-//! It takes the services of [`crate`], so the CLI calls it against
-//! the live ones (Drive's documents) and a test against memory.
+//! It takes the services of [`crate`], so a test runs it against memory. A
+//! program with a connection calls [`import_into_live`], which first makes
+//! sure of what is there: a record this device hasn't heard of yet looks
+//! new, and writing it again would put its old name and status over what was
+//! changed since.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use old_task::{Options, Sinks};
 use old_task_folder::FolderError;
@@ -24,6 +27,12 @@ pub enum ImportError {
     UnknownZone(String),
     #[error(transparent)]
     Folder(#[from] FolderError),
+    #[error(
+        "nothing was imported: Drive's node did not say what is already there in {0} seconds, and importing without \
+         knowing could undo changes made since on another device. Try again when this computer is connected \
+         (--dry-run works without)"
+    )]
+    NotCaughtUp(u64),
 }
 
 /// Import the old org folder at `folder` into `services`. `zone` (an IANA
@@ -49,7 +58,41 @@ pub fn import_old_task(folder: &Path, services: &crate::Services, zone: &str, dr
         events: &services.events,
         timers: &services.timers,
     };
-    Ok(old_task_folder::import(folder, &sinks, &Options { zone, dry_run }, &ZoneDatabase)?)
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    let options = Options {
+        zone,
+        dry_run,
+        now: time::Instant(now),
+    };
+    Ok(old_task_folder::import(folder, &sinks, &options, &ZoneDatabase)?)
+}
+
+/// [`import_old_task`] into the live services, once the node has said what
+/// there is: every record this device lacks has arrived, so nothing is
+/// written a second time. It waits up to `wait` for that. A dry run goes on
+/// without the node, and its report says it couldn't be sure.
+///
+/// # Errors
+///
+/// [`ImportError::NotCaughtUp`] when the node didn't answer in time, before
+/// anything is written; else as [`import_old_task`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn import_into_live(
+    folder: &Path,
+    live: &crate::Live,
+    zone: &str,
+    dry_run: bool,
+    wait: Duration,
+) -> Result<old_task::Report, ImportError> {
+    let caught_up = live.wait_synced(wait);
+    if !caught_up && !dry_run {
+        return Err(ImportError::NotCaughtUp(wait.as_secs()));
+    }
+    let mut report = import_old_task(folder, &live.services, zone, dry_run)?;
+    report.unsure = !caught_up;
+    Ok(report)
 }
 
 #[cfg(test)]

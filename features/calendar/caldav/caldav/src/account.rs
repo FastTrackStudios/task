@@ -5,9 +5,15 @@
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::fmt;
 
+use event::{Event, EventId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::Instant;
+
+use crate::{
+    merge::{Marks, part_of},
+    sync::fingerprint,
+};
 
 /// An account's id: any string, unique among Task's accounts.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
@@ -44,10 +50,52 @@ impl fmt::Debug for Credentials {
 /// What a calendar remembers of one resource since the last sync: the
 /// version the server had, and a fingerprint of the content that version
 /// became here. A resource whose fingerprint has moved was edited here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+///
+/// `id` and `parts` came later: a record without them is one an earlier
+/// version wrote. It is brought up to date the next time its events are seen
+/// here, and until then nothing is concluded from their absence.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Synced {
     pub etag: String,
     pub fingerprint: String,
+    /// The event here that leads it (the series, or the one-off): the one to
+    /// ask about when it isn't here any more.
+    #[serde(default)]
+    pub id: Option<EventId>,
+    /// What each part of each of its events said, as short hashes: `series`,
+    /// or the date of a changed meeting. So an edit here and one there are
+    /// put together part by part.
+    #[serde(default)]
+    pub parts: BTreeMap<String, String>,
+}
+
+impl Synced {
+    /// The record of `events`, which the server has at version `etag` and
+    /// which `id` leads here.
+    pub fn new<'a>(etag: &str, id: &EventId, events: impl IntoIterator<Item = &'a Event>) -> Synced {
+        let events: Vec<&Event> = events.into_iter().collect();
+        Synced {
+            etag: etag.into(),
+            fingerprint: fingerprint(events.iter().copied()),
+            id: Some(id.clone()),
+            parts: events
+                .into_iter()
+                .map(|event| (part_of(event), Marks::of(event).written()))
+                .collect(),
+        }
+    }
+
+    /// What its events said when they last matched the server; none for a
+    /// record that doesn't say.
+    pub(crate) fn marks(&self) -> Option<BTreeMap<String, Marks>> {
+        if self.parts.is_empty() {
+            return None;
+        }
+        self.parts
+            .iter()
+            .map(|(part, marks)| Some((part.clone(), Marks::read(marks)?)))
+            .collect()
+    }
 }
 
 /// One calendar of an account, and how far it is synced.

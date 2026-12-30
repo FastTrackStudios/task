@@ -33,6 +33,7 @@ fn synced(account: &mut Account, href: &str, token: &str) {
         Synced {
             etag: "\"e1\"".into(),
             fingerprint: "00ff".into(),
+            ..Synced::default()
         },
     );
     account.calendars.insert(href.into(), state);

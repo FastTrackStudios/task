@@ -35,7 +35,7 @@
   30 people
    8 process
    4 process-sink
-  24 project
+  29 project
    2 project-conformance
    4 project-document
    8 project-fake
@@ -45,7 +45,7 @@
    1 reminder-fake
    4 season-items
    1 shell
-   1 sign-in
+   4 sign-in
    0 task
    3 task-assembly
    0 task-cli
@@ -60,10 +60,10 @@
    1 timer-view
    7 today
    1 today-view
-  20 todo
-   2 todo-conformance
+  25 todo
+   3 todo-conformance
    4 todo-document
-  10 todo-fake
+  11 todo-fake
    1 todo-view
    0 xtask
    4 zone-database

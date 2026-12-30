@@ -282,6 +282,128 @@ fn a_project_is_three_maps_one_per_section() {
     assert_eq!(deep["files"]["shared_with"], json!({ "church": true }));
 }
 
+/// The five words the first apps knew. Any other loses them the whole
+/// project.
+const FIRST_WORDS: [&str; 5] = ["active", "on_hold", "done", "cancelled", "stale"];
+
+fn set_state(state: State) -> ProjectAction {
+    ProjectAction::SetState { id: id("p1"), state }
+}
+
+/// The state as an app from before `planned` reads it.
+fn state_in_an_older_app(replica: &Replica) -> String {
+    let deep = Value::from(replica.doc("p1").get_deep_value());
+    let word = deep["work"]["state"].as_str().expect("a word").to_string();
+    assert!(FIRST_WORDS.contains(&word.as_str()), "{word} would lose an older app the project");
+    word
+}
+
+#[test]
+fn a_planned_project_is_planned_here_and_on_hold_in_an_app_from_before_there_was_a_word_for_it() {
+    let replica = Replica::new(1);
+    let projects = ProjectDocuments::new(replica.clone());
+    projects.execute(App::Task, create("Amazing Grace")).unwrap();
+    projects.execute(App::Task, set_state(State::Planned)).unwrap();
+    assert_eq!(projects.get(id("p1")).unwrap().work.state, State::Planned);
+    assert_eq!(state_in_an_older_app(&replica), "on_hold");
+
+    // Begun, paused, and finished: planned is over each time.
+    for (state, older) in [
+        (State::OnHold, "on_hold"),
+        (State::Planned, "on_hold"),
+        (State::Active, "active"),
+        (State::Done, "done"),
+    ] {
+        projects.execute(App::Task, set_state(state)).unwrap();
+        assert_eq!(projects.get(id("p1")).unwrap().work.state, state);
+        assert_eq!(state_in_an_older_app(&replica), older);
+    }
+}
+
+#[test]
+fn an_older_app_that_starts_a_planned_project_has_started_it_here_too() {
+    let replica = Replica::new(1);
+    let projects = ProjectDocuments::new(replica.clone());
+    projects.execute(App::Task, create("Amazing Grace")).unwrap();
+    projects.execute(App::Task, set_state(State::Planned)).unwrap();
+    // It knows nothing of `planned`, so it writes the state and leaves that.
+    let doc = replica.doc("p1");
+    doc.get_map("work").insert("state", "active").unwrap();
+    doc.commit();
+    assert_eq!(projects.get(id("p1")).unwrap().work.state, State::Active);
+}
+
+#[test]
+fn a_project_from_a_document_kept_before_planned_reads_as_it_did() {
+    for (word, state) in [
+        ("active", State::Active),
+        ("on_hold", State::OnHold),
+        ("done", State::Done),
+        ("cancelled", State::Cancelled),
+        ("stale", State::Stale),
+    ] {
+        let doc = LoroDoc::new();
+        write(&doc, None, Some(&Project::new(id("p1"), "Album", "", 1_000)));
+        doc.get_map("work").insert("state", word).unwrap();
+        doc.commit();
+        assert_eq!(read(&doc).expect("still a project").work.state, state, "{word}");
+    }
+}
+
+#[test]
+fn a_project_in_a_state_only_a_newer_app_knows_is_still_listed() {
+    let doc = LoroDoc::new();
+    write(&doc, None, Some(&Project::new(id("p1"), "Album", "", 1_000)));
+    doc.get_map("work").insert("state", "archived_for_good").unwrap();
+    doc.commit();
+    let project = read(&doc).expect("its name is not lost with the word");
+    assert_eq!((project.core.name.as_str(), project.work.state), ("Album", State::Active));
+}
+
+#[test]
+fn dates_moved_on_two_devices_at_once_never_start_after_they_are_due() {
+    let (here, there) = (Replica::new(1), Replica::new(2));
+    let (laptop, phone) = (ProjectDocuments::new(here.clone()), ProjectDocuments::new(there.clone()));
+    let dates = |start: &str, target: &str| ProjectAction::SetDates {
+        id: id("p1"),
+        start: Some(start.parse().unwrap()),
+        target: Some(target.parse().unwrap()),
+    };
+    laptop.execute(App::Task, create("Album")).unwrap();
+    laptop.execute(App::Task, dates("2027-02-01", "2027-06-01")).unwrap();
+    let phones = there.open(&id("p1")).doc;
+    let mut network = Network::new(vec![here.doc("p1"), phones], 5);
+    network.meet();
+
+    // Apart: the laptop puts the start off, the phone brings the end forward.
+    laptop.execute(App::Task, dates("2027-05-01", "2027-06-01")).unwrap();
+    phone.execute(App::Task, dates("2027-02-01", "2027-03-01")).unwrap();
+    network.meet();
+
+    let day = Some("2027-03-01".parse().unwrap());
+    for device in [&laptop, &phone] {
+        let work = device.get(id("p1")).unwrap().work;
+        assert_eq!((work.start, work.target), (day, day));
+    }
+
+    // Keep the start as shown, and put the due day off.
+    laptop.execute(App::Task, dates("2027-03-01", "2027-06-01")).unwrap();
+    assert_eq!(laptop.get(id("p1")).unwrap().work.start, day);
+}
+
+#[test]
+fn a_planned_project_started_by_an_older_app_and_paused_here_is_on_hold() {
+    let replica = Replica::new(1);
+    let projects = ProjectDocuments::new(replica.clone());
+    projects.execute(App::Task, create("Amazing Grace")).unwrap();
+    projects.execute(App::Task, set_state(State::Planned)).unwrap();
+    let doc = replica.doc("p1");
+    doc.get_map("work").insert("state", "active").unwrap();
+    doc.commit();
+    projects.execute(App::Task, set_state(State::OnHold)).unwrap();
+    assert_eq!(projects.get(id("p1")).unwrap().work.state, State::OnHold);
+}
+
 #[test]
 fn each_app_writes_only_its_own_section() {
     let replica = Replica::new(1);

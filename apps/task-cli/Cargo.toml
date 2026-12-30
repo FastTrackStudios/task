@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "The `task` command: capture, inbox, to-dos, today, events, timer, report and the old-Task import, from a terminal or over MCP, all through one action"
+description = "The `task` command: capture, inbox, to-dos, today, events, timer, projects, report and the old-Task import, from a terminal or over MCP, all through one action"
 
 [package.metadata.style]
 kind = "app"
@@ -20,8 +20,11 @@ path = "src/main.rs"
 [dependencies]
 architect-mcp.workspace = true
 commands.workspace = true
+event.workspace = true
+futures-executor.workspace = true
 people.workspace = true
 serde_json.workspace = true
+sign-in.workspace = true
 task-assembly = { workspace = true, features = ["import"] }
 thiserror = { workspace = true, features = ["std"] }
 time.workspace = true

@@ -124,7 +124,9 @@ fn finish(connection: &Connection) {
 }
 
 async fn serve(config: &Config, token: Option<String>) -> Result<(), String> {
-    let connection = connect(config, token).map_err(|why| why.to_string())?;
+    // Before it answers a phone or looks at anything: a peer that was down
+    // has only what was so when it stopped, and a new one has nothing.
+    let connection = connected(config, token)?;
     let started = peer(config, &connection).map_err(|why| why.to_string())?;
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await

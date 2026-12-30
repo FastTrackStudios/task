@@ -15,6 +15,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    task::{Context, Poll, Waker},
+    time::Duration,
 };
 
 use drive_client::{Connection, Transport, Wire};
@@ -27,6 +29,7 @@ use crate::DriveDocuments;
 #[derive(Clone, Default)]
 pub struct FakeNode {
     state: Arc<Mutex<State>>,
+    address: Option<String>,
 }
 
 #[derive(Default)]
@@ -61,6 +64,23 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 impl FakeNode {
     pub fn new() -> FakeNode {
         FakeNode::default()
+    }
+
+    /// A node that says it is at `address`, for a test with more than one.
+    pub fn at(address: &str) -> FakeNode {
+        FakeNode {
+            address: Some(address.to_string()),
+            ..FakeNode::default()
+        }
+    }
+
+    /// The same node, at another address.
+    #[must_use]
+    pub fn also_at(&self, address: &str) -> FakeNode {
+        FakeNode {
+            address: Some(address.to_string()),
+            state: self.state.clone(),
+        }
     }
 
     /// A new device: its number (for [`FakeNode::cut`]) and the transport its
@@ -291,7 +311,10 @@ impl Transport for FakeTransport {
     }
 
     fn describe(&self) -> String {
-        format!("fake node, device {}", self.device)
+        match &self.node.address {
+            Some(address) => address.clone(),
+            None => format!("fake node, device {}", self.device),
+        }
     }
 }
 
@@ -338,4 +361,51 @@ pub fn settle(node: &FakeNode, clients: &[&DriveDocuments]) {
         }
     }
     panic!("the node and its clients never went quiet");
+}
+
+/// Run `work` to its end, [settling](settle) meanwhile: for what waits for
+/// the node to answer.
+///
+/// # Panics
+///
+/// If it is not done in a minute.
+pub fn settle_during<T>(node: &FakeNode, clients: &[&DriveDocuments], work: impl Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    let mut context = Context::from_waker(Waker::noop());
+    for _ in 0..60_000 {
+        settle(node, clients);
+        if let Poll::Ready(done) = work.as_mut().poll(&mut context) {
+            return done;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("it was never done");
+}
+
+/// [Settle](settle) until `ready`: a copy is read from the disk on a thread
+/// of its own, which no number of rounds waits for.
+///
+/// # Panics
+///
+/// If it is not ready in a minute.
+pub fn settle_until(node: &FakeNode, clients: &[&DriveDocuments], ready: impl Fn() -> bool) {
+    let looking = std::future::poll_fn(|_| if ready() { Poll::Ready(()) } else { Poll::Pending });
+    settle_during(node, clients, looking);
+}
+
+/// An access token that says it is for the account `subject` of
+/// `https://issuer.example`; nobody signed it.
+pub fn token_for(subject: &str) -> String {
+    const SIX: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let claims = format!(r#"{{"iss":"https://issuer.example","sub":"{subject}"}}"#);
+    let mut token = String::from("e30.");
+    for three in claims.as_bytes().chunks(3) {
+        let bits = three
+            .iter()
+            .zip([16, 8, 0])
+            .fold(0_u32, |bits, (byte, shift)| bits | u32::from(*byte) << shift);
+        let sixes = [18, 12, 6, 0].map(|shift| char::from(SIX[(bits >> shift) as usize & 63]));
+        token.extend(&sixes[..=three.len()]);
+    }
+    token + ".c2ln"
 }

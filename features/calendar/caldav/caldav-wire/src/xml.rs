@@ -321,10 +321,17 @@ fn unescape(text: &str) -> Result<String, XmlError> {
     Ok(out)
 }
 
-/// Text as it goes inside an element or an attribute.
+/// Whether XML 1.0 can hold a character at all, escaped or not (2.2): no
+/// control characters but tab and line ends.
+fn is_allowed(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
+/// Text as it goes inside an element or an attribute. A character XML can't
+/// hold is left out: with it nothing of the document could be read.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    for c in text.chars().filter(|c| is_allowed(*c)) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -359,6 +366,14 @@ mod tests {
         assert_eq!(data.text, "a & b <c> AB <raw> ");
         let default = root.child("urn:x", "default").expect("a default namespace applies to it");
         assert!(default.child("urn:x", "inner").is_some(), "and to what is in it");
+    }
+
+    #[test]
+    fn a_stray_control_character_in_a_title_does_not_make_a_whole_calendar_unreadable() {
+        let title = "Rehearsal\u{b}\u{0} at\t9\u{ffff} \u{1f3b5} \u{e9}";
+        assert_eq!(escape(title), "Rehearsal at\t9 \u{1f3b5} \u{e9}");
+        let read = parse(format!("<a>{}</a>", escape(title)).as_bytes()).expect("well formed");
+        assert_eq!(read.text, "Rehearsal at\t9 \u{1f3b5} \u{e9}");
     }
 
     #[test]

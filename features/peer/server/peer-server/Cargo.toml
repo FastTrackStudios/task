@@ -19,6 +19,7 @@ peer-config.workspace = true
 reminder.workspace = true
 time.workspace = true
 timer.workspace = true
+todo.workspace = true
 thiserror = { workspace = true, features = ["std"] }
 tracing.workspace = true
 # Only the router and its types: the app that serves it brings the listener.
@@ -39,6 +40,7 @@ caldav-fake.workspace = true
 event-fake.workspace = true
 reminder-fake.workspace = true
 timer-fake.workspace = true
+todo-fake.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros", "fs"] }
 futures-executor = "0.3"

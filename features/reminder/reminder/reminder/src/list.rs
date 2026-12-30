@@ -1,6 +1,9 @@
 //! The reminders, and the rule for each action.
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,9 +21,22 @@ pub enum ReminderAction {
     Raise { reminder: Reminder },
     /// A person has seen it. Seen once stays the first time.
     Dismiss { id: ReminderId, at: Instant },
+    /// A person has seen this one, which their device worked out itself: the
+    /// same as [`ReminderAction::Dismiss`], and one that nobody wrote yet is
+    /// written as dismissed, so no peer raises it later.
+    DismissShown { reminder: Reminder, at: Instant },
+    /// Take back one nobody has seen, because what it is about moved, is gone
+    /// or is done. One that a person dismissed stays dismissed, and one that
+    /// isn't there is already taken back.
+    Withdraw { id: ReminderId },
     /// Forget the reminders dismissed before `before`, so the list stays
-    /// short. An unseen one is never forgotten.
-    Prune { before: Instant },
+    /// short. An unseen one is never forgotten, and neither is one in `keep`:
+    /// what is still due would be raised again.
+    Prune {
+        before: Instant,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        keep: BTreeSet<ReminderId>,
+    },
 }
 
 /// Why an action was refused.
@@ -68,8 +84,9 @@ impl ReminderList {
         self.reminders.values()
     }
 
-    /// The ones nobody has dismissed, the latest due first: what a screen
-    /// shows.
+    /// The ones written down that nobody has dismissed, the latest due first.
+    /// What a screen shows is [`crate::standing`]: it also leaves out what is
+    /// no longer so, and adds what no peer has written yet.
     pub fn unseen(&self) -> Vec<&Reminder> {
         let mut unseen: Vec<&Reminder> = self.iter().filter(|reminder| !reminder.is_seen()).collect();
         unseen.sort_by(|a, b| b.due.cmp(&a.due).then_with(|| a.id.cmp(&b.id)));
@@ -100,9 +117,22 @@ impl ReminderList {
                     .ok_or_else(|| ReminderError::NoSuchReminder { id: id.clone() })?;
                 reminder.seen.get_or_insert(*at);
             }
-            ReminderAction::Prune { before } => {
+            ReminderAction::DismissShown { reminder, at } => {
+                if reminder.id.0.is_empty() {
+                    return Err(ReminderError::NoId);
+                }
+                let written = next.reminders.entry(reminder.id.clone()).or_insert_with(|| Reminder {
+                    seen: None,
+                    ..reminder.clone()
+                });
+                written.seen.get_or_insert(*at);
+            }
+            ReminderAction::Withdraw { id } => {
+                next.reminders.retain(|have, reminder| have != id || reminder.is_seen());
+            }
+            ReminderAction::Prune { before, keep } => {
                 next.reminders
-                    .retain(|_, reminder| reminder.seen.is_none_or(|seen| seen >= *before));
+                    .retain(|id, reminder| reminder.seen.is_none_or(|seen| seen >= *before) || keep.contains(id));
             }
         }
         Ok(next)

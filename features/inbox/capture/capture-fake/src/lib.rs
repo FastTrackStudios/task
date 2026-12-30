@@ -31,8 +31,11 @@ impl Captures for MemoryCaptures {
         let mut outcome = Ok(());
         self.list.send_if_modified(|list| match list.apply(&action) {
             Ok(next) => {
+                // Like the documents: an action that leaves everything as it
+                // was is not a change to tell anyone about.
+                let changed = *list != next;
                 *list = next;
-                true
+                changed
             }
             Err(why) => {
                 outcome = Err(why);

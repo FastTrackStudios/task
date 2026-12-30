@@ -23,7 +23,9 @@
 //!   spell and a restart all end the same way.
 //! - **Names.** `names("project:")` and `watch_names` follow the node's
 //!   live listing of the org's documents under a prefix, which is how a
-//!   project another device made shows up here.
+//!   project another device made shows up here. The owner's copies on this
+//!   device are listed too, so after a restart those documents are known
+//!   before the node answers, and with no node at all.
 //!
 //! The listing arrives as client events. [`DriveDocuments::run_events`] reads
 //! them on a thread (what an app does); a test without a thread calls
@@ -32,6 +34,7 @@
 //! [`fake`] is a Drive node in memory, driven by hand, for tests that need no
 //! network and no clock.
 
+mod earlier;
 pub mod fake;
 
 use std::{
@@ -48,7 +51,10 @@ use document_items::{Document, DocumentSource};
 #[cfg(not(target_arch = "wasm32"))]
 use drive_client::DocState;
 use drive_client::{Drive, Event, EventStream, Status, Transport};
+// layout:allow(re-export) an assembly says whose copies to open, and takes no Drive client of its own
+pub use drive_client::{Account, Owner, server_of};
 use drive_proto::{qualify, unqualify};
+pub use earlier::{Difference, Named, Which, owners_here};
 #[cfg(not(target_arch = "wasm32"))]
 use futures_executor::block_on;
 use futures_util::StreamExt;
@@ -64,6 +70,18 @@ const POLL: Duration = Duration::from_millis(10);
 #[cfg(not(target_arch = "wasm32"))]
 pub fn keep_copies_in(dir: &std::path::Path) {
     drive_client::set_data_dir(dir);
+}
+
+/// That folder.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn copies_folder() -> Option<std::path::PathBuf> {
+    drive_client::data_dir()
+}
+
+/// The node a client connects to when it is told none, as an HTTP address.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn own_node() -> String {
+    drive_client::node_http()
 }
 
 type Watcher = Arc<dyn Fn() + Send + Sync>;
@@ -96,6 +114,8 @@ fn client(drive: Drive) -> Client {
 struct Shared {
     drive: Client,
     org: String,
+    /// Whose copies these are, when the app said so.
+    owner: Option<Owner>,
     events: Mutex<Option<EventStream>>,
     kept: Mutex<Kept>,
 }
@@ -111,6 +131,11 @@ struct Kept {
 struct Listing {
     /// The names the node lists, once it has said.
     names: Option<Vec<String>>,
+    /// The node has listed its names, and the watchers were told: whoever
+    /// opens what is listed has opened it.
+    answered: bool,
+    /// The names of the owner's copies on this device when it began.
+    kept: Vec<String>,
     watchers: Vec<Watcher>,
 }
 
@@ -127,20 +152,35 @@ impl DriveDocuments {
     /// else the user's data folder).
     pub fn connect(org: &str, url: Option<String>, token: Option<String>) -> DriveDocuments {
         let (drive, events) = Drive::connect_with(url, token);
-        DriveDocuments::with(org, drive, events)
+        DriveDocuments::with(org, drive, events, None)
+    }
+
+    /// [`DriveDocuments::connect`] as `owner`: this device keeps their copies
+    /// in a place of their own, and only their own server and token are
+    /// connected to ([`DriveDocuments::held_back`]).
+    pub fn connect_for(org: &str, url: Option<String>, token: Option<String>, owner: Owner) -> DriveDocuments {
+        let (drive, events) = Drive::connect_for(url, token, owner.clone());
+        DriveDocuments::with(org, drive, events, Some(owner))
+    }
+
+    /// [`DriveDocuments::connect_for`], through any transport.
+    pub fn connect_via_for(org: &str, transport: impl Transport, token: Option<String>, owner: Owner) -> DriveDocuments {
+        let (drive, events) = Drive::connect_via_for(transport, token, owner.clone());
+        DriveDocuments::with(org, drive, events, Some(owner))
     }
 
     /// Connect through any transport: [`fake::FakeNode::transport`] in a test.
     pub fn connect_via(org: &str, transport: impl Transport, token: Option<String>) -> DriveDocuments {
         let (drive, events) = Drive::connect_via(transport, token);
-        DriveDocuments::with(org, drive, events)
+        DriveDocuments::with(org, drive, events, None)
     }
 
-    fn with(org: &str, drive: Drive, events: EventStream) -> DriveDocuments {
+    fn with(org: &str, drive: Drive, events: EventStream, owner: Option<Owner>) -> DriveDocuments {
         DriveDocuments {
             shared: Arc::new(Shared {
                 drive: client(drive),
                 org: org.to_string(),
+                owner,
                 events: Mutex::new(Some(events)),
                 kept: Mutex::new(Kept::default()),
             }),
@@ -160,6 +200,25 @@ impl DriveDocuments {
     /// Whether this client is connected to the node now.
     pub fn online(&self) -> bool {
         self.shared.drive.status() == Status::Online
+    }
+
+    /// Why nothing is exchanged with the node, for the person: the copies
+    /// here, the address and the token are not one owner's.
+    pub fn held_back(&self) -> Option<String> {
+        self.shared.drive.held_back()
+    }
+
+    /// Why what changes here is not kept on this device, for the person;
+    /// `None` when it is, as always but for copies marked as somebody else's.
+    pub fn not_kept(&self) -> Option<String> {
+        let drive = &self.shared.drive;
+        (!drive.keeps_copies()).then(|| drive.held_back().unwrap_or_default())
+    }
+
+    /// Be done with this connection: what changed is kept here, and nothing
+    /// more is sent or taken in.
+    pub fn retire(&self) {
+        self.shared.drive.retire();
     }
 
     /// Use this access token from the next handshake on (`None`: none). A
@@ -274,9 +333,14 @@ impl DriveDocuments {
         for told in told {
             told();
         }
+        let mut kept = lock(&self.shared.kept);
+        for (_, listing) in kept.listings.iter_mut().filter(|(short, _)| qualify(org, short) == prefix) {
+            listing.answered = true;
+        }
     }
 
-    /// Follow the node's listing under `prefix`, once.
+    /// Follow the node's listing under `prefix`, once. Until it answers, the
+    /// names are those of the copies here.
     fn follow(&self, prefix: &str) {
         let first = {
             let mut kept = lock(&self.shared.kept);
@@ -285,23 +349,66 @@ impl DriveDocuments {
             fresh
         };
         if first {
+            self.look_for_copies(prefix);
             self.shared.drive.subscribe_list(&qualify(&self.shared.org, prefix));
         }
     }
 
+    /// List the owner's copies here whose names start with `prefix`. Copies
+    /// of nobody in particular say nothing of what this org has.
+    fn look_for_copies(&self, prefix: &str) {
+        let Some(owner) = self.shared.owner.clone() else { return };
+        let (shared, prefix) = (Arc::downgrade(&self.shared), prefix.to_string());
+        let look = async move {
+            let ids = drive_client::kept::ids(Some(&owner)).await;
+            let Some(shared) = Weak::upgrade(&shared) else { return };
+            for told in (DriveDocuments { shared }).list_copies(&prefix, ids) {
+                told();
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(look);
+        // Not on the window's thread: the disk may be slow.
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(
+            std::thread::Builder::new()
+                .name("drive-documents-copies".into())
+                .spawn(move || block_on(look)),
+        );
+    }
+
+    /// Take in which copies are here, and answer with who follows `prefix`.
+    /// With none that can be read there is still the node's list.
+    fn list_copies(&self, prefix: &str, ids: Result<Vec<String>, String>) -> Vec<Watcher> {
+        let start = self.id(prefix);
+        let mut kept = lock(&self.shared.kept);
+        let Some(listing) = kept.listings.get_mut(prefix) else {
+            return Vec::new();
+        };
+        let ids = ids.unwrap_or_default().into_iter().filter(|id| id.starts_with(&start));
+        listing.kept = ids.map(|id| unqualify(&self.shared.org, &id).to_string()).collect();
+        listing.watchers.clone()
+    }
+
     /// Wait until this device's copy of every document opened so far is read
-    /// and, when there is a node to ask, the node has answered for each: what
-    /// a command-line run does before it reads. `false` if `timeout` passed
-    /// first (offline, say): what is here is this device's copy.
+    /// and, when there is a node to ask, the node has answered for each and
+    /// has listed every prefix followed (`project:`): what a command-line run
+    /// does before it reads. `false` if `timeout` passed first (offline,
+    /// say): what is here is this device's copy.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_synced(&self, timeout: Duration) -> bool {
-        until(timeout, || {
-            let kept = lock(&self.shared.kept);
-            kept.opened.keys().all(|name| {
+        until(timeout, || self.synced())
+    }
+
+    /// Whether that is so now.
+    pub fn synced(&self) -> bool {
+        let kept = lock(&self.shared.kept);
+        let listed = kept.listings.values().all(|listing| listing.answered);
+        listed
+            && kept.opened.keys().all(|name| {
                 let id = self.id(name);
                 self.shared.drive.is_restored(&id) && self.shared.drive.is_synced(&id)
             })
-        })
     }
 
     /// Wait until the node has every change made here to every document
@@ -343,8 +450,10 @@ impl DocumentSource for DriveDocuments {
             }
             let id = self.id(name);
             let doc = self.shared.drive.open(&id);
-            let drive = self.shared.drive.clone();
-            let document = Document::new(doc, Arc::new(move || drive.commit(&id)));
+            let (drive, taking) = (self.shared.drive.clone(), self.shared.drive.clone());
+            let taking_id = id.clone();
+            let document = Document::new(doc, Arc::new(move || drive.commit(&id)))
+                .with_merge(Arc::new(move |change| taking.import_local(&taking_id, change)));
             kept.opened.insert(name.to_string(), document.clone());
             kept.listings
                 .iter()
@@ -362,8 +471,9 @@ impl DocumentSource for DriveDocuments {
         self.follow(prefix);
         let kept = lock(&self.shared.kept);
         let mut names: Vec<String> = kept.opened.keys().filter(|name| name.starts_with(prefix)).cloned().collect();
-        if let Some(listed) = kept.listings.get(prefix).and_then(|l| l.names.as_ref()) {
-            names.extend(listed.iter().filter(|name| name.starts_with(prefix)).cloned());
+        if let Some(listing) = kept.listings.get(prefix) {
+            let listed = listing.names.iter().flatten().filter(|name| name.starts_with(prefix));
+            names.extend(listed.chain(&listing.kept).cloned());
         }
         names.sort();
         names.dedup();

@@ -18,12 +18,14 @@
 #![forbid(unsafe_code)]
 
 mod attempt;
+mod copies;
 mod node;
 mod session;
 mod tokens;
 mod web;
 
 pub use attempt::{Attempt, CallbackError, authorize_url, callback_state, code_body, encode_component, parse_callback, refresh_body};
+pub use copies::{AccountId, Origin, Place, Register, Whose};
 pub use node::{CLIENT_ID, DEFAULT_ISSUER, HOSTED_NODE, Issuer, NodeInfo, default_node, node_info, orgs_url, sync_url};
 pub use session::{Pick, Session, pick_org};
 pub use tokens::{Refreshed, TokenError, Tokens, refreshed};

@@ -282,3 +282,214 @@ fn replicas_over_a_network_that_loses_repeats_and_reorders_end_up_the_same() {
         assert_eq!(ids, expected, "and every edit ever made");
     }
 }
+
+// ── texts ───────────────────────────────────────────────────────────────
+
+/// The same items, by a version of Task that merges what is written in `title`.
+fn written(document: &Document) -> Items {
+    items(document).with_texts(&["title"])
+}
+
+fn retitled(items: &Items, title: &str) {
+    let before = items.read::<Note>();
+    let after: Vec<Note> = before
+        .iter()
+        .cloned()
+        .map(|note| Note {
+            title: title.into(),
+            ..note
+        })
+        .collect();
+    put(items, &before, &after);
+}
+
+fn title(items: &Items) -> String {
+    items.read::<Note>().remove(0).title
+}
+
+#[test]
+fn two_devices_writing_in_the_same_text_both_keep_their_words() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Bring the cable")]);
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "Bring the cable\ncall before five");
+    retitled(&written(&laptop), "Bring the blue cable\nbudget 200");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert!(now.starts_with("Bring the blue cable\n"), "{now}");
+    assert!(now.contains("call before five") && now.contains("budget 200"), "{now}");
+}
+
+#[test]
+fn two_devices_starting_the_same_empty_text_both_keep_their_words() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "")]);
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "call before five");
+    retitled(&written(&laptop), "budget 200");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert!(now.contains("call before five") && now.contains("budget 200"), "{now}");
+}
+
+#[test]
+fn a_text_and_a_version_that_knows_only_strings_read_each_other() {
+    let (new, old) = (Document::local_peer(1), Document::local_peer(2));
+    // Written by the old version, read and edited by the new one…
+    put(&items(&old), &[], &[note("a", "Bring the cable")]);
+    exchange(&new, &old);
+    retitled(&written(&new), "Bring the blue cable");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Bring the blue cable");
+    // …edited by the old one, and by the new one again.
+    retitled(&items(&old), "Bring both cables");
+    exchange(&new, &old);
+    assert_eq!(title(&written(&new)), "Bring both cables");
+    retitled(&written(&new), "Bring both cables and tape");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Bring both cables and tape");
+    assert_eq!(title(&written(&new)), "Bring both cables and tape");
+    // …and back to the words it began with, then on from there.
+    retitled(&items(&old), "Bring the cable");
+    exchange(&new, &old);
+    retitled(&written(&new), "Bring the cable é, too");
+    exchange(&new, &old);
+    assert_eq!(title(&written(&new)), "Bring the cable é, too");
+    // …and emptied by the old one.
+    retitled(&items(&old), "");
+    exchange(&new, &old);
+    retitled(&written(&new), "Nothing to bring");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Nothing to bring");
+}
+
+#[test]
+fn two_devices_editing_what_an_older_version_wrote_over_a_text_have_its_words_once() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Bring the cable")]);
+    exchange(&phone, &laptop);
+    retitled(&items(&laptop), "Budget 200");
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "Budget 200\ncall before five");
+    retitled(&written(&laptop), "Budget 200\nask Ana");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert_eq!(now.matches("Budget 200").count(), 1, "{now}");
+    assert!(now.contains("call before five") && now.contains("ask Ana"), "{now}");
+    assert!(!now.contains("cable"), "{now}");
+}
+
+#[test]
+fn a_text_can_be_emptied_and_written_again() {
+    let document = Document::local();
+    let items = written(&document);
+    put(&items, &[], &[note("a", "Bring the cable")]);
+    retitled(&items, "");
+    assert_eq!(title(&items), "");
+    retitled(&items, "Nothing to bring");
+    assert_eq!(title(&items), "Nothing to bring");
+}
+
+#[test]
+fn the_same_text_created_on_two_devices_is_there_once() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    for device in [&phone, &laptop] {
+        put(&written(device), &[], &[note("a", "Call before five")]);
+    }
+    exchange(&phone, &laptop);
+    assert_eq!(title(&written(&phone)), "Call before five");
+    assert_eq!(title(&written(&laptop)), "Call before five");
+}
+
+#[test]
+fn a_time_corrected_on_two_devices_is_not_a_time_nobody_wrote() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Call at 10:00")]);
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "Call at 11:30");
+    retitled(&written(&laptop), "Call at 12:15");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert!(now.contains("11:30") || now.contains("12:15"), "{now}");
+}
+
+#[test]
+fn words_that_arrive_while_a_text_is_being_edited_stay() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Bring the cable")]);
+    exchange(&phone, &laptop);
+    let read_by_phone = written(&phone).read::<Note>();
+    retitled(&written(&laptop), "Bring the cable\nbudget 200");
+    exchange(&phone, &laptop);
+    put(&written(&phone), &read_by_phone, &[note("a", "Bring the cable\ncall before five")]);
+    let now = title(&written(&phone));
+    assert!(now.contains("budget 200") && now.contains("call before five"), "{now}");
+}
+
+#[test]
+fn an_item_deleted_and_added_again_has_only_the_tags_it_is_added_with() {
+    let document = Document::local();
+    let items = items(&document);
+    let tagged = Note {
+        tags: ["home".to_string()].into(),
+        ..note("a", "Write")
+    };
+    put(&items, &[], std::slice::from_ref(&tagged));
+    put(&items, std::slice::from_ref(&tagged), &[]);
+    put(&items, &[], &[note("a", "Write")]);
+    assert_eq!(items.read::<Note>(), vec![note("a", "Write")]);
+}
+
+#[test]
+fn a_change_made_beside_a_document_is_handed_to_whatever_carries_it() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    let (taking, sending) = (phone.doc.clone(), sent.clone());
+    let carried = phone.clone().with_merge(Arc::new(move |change: &[u8]| {
+        taking.import(change).unwrap();
+        sending.lock().unwrap().push(change.to_vec());
+    }));
+    put(&written(&carried), &[], &[note("a", "Call before five")]);
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 1, "all the texts of one write go as one change");
+    // Without it the rest of the write would wait for something never sent.
+    laptop.doc.import(&sent[0]).unwrap();
+    exchange(&carried, &laptop);
+    assert_eq!(title(&written(&laptop)), "Call before five");
+}
+
+#[test]
+fn an_item_begun_as_the_same_copy_on_two_devices_keeps_what_each_changed() {
+    let copy = note("a", "Service");
+    for (one, other) in [(1, 2), (2, 1)] {
+        let (phone, laptop) = (Document::local_peer(one), Document::local_peer(other));
+        let changed = [
+            Note {
+                title: "Carols".into(),
+                ..copy.clone()
+            },
+            Note {
+                due: Some("2026-12-20".into()),
+                ..copy.clone()
+            },
+        ];
+        for (device, changed) in [&phone, &laptop].into_iter().zip(&changed) {
+            assert!(written(device).begin("a", &copy));
+            put(&written(device), std::slice::from_ref(&copy), std::slice::from_ref(changed));
+        }
+        exchange(&phone, &laptop);
+        let both = Note {
+            due: Some("2026-12-20".into()),
+            ..changed[0].clone()
+        };
+        assert_eq!(written(&phone).read::<Note>(), vec![both.clone()]);
+        assert_eq!(written(&laptop).read::<Note>(), vec![both]);
+        assert!(!written(&phone).begin("a", &copy), "it is there");
+        put(&written(&phone), &written(&phone).read::<Note>(), &[]);
+        assert!(!written(&phone).begin("a", &copy), "and what it once held stays hidden");
+    }
+}
