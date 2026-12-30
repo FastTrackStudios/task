@@ -337,6 +337,14 @@ fn ShelfRows(shelf: Shelf, rows: Vec<Row>, selected: Option<ProjectId>, on_open:
 fn ProjectRow(row: Row, selected: bool, on_open: EventHandler<ProjectId>) -> Element {
     let id = row.id;
     // On a phone the list is alone, so nothing in it is the one beside it.
+    let facts: Vec<(String, bool)> = [
+        row.late.clone().map(|late| (late, true)),
+        row.target.clone(),
+        row.under.clone().map(|under| (under, false)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let look = if selected { "md:bg-primary/15" } else { "md:hover:bg-accent/50" };
     rsx! {
         button {
@@ -347,11 +355,20 @@ fn ProjectRow(row: Row, selected: bool, on_open: EventHandler<ProjectId>) -> Ele
             Ring { tint: row.tint, percent: row.percent }
             span { class: "flex min-w-0 flex-1 flex-col",
                 span { class: "truncate text-[17px] leading-snug text-foreground md:text-[15px] md:font-medium", "{row.name}" }
+                // One line under the name on a phone; a desk has room beside it.
+                span { class: "truncate text-[14px] text-foreground/45 md:hidden",
+                    for (at , (words , loud)) in facts.into_iter().enumerate() {
+                        if at > 0 {
+                            " \u{b7} "
+                        }
+                        span { class: if loud { "text-rose-400" }, "{words}" }
+                    }
+                }
                 if let Some(under) = row.under {
-                    span { class: "truncate text-[14px] text-foreground/45 md:text-[13px] md:text-muted-foreground", "{under}" }
+                    span { class: "hidden truncate text-[13px] text-muted-foreground md:block", "{under}" }
                 }
             }
-            span { class: "flex shrink-0 items-center gap-2.5 text-[13px] md:flex-col-reverse md:items-end md:gap-0 lg:flex-row lg:items-center lg:gap-2.5",
+            span { class: "hidden shrink-0 items-center gap-2.5 text-[13px] md:flex md:flex-col-reverse md:items-end md:gap-0 lg:flex-row lg:items-center lg:gap-2.5",
                 if let Some(late) = row.late {
                     span { class: "font-semibold text-rose-400", "{late}" }
                 }

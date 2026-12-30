@@ -15,10 +15,7 @@ use timer_fake::MemoryTimers;
 use todo::{Anchor, Placed, Priority, Repeat, Todo, TodoAction, TodoError, Todos as _};
 use todo_fake::MemoryTodos;
 
-use super::{
-    shown::{late_words, length_words, was_due},
-    *,
-};
+use super::{shown::late_words, *};
 
 /// A Friday.
 const NOW: &str = "2026-12-11T17:07:00Z";
@@ -287,16 +284,6 @@ fn a_phone_with_only_the_past_and_a_clock_has_nothing_to_show() {
 }
 
 #[test]
-fn a_late_day_is_named_in_the_fewest_words() {
-    let today = day("2026-12-29");
-    assert_eq!(
-        ["2026-12-28", "2026-12-25", "2026-12-20", "2026-12-01", "2025-11-03"].map(|due| was_due(day(due), today)),
-        ["Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025"].map(String::from)
-    );
-    assert_eq!([10, 60, 90].map(length_words), ["10 min", "1 h", "1 h 30"].map(String::from));
-}
-
-#[test]
 fn the_facts_are_late_urgent_when_how_long_and_where() {
     let fakes = Fakes::default();
     let mut todo = Todo::new("a", "Renew the library card", at(NOW));
@@ -318,7 +305,7 @@ fn the_facts_are_late_urgent_when_how_long_and_where() {
             ("Friday 4", true),
             ("High", true),
             ("7:30 PM", false),
-            ("10 min", false),
+            ("10m", false),
             ("@town", false)
         ]
     );
@@ -448,10 +435,7 @@ fn a_running_clock_is_named_and_the_circle_says_how_urgent() {
     let on_nothing = start("e2", For::None);
     assert_eq!(on_nothing.running.map(|running| running.title).as_deref(), Some("Working"));
     let html = fakes.render(Loaded::Ready);
-    assert!(
-        html.contains("00:07:00") && html.contains("aria-label=\"Stop the timer\""),
-        "{html}"
-    );
+    assert!(html.contains("0:07:00") && html.contains("aria-label=\"Stop the timer\""), "{html}");
 }
 
 #[test]

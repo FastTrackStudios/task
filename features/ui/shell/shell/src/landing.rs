@@ -272,6 +272,29 @@ pub struct Chip {
     pub to: usize,
 }
 
+/// `words` in runs, each with whether something was read there; joined they
+/// are `words` again. The pieces stand in the first line without the blanks
+/// before it, as [`Chip`] counts.
+pub fn marked<'a>(words: &'a str, read: &[Chip]) -> Vec<(&'a str, bool)> {
+    let start = words.len() - words.trim_start().len();
+    let mut pieces: Vec<(usize, usize)> = read.iter().map(|chip| (start + chip.from, start + chip.to)).collect();
+    pieces.sort_unstable();
+    let (mut runs, mut at) = (Vec::new(), 0);
+    for (from, to) in pieces {
+        if from < at {
+            continue;
+        }
+        let (Some(before), Some(piece)) = (words.get(at..from), words.get(from..to)) else {
+            continue;
+        };
+        runs.extend([(before, false), (piece, true)]);
+        at = to;
+    }
+    runs.push((&words[at..], false));
+    runs.retain(|(run, _)| !run.is_empty());
+    runs
+}
+
 /// `words` without the piece at `from..to` of its first line: a tap on a
 /// chip says "no, not that". Out of bounds changes nothing.
 pub fn without(words: &str, from: usize, to: usize) -> String {
@@ -629,6 +652,17 @@ mod tests {
         assert_eq!(without(words, chips[1].from, chips[1].to), "call the drummer tomorrow #phone");
         assert_eq!(without("tomorrow call", 0, 8), "call");
         assert_eq!(without("abc", 2, 90), "abc", "out of bounds");
+    }
+
+    #[test]
+    fn what_was_read_is_marked_where_it_stands() {
+        let words = "  call the drummer tomorrow 3pm\nabout friday";
+        let chips = read(words, now(), &making().projects).chips(Kind::Todo, &[]);
+        let runs = marked(words, &chips);
+        assert_eq!(runs.iter().map(|(run, _)| *run).collect::<String>(), words, "nothing is lost");
+        let read: Vec<&str> = runs.iter().filter(|(_, read)| *read).map(|(run, _)| *run).collect();
+        assert_eq!(read, ["tomorrow", "3pm"], "and notes are left alone");
+        assert_eq!(marked("", &chips), []);
     }
 
     #[test]

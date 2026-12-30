@@ -756,7 +756,7 @@ fn an_open_project_says_everything_about_itself() {
         "Jan 15",
         "1 of 4 done · 7m this week",
         "1 late",
-        "00:07:00",
+        "0:07:00",
         "Next",
         "Print the programme",
         "Yesterday",

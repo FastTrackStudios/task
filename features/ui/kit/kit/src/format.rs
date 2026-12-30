@@ -19,6 +19,30 @@ pub fn duration_short(minutes: u32) -> String {
     }
 }
 
+/// The day a late to-do was due, in the fewest words that leave no doubt:
+/// "Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025".
+pub fn was_due(due: Date, today: Date) -> String {
+    match today.days_after(due) {
+        ..=1 => "Yesterday".to_string(),
+        2..=6 => weekday_long(due.weekday()).to_string(),
+        7..=13 => format!("{} {}", weekday_long(due.weekday()), due.day()),
+        14..=299 => date_short(due),
+        _ => format!("{}, {}", date_short(due), due.year()),
+    }
+}
+
+fn weekday_long(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Monday => "Monday",
+        Weekday::Tuesday => "Tuesday",
+        Weekday::Wednesday => "Wednesday",
+        Weekday::Thursday => "Thursday",
+        Weekday::Friday => "Friday",
+        Weekday::Saturday => "Saturday",
+        Weekday::Sunday => "Sunday",
+    }
+}
+
 /// "9 AM", "12:30 PM": a 12-hour clock, from minutes since midnight;
 /// midnight at either end of the day is 12 AM.
 pub fn clock12(minute_of_day: u16) -> String {
@@ -133,5 +157,14 @@ mod tests {
         assert_eq!(age("2026-10-14T10:00:00Z"), "Yesterday");
         assert_eq!(age("2026-10-11T12:00:00Z"), "4d");
         assert_eq!(age("2026-10-01T12:00:00Z"), "Oct 1");
+    }
+
+    #[test]
+    fn a_day_gone_by_is_named_in_the_fewest_words() {
+        let day = |text: &str| text.parse::<Date>().expect("a date");
+        assert_eq!(
+            ["2026-12-28", "2026-12-25", "2026-12-20", "2026-12-01", "2025-11-03"].map(|due| was_due(day(due), day("2026-12-29"))),
+            ["Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025"].map(String::from)
+        );
     }
 }

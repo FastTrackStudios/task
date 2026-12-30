@@ -464,7 +464,7 @@ fn a_running_clock_shows_its_time_and_stops() {
     };
     fakes.timers.execute(action).expect("started");
     let html = fakes.render("a", Loaded::Ready);
-    assert!(html.contains("Stop the clock") && html.contains("01:00:00"), "{html}");
+    assert!(html.contains("Stop the clock") && html.contains("1:00:00"), "{html}");
     assert!(html.contains("In progress") && html.contains("Time spent"), "{html}");
 }
 

@@ -10,9 +10,9 @@ use capture::CaptureList;
 use event::{Calendar, Color};
 use kit::{
     check::Edge,
-    format::{clock12, date_short, month_long, weekday_short},
+    format::{clock12, date_short, duration_short, month_long, was_due, weekday_short},
 };
-use time::{Date, Instant, Weekday, When, Zone, Zoned, Zones};
+use time::{Date, Instant, When, Zone, Zoned, Zones};
 use timer::{For, TimerLog};
 use today::Suggestion;
 use todo::{Priority, Todo, TodoId, TodoList};
@@ -213,39 +213,6 @@ pub fn late_words(days: i64) -> String {
     }
 }
 
-/// The day a late to-do was due, in the fewest words that leave no doubt:
-/// "Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025".
-pub fn was_due(due: Date, today: Date) -> String {
-    match today.days_after(due) {
-        ..=1 => "Yesterday".to_string(),
-        2..=6 => weekday_long(due.weekday()).to_string(),
-        7..=13 => format!("{} {}", weekday_long(due.weekday()), due.day()),
-        14..=299 => date_short(due),
-        _ => format!("{}, {}", date_short(due), due.year()),
-    }
-}
-
-fn weekday_long(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
-    }
-}
-
-/// "10 min", "1 h", "1 h 30": how long, on a line of facts.
-pub fn length_words(minutes: i64) -> String {
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m}"),
-    }
-}
-
 /// Today as rows, from the stores. `declined` are the suggestions set aside
 /// today ([`declined_on`]).
 pub fn shown(stores: &Stores, declined: &[String], now: Instant, zone: &Zone, zones: &impl Zones) -> Shown {
@@ -367,7 +334,7 @@ fn facts(todo: &Todo, day: Date, zone: &Zone, zones: &impl Zones) -> Vec<Fact> {
         .into_iter()
         .chain(urgent.map(|word| loud(word.to_string())))
         .chain(planned.map(quiet))
-        .chain(length.map(|minutes| quiet(length_words(minutes))))
+        .chain(length.map(|minutes| quiet(duration_short(u32::try_from(minutes).unwrap_or(u32::MAX)))))
         .chain(todo.contexts.iter().take(2).cloned().map(quiet))
         .collect()
 }

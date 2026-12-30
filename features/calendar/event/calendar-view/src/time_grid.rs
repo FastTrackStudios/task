@@ -206,7 +206,7 @@ fn WholeDays(bars: Vec<Item>, days: Vec<Date>, on_open: EventHandler<Item>, on_n
                     }
                 }
                 for (bar , item) in shown {
-                    Bar { key: "{bar.key}", bar, item, on_open }
+                    Bar { key: "{bar.key}", bar, item, alone: days.len() == 1, on_open }
                 }
             }
         }
@@ -214,7 +214,13 @@ fn WholeDays(bars: Vec<Item>, days: Vec<Date>, on_open: EventHandler<Item>, on_n
 }
 
 #[component]
-fn Bar(bar: Chip, item: Item, on_open: EventHandler<Item>) -> Element {
+fn Bar(bar: Chip, item: Item, alone: bool, on_open: EventHandler<Item>) -> Element {
+    // One day on a phone has the whole width: a line of words, not a block.
+    let plain = if alone {
+        "max-md:bg-transparent! max-md:pl-2.5 max-md:text-[15px] max-md:font-normal"
+    } else {
+        ""
+    };
     let (left, right) = (
         if bar.continues_left { "" } else { "rounded-l" },
         if bar.continues_right { "" } else { "rounded-r" },
@@ -225,7 +231,7 @@ fn Bar(bar: Chip, item: Item, on_open: EventHandler<Item>) -> Element {
             "data-bar": "true",
             "data-key": "{item.key}",
             "data-readonly": if !can_edit(&item) { "true" },
-            class: "mx-0.5 my-px min-w-0 cursor-pointer touch-pan-y truncate border-l-[3px] px-1.5 text-left text-[12px] font-semibold {left} {right} {tone(item.color)}",
+            class: "mx-0.5 my-px min-w-0 cursor-pointer touch-pan-y truncate border-l-[3px] px-1.5 text-left text-[12px] font-semibold {left} {right} {tone(item.color)} {plain}",
             style: "grid-column: {bar.start_col + 1} / span {bar.span}; grid-row: {bar.track + 1}",
             title: "{item.title}",
             onclick: {
@@ -267,7 +273,7 @@ fn HourRail(now: Option<u16>) -> Element {
             if let Some(now) = now {
                 span {
                     "data-testid": "now",
-                    class: "absolute right-1 z-20 -translate-y-1/2 whitespace-nowrap rounded bg-rose-500 px-1 text-[10px] font-semibold leading-4 tabular-nums text-white",
+                    class: "absolute right-1 z-20 -translate-y-1/2 whitespace-nowrap rounded bg-background px-1 text-[10px] font-semibold leading-4 tabular-nums text-rose-400 md:bg-rose-500 md:text-white",
                     style: "top: {down(now)}%",
                     // The AM or PM would not fit, and is not in doubt.
                     {clock12(now).split(' ').next().unwrap_or_default().to_string()}

@@ -262,7 +262,7 @@ pub fn Composer(
     };
     let clear = {
         let device = device.clone();
-        move |_: MouseEvent| words.write(&device, String::new())
+        use_callback(move |()| words.write(&device, String::new()))
     };
     let process = {
         let device = device.clone();
@@ -299,31 +299,41 @@ pub fn Composer(
             div {
                 class: "flex h-full w-full flex-col overflow-hidden bg-popover text-foreground md:h-auto md:max-h-[80vh] md:max-w-2xl md:rounded-2xl md:border md:border-border md:shadow-2xl",
                 onclick: move |event| event.stop_propagation(),
-                header { class: "flex shrink-0 items-center gap-1 pb-1 pl-5 pr-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3",
+                header { class: "flex shrink-0 items-center gap-1 pb-1 pl-2 pr-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3",
                     KindSwitch { kind, on_pick: move |kind| picked.set(Some(kind)) }
-                    div { class: "flex-1" }
+                    div { class: "hidden flex-1 md:block" }
                     if !blank {
                         button {
                             r#type: "button",
-                            class: "flex size-11 items-center justify-center rounded-full text-foreground/70 active:opacity-60 md:size-8 md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground",
+                            class: "hidden size-11 items-center justify-center rounded-full text-foreground/70 active:opacity-60 md:flex md:size-8 md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground",
                             aria_label: "Clear",
                             title: "Clear",
                             onmousedown: move |event| event.prevent_default(),
-                            onclick: clear,
+                            onclick: move |_| clear.call(()),
                             Eraser { size: 20 }
                         }
                     }
                     button {
                         r#type: "button",
-                        class: "flex size-11 items-center justify-center rounded-full text-foreground/70 active:opacity-60 md:size-8 md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground",
+                        class: "order-first flex size-11 items-center justify-center rounded-full text-foreground/70 active:opacity-60 md:order-none md:size-8 md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground",
                         aria_label: "Close",
                         title: "Close",
                         onclick: move |_| on_close.call(()),
                         X { size: 22 }
                     }
+                    // Up here on a phone, clear of what is offered over the keys.
+                    button {
+                        r#type: "button",
+                        class: "flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-transform active:scale-95 disabled:bg-foreground/10 disabled:text-foreground/40 md:hidden",
+                        aria_label: "{kind.verb()}",
+                        disabled: blank,
+                        onmousedown: move |event| event.prevent_default(),
+                        onclick: move |_| submit.call(()),
+                        ArrowUp { size: 22 }
+                    }
                 }
                 div { class: "flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-3 md:px-4",
-                    Field { words, names: names.clone(), on_submit: submit, on_close }
+                    Field { words, names: names.clone(), read: reading.chips(kind, &names.projects), on_submit: submit, on_close }
                     Read {
                         chips: reading.chips(kind, &names.projects),
                         assumed: reading.assumed(kind),
@@ -336,6 +346,7 @@ pub fn Composer(
                     said: Said::of(&reading, &words.text.read()),
                     words,
                     more,
+                    on_clear: move |()| clear.call(()),
                     on_process: process,
                     on_start: move |()| start.call(()),
                     on_submit: move |()| submit.call(()),
@@ -350,7 +361,7 @@ pub fn Composer(
 fn KindSwitch(kind: Kind, on_pick: EventHandler<Kind>) -> Element {
     rsx! {
         div {
-            class: "-ml-3 flex md:ml-0 md:rounded-full md:bg-foreground/[0.07] md:p-0.5",
+            class: "flex flex-1 justify-center md:flex-none md:rounded-full md:bg-foreground/[0.07] md:p-0.5",
             role: "radiogroup",
             "aria-label": "What it becomes",
             "data-testid": "composer-kind",
@@ -377,7 +388,7 @@ fn KindSwitch(kind: Kind, on_pick: EventHandler<Kind>) -> Element {
 /// goes out to the app and back, and writing back what was typed would put
 /// the caret at the end and drop letters typed meanwhile.
 #[component]
-fn Field(words: Words, names: Rc<Names>, on_submit: Callback<()>, on_close: EventHandler<()>) -> Element {
+fn Field(words: Words, names: Rc<Names>, read: Vec<Chip>, on_submit: Callback<()>, on_close: EventHandler<()>) -> Element {
     let device = use_device();
     let mut at = use_signal(|| None::<usize>);
     let mut dismissed = use_signal(|| false);
@@ -446,9 +457,10 @@ fn Field(words: Words, names: Rc<Names>, on_submit: Callback<()>, on_close: Even
     };
     rsx! {
         div {
+          div { class: "relative",
             textarea {
                 id: "composer-words",
-                class: "w-full resize-none bg-transparent pt-2 text-[26px] font-semibold leading-[1.3] tracking-tight outline-none [field-sizing:content] placeholder:text-muted-foreground md:min-h-16 md:text-[18px] md:leading-7",
+                class: "block w-full resize-none bg-transparent outline-none [field-sizing:content] placeholder:text-muted-foreground md:min-h-16 {WORDS}",
                 rows: "2",
                 placeholder: "What is on your mind?",
                 aria_label: "What is on your mind?",
@@ -463,7 +475,28 @@ fn Field(words: Words, names: Rc<Names>, on_submit: Callback<()>, on_close: Even
                 oninput: on_input,
                 onkeydown: on_key,
             }
+            Marks { words, read }
+          }
             Offered { offered, at, on_pick: pick }
+        }
+    }
+}
+
+/// How the words are set, in the field and in what is laid over it: line for
+/// line the same.
+const WORDS: &str =
+    "whitespace-pre-wrap break-words pt-2 text-[26px] font-semibold leading-[1.3] tracking-tight md:text-[18px] md:leading-7";
+
+/// What was read, in colour over the words where they stand. Only that is
+/// drawn: the words themselves are the field's, so typing never waits.
+#[component]
+fn Marks(words: Words, read: Vec<Chip>) -> Element {
+    let text = words.text.read();
+    rsx! {
+        div { class: "pointer-events-none absolute inset-0 text-transparent {WORDS}", "aria-hidden": "true",
+            for (at , (part , marked)) in landing::marked(&text, &read).into_iter().enumerate() {
+                span { key: "{at}", class: if marked { "text-lilac" }, "{part}" }
+            }
         }
     }
 }
@@ -588,7 +621,7 @@ impl Said {
     }
 }
 
-const QUICK: &str = "tap inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-[16px] text-foreground/70 active:opacity-60 disabled:opacity-40 md:h-8 md:rounded-lg md:px-2.5 md:text-[13px] md:font-medium md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground";
+const QUICK: &str = "tap inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-2.5 text-[16px] max-md:[&_svg]:size-[22px] text-foreground/70 active:opacity-60 disabled:opacity-40 md:h-8 md:rounded-lg md:px-2.5 md:text-[13px] md:font-medium md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground";
 
 /// The row under the words: what can still be said with one tap, the other
 /// two places words can go, and the button that makes the thing. On a phone
@@ -600,6 +633,7 @@ fn Bar(
     said: Said,
     words: Words,
     more: Signal<bool>,
+    on_clear: EventHandler<()>,
     on_process: EventHandler<()>,
     on_start: EventHandler<()>,
     on_submit: EventHandler<()>,
@@ -626,28 +660,28 @@ fn Bar(
     let mut more = more;
     rsx! {
         div {
-            class: "flex shrink-0 items-center gap-2 border-t border-foreground/7 py-1.5 pl-2.5 pr-3 pb-[max(0.375rem,env(safe-area-inset-bottom))] [.kb-open_&]:pb-1.5 md:px-3 md:py-2.5",
+            class: "flex shrink-0 items-center gap-2 border-t border-foreground/7 py-1.5 px-2.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] [.kb-open_&]:pb-1.5 md:px-3 md:py-2.5",
             // A press here leaves focus, and so the keyboard, where it is.
             onmousedown: move |event| event.prevent_default(),
             div {
                 class: "flex h-12 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] md:h-auto md:flex-wrap md:overflow-visible [&::-webkit-scrollbar]:hidden",
                 "data-testid": "composer-bar",
                 if !said.day {
-                    button { r#type: "button", class: QUICK, onclick: move |_| say.call("today"), CalendarDays { size: 15 } "Today" }
+                    button { r#type: "button", class: QUICK, onclick: move |_| say.call("today"), CalendarDays { size: 15, class: "max-md:hidden" } "Today" }
                     button { r#type: "button", class: QUICK, onclick: move |_| say.call("tomorrow"), "Tomorrow" }
                 }
                 if kind != Kind::Event {
                     if !said.project {
-                        button { r#type: "button", class: QUICK, onclick: move |_| begin.call('+'), Folder { size: 15 } "Project" }
+                        button { r#type: "button", class: QUICK, aria_label: "Project", title: "Project", onclick: move |_| begin.call('+'), Folder { size: 15 } span { class: "max-md:hidden", "Project" } }
                     }
-                    button { r#type: "button", class: QUICK, onclick: move |_| begin.call('#'), Hash { size: 15 } "Tag" }
-                    button { r#type: "button", class: QUICK, onclick: move |_| begin.call('@'), AtSign { size: 15 } "Place" }
+                    button { r#type: "button", class: QUICK, aria_label: "Tag", title: "Tag", onclick: move |_| begin.call('#'), Hash { size: 15 } span { class: "max-md:hidden", "Tag" } }
+                    button { r#type: "button", class: QUICK, aria_label: "Place", title: "Place", onclick: move |_| begin.call('@'), AtSign { size: 15 } span { class: "max-md:hidden", "Place" } }
                     if !said.priority {
-                        button { r#type: "button", class: QUICK, onclick: move |_| say.call("!high"), Flag { size: 15 } "High" }
+                        button { r#type: "button", class: QUICK, aria_label: "High", title: "High", onclick: move |_| say.call("!high"), Flag { size: 15 } span { class: "max-md:hidden", "High" } }
                     }
                 }
                 if !said.notes && !blank {
-                    button { r#type: "button", class: QUICK, onclick: notes, TextAlignStart { size: 15 } "Notes" }
+                    button { r#type: "button", class: QUICK, aria_label: "Notes", title: "Notes", onclick: notes, TextAlignStart { size: 15 } span { class: "max-md:hidden", "Notes" } }
                 }
                 if kind == Kind::Inbox {
                     button {
@@ -664,9 +698,11 @@ fn Bar(
                     r#type: "button",
                     class: QUICK,
                     "data-testid": "composer-timer",
+                    aria_label: "Start timer",
+                    title: "Start timer",
                     onclick: move |_| on_start.call(()),
                     Timer { size: 15 }
-                    "Start timer"
+                    span { class: "max-md:hidden", "Start timer" }
                 }
                 button {
                     r#type: "button",
@@ -682,16 +718,18 @@ fn Bar(
                     }
                     "Create more"
                 }
+                if !blank {
+                    button { r#type: "button", class: "{QUICK} md:hidden", aria_label: "Clear", onclick: move |_| on_clear.call(()), Eraser { size: 15 } }
+                }
             }
             button {
                 r#type: "button",
-                class: "flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-transform active:scale-95 disabled:opacity-40 md:h-9 md:w-auto md:gap-1.5 md:rounded-lg md:px-3.5 md:text-[13px] md:font-semibold md:hover:bg-primary/85",
+                class: "hidden h-9 shrink-0 items-center justify-center rounded-lg bg-primary px-3.5 text-[13px] font-semibold text-primary-foreground transition-transform hover:bg-primary/85 active:scale-95 disabled:opacity-40 md:flex",
                 "data-testid": "composer-create",
                 aria_label: "{kind.verb()}",
                 disabled: blank,
                 onclick: move |_| on_submit.call(()),
-                ArrowUp { size: 22, class: "md:hidden" }
-                span { class: "hidden md:inline", "{kind.verb()}" }
+                "{kind.verb()}"
             }
         }
     }

@@ -17,7 +17,7 @@ use crate::{
     Layout,
     board::{
         COLUMNS, Column, Facet, Filters, Held, Here, View, column_of, context_name, days_late, due_pill, estimate_word, facets_of, filter,
-        late_label, priority_word,
+        late_label, priority_word, title_case,
     },
     remember::Folds,
 };
@@ -43,6 +43,8 @@ pub struct RowData {
     /// The due pill's words and classes.
     pub due: Option<(String, &'static str)>,
     pub late: Option<String>,
+    /// The day it was due, once that is past: "Friday", "Sunday 20".
+    pub was_due: Option<String>,
     pub project: Option<String>,
     pub tags: Vec<String>,
     /// Without the `@`.
@@ -79,8 +81,8 @@ pub fn facts(row: &RowData) -> Vec<(String, bool)> {
     let urgent = matches!(row.priority, Priority::High | Priority::Critical) && !row.status.is_terminal();
     let due = row.due.as_ref().filter(|_| row.late.is_none()).map(|(label, _)| label.clone());
     let mut out: Vec<(String, bool)> = Vec::new();
-    out.extend(row.late.clone().map(|late| (late, true)));
-    out.extend(urgent.then(|| (priority_word(row.priority).to_string(), true)));
+    out.extend(row.was_due.clone().map(|day| (day, true)));
+    out.extend(urgent.then(|| (title_case(priority_word(row.priority)), true)));
     // Today says it already, by where the row stands.
     out.extend(due.filter(|label| label != "Today").map(|label| (label, false)));
     let quiet = [
@@ -219,6 +221,9 @@ impl<'a> Reader<'a> {
             priority: todo.priority,
             due: todo.due.map(|due| due_pill(due, self.today, !todo.is_open())),
             late: days_late(todo, self.today).map(late_label),
+            was_due: days_late(todo, self.today)
+                .and(todo.due)
+                .map(|due| kit::format::was_due(due, self.today)),
             project: self.project(todo).map(str::to_string),
             tags: todo.tags.iter().cloned().collect(),
             contexts: todo.contexts.iter().map(|context| context_name(context)).collect(),
