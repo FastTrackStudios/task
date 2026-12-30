@@ -1373,6 +1373,10 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         changed.retain(|on| !left_out.contains(on));
 
         let candidates: Vec<Date> = meetings.iter().copied().filter(|on| !left_out.contains(on)).collect();
+        if candidates.is_empty() {
+            // Every meeting of a year is skipped: there is none to drag.
+            continue;
+        }
         let dragged = candidates[dice.roll(candidates.len() as u64) as usize];
         // Not so far that a day would land on a neighbour's.
         let by = dice.roll(3) as i64 - 1;
