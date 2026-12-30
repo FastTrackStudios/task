@@ -9,7 +9,7 @@ use alloc::{
 
 use event::{Calendar, Color, Event, EventAction, EventId, Outside, Replaces};
 use link::Link;
-use time::{Date, FixedZones, Instant, When, Zoned};
+use time::{Date, FixedZones, Instant, Offset, When, Zone, Zoned};
 
 use crate::{
     CalendarState, Credentials, Outgoing, Pulled, RemoteCalendar, Resource, Since, Stored, Synced,
@@ -987,6 +987,50 @@ fn a_resource_of_which_an_event_could_not_be_kept_is_not_sent_in_its_place() {
     let (after, state) = done(&half, &plan);
     assert_eq!(after.len(), 2);
     assert!(to_send(&after, &state).is_empty());
+}
+
+#[test]
+fn a_zone_the_store_knows_by_another_name_is_not_an_event_it_could_not_keep() {
+    let mut rehearsal = held("u1", "Rehearsal", "2026-12-14T15:00:00Z", "e1");
+    let said = |zone: &str| {
+        let start = Zoned::new(at("2026-12-14T15:00:00Z"), Zone::new(zone), Offset::hours_minutes(-8, 0));
+        When::Timed {
+            end: start.plus(time::Duration::hours(1)),
+            start,
+        }
+    };
+    rehearsal.when = said("local");
+    let pull = pulled(vec![resource("u1", "e1", vec![rehearsal.clone()])]);
+    let plan = plan_pull(&Calendar::new(), "caldav", &state(), &pull, now());
+    rehearsal.when = said("America/Los_Angeles");
+    let (state, problems) = settle(&Calendar::from_events([rehearsal.clone()]), "caldav", &plan.state, &plan.whole);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(state.synced.contains_key("/cal/u1.ics"));
+
+    rehearsal.when = hour("2026-12-14T15:00:00Z");
+    let (_, problems) = settle(&Calendar::from_events([rehearsal]), "caldav", &plan.state, &plan.whole);
+    assert_eq!(problems.len(), 1, "another hour on the wall is another time");
+}
+
+#[test]
+fn an_event_cancelled_on_the_server_stays_hidden_when_it_changes_there() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let mut cancelled = held("u1", "Council", "2026-12-14T15:00:00Z", "e2");
+    cancelled.tombstone = Some(at("2026-12-10T12:00:00Z"));
+    let plan = plan_pull(
+        &calendar,
+        "caldav",
+        &state,
+        &pulled(vec![resource("u1", "e2", vec![cancelled])]),
+        now(),
+    );
+    let (calendar, state) = done(&calendar, &plan);
+    let hidden = |calendar: &Calendar| calendar.get(&EventId("u1".into())).expect("kept").tombstone.is_some();
+    assert!(hidden(&calendar));
+
+    let back = held("u1", "Council", "2026-12-14T15:00:00Z", "e3");
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![resource("u1", "e3", vec![back])]), now());
+    assert!(!hidden(&done(&calendar, &plan).0), "it takes place after all");
 }
 
 // ── what goes out ───────────────────────────────────────────────────────

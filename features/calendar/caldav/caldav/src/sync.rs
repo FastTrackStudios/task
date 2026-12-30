@@ -39,7 +39,7 @@ use core::{
 use event::{Calendar, Event, EventAction, EventId, Outside, Replaces, Scope};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, Instant};
+use time::{Date, Instant, When, Zoned};
 
 use crate::{
     CalendarState, Outgoing, Pulled, Resource, Stored, Synced,
@@ -81,8 +81,8 @@ pub struct Planned {
     /// The calendar's record, after.
     pub state: CalendarState,
     pub report: Report,
-    /// Each resource taken in, with the fingerprint of what is here of it
-    /// once the actions are done: what [`settle`] checks.
+    /// Each resource taken in, with a hash of what is here of it once the
+    /// actions are done: what [`settle`] checks.
     pub whole: BTreeMap<String, String>,
 }
 
@@ -214,6 +214,24 @@ pub fn fingerprint<'a>(events: impl IntoIterator<Item = &'a Event>) -> String {
         );
     }
     format!("{:016x}", hash.0)
+}
+
+/// [`fingerprint`], whatever name the store gives a zone: it may know a file's
+/// `local` by its real name. The hours on the wall stay.
+fn as_kept<'a>(events: impl IntoIterator<Item = &'a Event>) -> String {
+    let events: Vec<Event> = events
+        .into_iter()
+        .map(|event| {
+            let mut event = event.clone();
+            if let When::Timed { start, end } = &mut event.when {
+                let length = start.instant.until(end.instant);
+                *start = Zoned::utc(Instant(start.instant.0 + i64::from(start.offset.0)));
+                *end = start.plus(length);
+            }
+            event
+        })
+        .collect();
+    fingerprint(&events)
 }
 
 /// FNV-1a, 64 bits.
@@ -414,7 +432,7 @@ pub fn settle(
     let mut problems = Vec::new();
     for (href, planned) in whole {
         let here = locals.iter().find(|local| local.href() == Some(href.as_str()));
-        if here.is_some_and(|local| &fingerprint(local.events.iter().copied()) == planned) {
+        if here.is_some_and(|local| &as_kept(local.events.iter().copied()) == planned) {
             continue;
         }
         state.synced.remove(href);
@@ -561,7 +579,7 @@ impl<'a> Plan<'a> {
         };
         let synced = Synced::new(&remote.etag, &lead.id, &remote.events);
         self.state.synced.insert(remote.href.clone(), synced);
-        self.whole.insert(remote.href.clone(), fingerprint(whole));
+        self.whole.insert(remote.href.clone(), as_kept(whole));
     }
 
     /// A resource we have no copy of: new there, or removed here. One removed
@@ -853,7 +871,8 @@ impl<'r> Both<'r> {
 }
 
 /// `event`, in the place of `have`: its id, its series, and what is only
-/// Task's.
+/// Task's. Whether it is hidden is the server's to say: one cancelled there
+/// stays hidden, one that is back there is shown again.
 fn with_ours(event: Event, have: &Event) -> Event {
     Event {
         id: have.id.clone(),
@@ -862,7 +881,6 @@ fn with_ours(event: Event, have: &Event) -> Event {
         links: have.links.clone(),
         app: have.app.clone(),
         history: have.history.clone(),
-        tombstone: None,
         ..event
     }
 }
