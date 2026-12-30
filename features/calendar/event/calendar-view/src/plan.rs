@@ -260,6 +260,7 @@ pub fn delete_action(item: &Item, scope: Scope) -> Option<EditOf> {
 /// An action for the event store or for the to-do store. Deleting a placed
 /// to-do from the calendar only takes it out of time: the to-do stays.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant, reason = "short-lived values, built and written in one gesture")]
 pub enum EditOf {
     Event(EventAction),
     Todo(TodoAction),
