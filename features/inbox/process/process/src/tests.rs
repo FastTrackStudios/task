@@ -428,7 +428,7 @@ fn pause_stops_timer_and_reopens() {
         todo: the_todo(),
         at: Instant(1_800_000_400),
     };
-    let paused = follow(&pause, &world.timers);
+    let paused = follow(&pause);
     carry_out(&paused.writes, &mut world).unwrap();
     assert!(!world.timers.in_progress(&For::Todo(the_todo().0)));
     assert!(world.todos.get(&the_todo()).unwrap().is_open(), "back to the list, still to do");
@@ -450,7 +450,7 @@ fn done_stops_timer_and_completes() {
             at: Instant(1_800_000_100),
         },
     );
-    let finished = follow(&done_at(1_800_000_400), &world.timers);
+    let finished = follow(&done_at(1_800_000_400));
     carry_out(&finished.writes, &mut world).unwrap();
     assert!(world.timers.running().is_none());
     assert_eq!(world.todos.get(&the_todo()).unwrap().status, TodoStatus::Done);
@@ -482,32 +482,22 @@ fn doing_it_now() -> World {
 #[test]
 fn finishing_works_when_the_clock_was_already_stopped_elsewhere() {
     let mut world = doing_it_now();
-    let as_the_card_saw_it = world.timers.clone();
     world.timers = world
         .timers
         .apply(&TimerAction::Stop {
             at: Instant(1_800_000_200),
+            id: None,
+            on: None,
         })
         .unwrap();
     let pause = Follow::Pause {
         todo: the_todo(),
         at: Instant(1_800_000_400),
     };
-    assert!(follow(&pause, &world.timers).writes.is_empty(), "there is nothing left to pause");
+    carry_out(&follow(&pause).writes, &mut world).expect("there is nothing left to pause, which is no error");
+    assert!(world.todos.get(&the_todo()).unwrap().is_open());
 
-    // Stopped between the card reading the clock and writing: still finished.
-    let finished = follow(&done_at(1_800_000_400), &as_the_card_saw_it);
-    carry_out(&finished.writes, &mut world).unwrap();
-    assert_eq!(world.todos.get(&the_todo()).unwrap().status, TodoStatus::Done);
-
-    let mut world = doing_it_now();
-    world.timers = world
-        .timers
-        .apply(&TimerAction::Stop {
-            at: Instant(1_800_000_200),
-        })
-        .unwrap();
-    let finished = follow(&done_at(1_800_000_400), &world.timers);
+    let finished = follow(&done_at(1_800_000_400));
     carry_out(&finished.writes, &mut world).unwrap();
     assert_eq!(world.todos.get(&the_todo()).unwrap().status, TodoStatus::Done);
     assert_eq!(
@@ -530,7 +520,7 @@ fn finishing_leaves_another_running_clock_alone() {
             on: For::Todo("another".into()),
         })
         .unwrap();
-    let running = world.timers.clone();
+    let running = world.timers.running();
     for how in [
         Follow::Pause {
             todo: the_todo(),
@@ -538,8 +528,8 @@ fn finishing_leaves_another_running_clock_alone() {
         },
         done_at(1_800_000_400),
     ] {
-        carry_out(&follow(&how, &world.timers).writes, &mut world).unwrap();
-        assert_eq!(world.timers, running, "{how:?}");
+        carry_out(&follow(&how).writes, &mut world).unwrap();
+        assert_eq!(world.timers.running(), running, "{how:?}");
     }
     assert_eq!(world.todos.get(&the_todo()).unwrap().status, TodoStatus::Done);
 }
@@ -547,7 +537,7 @@ fn finishing_leaves_another_running_clock_alone() {
 #[test]
 fn finishing_works_when_the_clock_was_started_on_a_device_that_is_ahead() {
     let mut world = doing_it_now();
-    let finished = follow(&done_at(1_800_000_050), &world.timers);
+    let finished = follow(&done_at(1_800_000_050));
     carry_out(&finished.writes, &mut world).unwrap();
     assert!(world.timers.running().is_none());
     assert_eq!(world.todos.get(&the_todo()).unwrap().status, TodoStatus::Done);
@@ -563,70 +553,8 @@ fn finishing_what_another_device_finished_is_no_error() {
             on: day("2026-12-11"),
         })
         .unwrap();
-    carry_out(&follow(&done_at(1_800_000_400), &world.timers).writes, &mut world).unwrap();
+    carry_out(&follow(&done_at(1_800_000_400)).writes, &mut world).unwrap();
     assert!(world.timers.running().is_none(), "and its clock stops");
-}
-
-/// "Do it now" on `t1`, and what the timer was made to do since.
-fn doing_it_now(since: &[TimerAction]) -> World {
-    let (mut world, card) = stored();
-    process(
-        &mut world,
-        &card,
-        &Outcome::DoNow {
-            todo: a_todo(),
-            entry: EntryId("e1".into()),
-            at: Instant(1_800_000_100),
-        },
-    );
-    for action in since {
-        world.timers = world.timers.apply(action).unwrap();
-    }
-    world
-}
-
-fn done_on_the_card() -> Plan {
-    follow(&Follow::Done {
-        todo: TodoId("t1".into()),
-        at: Instant(1_800_000_400),
-        on: day("2026-12-11"),
-    })
-}
-
-#[test]
-fn done_on_the_card_leaves_another_todos_clock_running() {
-    let mut world = doing_it_now(&[TimerAction::Switch {
-        id: EntryId("mixing".into()),
-        at: Instant(1_800_000_200),
-        description: "Mixing".into(),
-        on: For::Todo("t2".into()),
-    }]);
-    let pause = follow(&Follow::Pause {
-        todo: TodoId("t1".into()),
-        at: Instant(1_800_000_300),
-    });
-    assert!(
-        carry_out(&pause.writes, &mut world).is_err(),
-        "it isn't this to-do's clock to pause"
-    );
-    carry_out(&done_on_the_card().writes, &mut world).unwrap();
-    assert_eq!(world.timers.running().map(|entry| entry.id), Some(EntryId("mixing".into())));
-    assert_eq!(world.todos.get(&TodoId("t1".into())).unwrap().status, TodoStatus::Done);
-}
-
-#[test]
-fn done_on_the_card_completes_it_when_the_clock_was_already_stopped() {
-    let mut world = doing_it_now(&[TimerAction::Stop {
-        at: Instant(1_800_000_200),
-        id: None,
-        on: None,
-    }]);
-    carry_out(&done_on_the_card().writes, &mut world).unwrap();
-    assert_eq!(world.todos.get(&TodoId("t1".into())).unwrap().status, TodoStatus::Done);
-    assert_eq!(
-        world.timers.tracked(&For::Todo("t1".into()), Instant(1_900_000_000)).as_seconds(),
-        100
-    );
 }
 
 #[test]

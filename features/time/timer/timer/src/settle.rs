@@ -93,12 +93,16 @@ impl TimerLog {
     }
 
     /// The place of a clock started at `at` on `on`: after every start known
-    /// here, and after `on` was last finished, however far behind the clock
-    /// of this device is.
+    /// here, after every end a clock is known to have, and after `on` was last
+    /// finished, however far behind the clock of this device is.
     pub(crate) fn place_of(&self, at: Instant, on: &For) -> Instant {
         let finished = self.finished.get(on).and_then(|finished| finished.at.last().copied());
         self.clocks()
-            .map(|(clock, _)| clock.order)
+            .map(|(clock, entry)| match entry.end {
+                // Over before this one starts, whatever this device's clock says.
+                Some(end) if end > at && !clock.end_by_hand => clock.order.max(end),
+                _ => clock.order,
+            })
             .chain(finished)
             .max()
             .map_or(at, |last| at.max(last.plus(Duration::seconds(1))))
@@ -126,9 +130,10 @@ fn ended(entry: &Entry, clock: &Clocked, later: &[(Clocked, &Entry)], finished: 
     }
     let next = match entry.end {
         None => later.first(),
-        // A start that a clock running behind dates before this one was
-        // made knowing this one had ended: it doesn't reach past it.
-        Some(_) => later.iter().find(|(next, _)| next.at >= clock.at),
+        // A start that a clock running behind dates before this one, or that
+        // has its place after this one's end, was made knowing this one had
+        // ended: it doesn't reach past it.
+        Some(end) => later.iter().find(|(next, _)| next.at >= clock.at && next.order <= end),
     };
     let next = next.map(|(next, _)| next.at);
     let finished = finished.and_then(|finished| finished.at.range(clock.order..).next().copied());

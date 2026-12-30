@@ -51,6 +51,12 @@ fn at(seconds: i64) -> Instant {
     Instant(1_800_000_000 + seconds)
 }
 
+todo_conformance::suite!(|| StopsClock {
+    todos: TodoDocument::new(Document::local()),
+    timers: Arc::new(TimerDocument::new(Document::local())),
+    now: at_half_past,
+});
+
 /// What the devices' own clocks say: half an hour after `at(0)`.
 fn at_half_past() -> Instant {
     at(1800)
@@ -410,4 +416,58 @@ fn deleting_a_finished_todo_keeps_its_time_in_its_project() {
     let entry = services.timers.get(EntryId("e1".into())).expect("the time stays");
     assert_eq!(entry.project.as_deref(), Some("album"));
     assert_eq!((entry.start, entry.end), (at(0), Some(at(1800))));
+}
+
+#[test]
+fn a_completion_taken_back_does_not_end_a_clock_that_never_heard_of_it() {
+    let (node, phone, laptop) = two_devices("taken-back");
+    add(&phone.services, Todo::new("mix", "Mix the song", at(0)));
+    settle_both(&node, &phone, &laptop);
+    start_the_clock(&laptop.services, "e1", "mix");
+    phone.services.todos.execute(complete("mix")).expect("completed");
+    phone
+        .services
+        .todos
+        .execute(TodoAction::Reopen { id: TodoId("mix".into()) })
+        .expect("reopened");
+    settle_both(&node, &phone, &laptop);
+    assert_eq!(end_of(&laptop.services, "e1"), None, "the clock still runs");
+}
+
+#[test]
+fn deleting_a_todo_writes_the_timer_a_fixed_number_of_times() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let source = Arc::new(MemoryDocuments::new());
+    let services = build_with_clock(source.clone(), FixedZones, at_half_past);
+    add(
+        &services,
+        Todo {
+            project: Some(ProjectId("album".into())),
+            ..Todo::new("mix", "Mix", at(0))
+        },
+    );
+    for entry in 0..50 {
+        services
+            .timers
+            .execute(TimerAction::Log {
+                id: EntryId(format!("e{entry}")),
+                start: at(entry * 10),
+                end: at(entry * 10 + 5),
+                description: String::new(),
+                on: For::Todo("mix".into()),
+            })
+            .expect("logged");
+    }
+    let commits = Arc::new(AtomicUsize::new(0));
+    let counting = commits.clone();
+    let _told = source.open(timer_document::NAME).doc.subscribe_root(Arc::new(move |_| {
+        counting.fetch_add(1, Ordering::Relaxed);
+    }));
+    services
+        .todos
+        .execute(TodoAction::Delete { id: TodoId("mix".into()) })
+        .expect("deleted");
+    assert!(commits.load(Ordering::Relaxed) <= 2, "the finish, and the project once");
+    let entry = services.timers.get(EntryId("e7".into())).expect("the time stays");
+    assert_eq!(entry.project.as_deref(), Some("album"));
 }

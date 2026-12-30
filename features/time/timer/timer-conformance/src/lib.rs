@@ -78,6 +78,13 @@ pub fn it_keeps_what_the_rule_decides<S: Timers>(new: impl Fn() -> S) {
             on: For::Todo("t2".into()),
             at: t(400),
         },
+        TimerAction::Reopen {
+            on: For::Todo("t2".into()),
+        },
+        TimerAction::KeepProject {
+            on: For::Todo("t1".into()),
+            project: "p".into(),
+        },
         TimerAction::Delete { id: id("past") },
     ];
     let mut expected = TimerLog::new();

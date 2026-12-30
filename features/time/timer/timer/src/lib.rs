@@ -15,7 +15,7 @@
 //!   and the log keeps when, so a clock another device had running on it
 //!   ends at that moment too, once they meet.
 //! - [`TimerAction`] and [`TimerLog::apply`]: start, switch, stop, finish,
-//!   log past time, edit, delete. The clock is always an argument.
+//!   reopen, log past time, edit, delete. The clock is always an argument.
 //! - Derived, never stored: [`TimerLog::running`], [`TimerLog::in_progress`],
 //!   [`TimerLog::tracked`].
 #![no_std]
@@ -36,9 +36,10 @@ use time::{Duration, Instant, Interval};
 mod settle;
 pub use settle::{Clocked, Finished};
 
-/// How far behind a device's clock may be: a switch dated longer than this
-/// before the running entry started is old time, not a slow clock.
-const SLOWEST_CLOCK: Duration = Duration(86_400);
+/// How far behind a device's clock may be: a stop or a switch dated longer
+/// than this before the running entry started is refused, rather than written
+/// as no time at all.
+const SLOWEST_CLOCK: Duration = Duration(600);
 
 /// An entry's id: any string.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
@@ -182,6 +183,19 @@ pub enum TimerAction {
         #[serde(rename = "for")]
         on: For,
         at: Instant,
+    },
+    /// It wasn't finished after all: forget the last time it was, so that no
+    /// clock elsewhere ends for it. One already stopped stays stopped.
+    Reopen {
+        #[serde(rename = "for")]
+        on: For,
+    },
+    /// What the time was for is gone, and this is the project it was in: said
+    /// on every entry for it.
+    KeepProject {
+        #[serde(rename = "for")]
+        on: For,
+        project: String,
     },
     /// Log past time. It never needs the timer idle.
     Log {
@@ -352,6 +366,13 @@ impl TimerLog {
     /// One [`TimerError`] for each way an action can be refused.
     pub fn apply(&self, action: &TimerAction) -> Result<TimerLog, TimerError> {
         let mut next = self.settled();
+        if let TimerAction::Start { at, .. }
+        | TimerAction::Switch { at, .. }
+        | TimerAction::Stop { at, .. }
+        | TimerAction::Finish { at, .. } = action
+        {
+            next.end_by_now(self, *at);
+        }
         match action {
             TimerAction::Start { id, at, description, on } => {
                 next.check_new(id)?;
@@ -363,18 +384,25 @@ impl TimerLog {
             TimerAction::Switch { id, at, description, on } => {
                 next.check_new(id)?;
                 if let Some(running) = next.running() {
-                    if at.until(running.start) > SLOWEST_CLOCK {
-                        return Err(TimerError::EndsBeforeStart);
-                    }
-                    next.close(&running.id, *at);
+                    next.stop(&running, *at)?;
                 }
                 next.begin(id, *at, description, on);
             }
             TimerAction::Stop { at, id, on } => {
                 let running = next.running_as(id.as_ref(), on.as_ref())?;
-                next.close(&running.id, *at);
+                next.stop(&running, *at)?;
             }
             TimerAction::Finish { on, at } => next.finish(on, *at)?,
+            TimerAction::Reopen { on } => {
+                if let Some(finished) = next.finished.get_mut(on) {
+                    finished.at.pop_last();
+                }
+            }
+            TimerAction::KeepProject { on, project } => {
+                for entry in next.entries.values_mut().filter(|entry| *on != For::None && entry.on == *on) {
+                    entry.project = Some(project.clone());
+                }
+            }
             TimerAction::Log {
                 id,
                 start,
@@ -452,6 +480,30 @@ impl TimerLog {
         );
     }
 
+    /// End `running` for a person who stops it.
+    ///
+    /// # Errors
+    ///
+    /// When `at` is so long before its start that a slow clock can't be why.
+    fn stop(&mut self, running: &Entry, at: Instant) -> Result<(), TimerError> {
+        if at.until(running.start) > SLOWEST_CLOCK {
+            return Err(TimerError::EndsBeforeStart);
+        }
+        self.close(&running.id, at);
+        Ok(())
+    }
+
+    /// An entry still open in `was`, and ended here by a clock that is ahead,
+    /// can't have ended after `now`: it ends now.
+    fn end_by_now(&mut self, was: &TimerLog, now: Instant) {
+        for entry in self.entries.values_mut() {
+            let open = was.entries.get(&entry.id).is_some_and(Entry::is_running);
+            if open && entry.start <= now && entry.end.is_some_and(|end| end > now) {
+                entry.end = Some(now);
+            }
+        }
+    }
+
     /// End an entry. One started by a device whose clock is ahead starts
     /// after `at`: it ends where it began, rather than never.
     fn close(&mut self, id: &EntryId, at: Instant) {
@@ -467,7 +519,15 @@ impl TimerLog {
         if let Some(running) = self.running().filter(|entry| entry.on == *on) {
             self.close(&running.id, at);
         }
-        self.remember(on, [at]);
+        // Time known to be spent on it came before it was finished, however
+        // far behind this device's clock is.
+        let spent = self
+            .entries
+            .values()
+            .filter(|entry| entry.on == *on && entry.clocked.is_some_and(|clock| !clock.end_by_hand))
+            .filter_map(|entry| entry.end)
+            .max();
+        self.remember(on, [spent.map_or(at, |end| at.max(end))]);
         Ok(())
     }
 

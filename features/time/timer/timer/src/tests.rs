@@ -756,3 +756,67 @@ fn an_entry_an_older_version_wrote_reads_as_it_did() {
     }]);
     assert_eq!(times(&met(&ended, &next), "a"), (0, Some(3600)));
 }
+
+// ── a device whose clock is far off ─────────────────────────────────────
+
+const HOUR: i64 = 3600;
+
+#[test]
+fn a_clock_running_behind_never_shortens_time_it_knew_had_ended() {
+    let log = run(&TimerLog::new(), start("a", 9 * HOUR, For::None));
+    let log = run(&log, stop(t(12 * HOUR)));
+    // Two hours slow: its 10:00 is everyone else's 12:00.
+    let log = run(&log, start("slow", 10 * HOUR, For::None));
+    assert_eq!(times(&log.settled(), "a"), (9 * HOUR, Some(12 * HOUR)));
+    assert_eq!(log.running().map(|entry| entry.id), Some(id("slow")));
+}
+
+#[test]
+fn finishing_on_a_device_that_is_behind_keeps_the_time_already_stopped() {
+    let log = run(&TimerLog::new(), start("a", 9 * HOUR, todo("mix")));
+    let log = run(&log, stop(t(12 * HOUR)));
+    let log = run(&log, finish(todo("mix"), 10 * HOUR));
+    assert_eq!(times(&log.settled(), "a"), (9 * HOUR, Some(12 * HOUR)));
+}
+
+#[test]
+fn a_device_hours_behind_cannot_wipe_the_entry_it_stops() {
+    let log = run(&TimerLog::new(), start("a", 9 * HOUR, For::None));
+    assert_eq!(refused(&log, stop(t(8 * HOUR))), TimerError::EndsBeforeStart);
+    assert_eq!(refused(&log, switch("b", 8 * HOUR, For::None)), TimerError::EndsBeforeStart);
+}
+
+#[test]
+fn a_clock_that_is_ahead_never_ends_another_one_in_the_future() {
+    let phone = run(&TimerLog::new(), start("mix", 9 * HOUR, For::None));
+    let laptop = run(&TimerLog::new(), start("email", 13 * HOUR, For::None));
+    let laptop = run(&laptop, stop(t(13 * HOUR + 1800)));
+    let log = run(&phone.merged_with(&laptop), start("next", 11 * HOUR, For::None));
+    assert_eq!(times(&log, "mix"), (9 * HOUR, Some(11 * HOUR)));
+}
+
+#[test]
+fn finished_and_taken_back_ends_no_clock_that_arrives_later() {
+    let laptop = run(&TimerLog::new(), start("e", 9 * HOUR, todo("mix")));
+    let phone = run(&TimerLog::new(), finish(todo("mix"), 10 * HOUR));
+    let phone = run(&phone, TimerAction::Reopen { on: todo("mix") });
+    assert_eq!(times(&phone.merged_with(&laptop).settled(), "e"), (9 * HOUR, None));
+
+    // One that did stop for it stays stopped.
+    let stopped = run(&laptop, finish(todo("mix"), 10 * HOUR));
+    let stopped = run(&stopped, TimerAction::Reopen { on: todo("mix") });
+    assert_eq!(times(&stopped, "e"), (9 * HOUR, Some(10 * HOUR)));
+}
+
+#[test]
+fn the_project_is_kept_on_the_time_for_that_thing_only() {
+    let log = run(&TimerLog::new(), logged("a", 0, 10, todo("mix")));
+    let log = run(&log, logged("b", 20, 30, For::None));
+    let keep = |on| TimerAction::KeepProject {
+        on,
+        project: "album".into(),
+    };
+    let log = run(&run(&log, keep(todo("mix"))), keep(For::None));
+    let project = |entry: &str| log.get(&id(entry)).and_then(|entry| entry.project.clone());
+    assert_eq!((project("a"), project("b")), (Some("album".into()), None));
+}
