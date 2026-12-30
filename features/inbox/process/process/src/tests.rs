@@ -4,6 +4,7 @@ use capture::{Source, Status};
 use people::Creator;
 use project::Portfolio;
 use time::FixedZones;
+use timer::TimerLog;
 use todo::TodoList;
 
 use super::*;
