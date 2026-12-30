@@ -749,7 +749,7 @@ fn go(services: &TodoServices, environment: &Environment, toasts: &mut Toasts, t
     let mut needs_person = false;
     for step in steps {
         match step {
-            Move::Todo(action) => send(services, toasts, action),
+            Move::Todo(action) => send(services, environment, toasts, action),
             Move::Start(id) => track(services, environment, &id, &todo.title, false),
             Move::Stop => track(services, environment, &todo.id, &todo.title, true),
             Move::NeedsPerson => needs_person = true,

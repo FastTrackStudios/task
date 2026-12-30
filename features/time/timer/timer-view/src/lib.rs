@@ -38,19 +38,21 @@ use kit::{
     environment::{use_environment, use_minute},
     loaded::{Loaded, use_loaded},
     section_header::{SectionHeader, SectionMenuItem},
+    sheet::BottomSheet,
     signals::{same_handle, set_if_changed, use_feed},
     states::LoadingState,
 };
-use lucide_dioxus::{Maximize2, Plus, Timer};
+use lucide_dioxus::{ChartColumn, Folder, Maximize2, Plus, Timer};
 use project::{Portfolio, Projects as _, ProjectsRef};
+use time::Date;
 use timer::{EntryId, TimerLog, Timers as _, TimersRef};
 use todo::{TodoList, Todos as _, TodosRef};
 
 use clock::Length;
-use entries::DayGroup;
+use entries::{DayGroup, OnPhone};
 use focus::Focus;
 use hands::{PausedEntry, paused_on};
-use plan::Live;
+use plan::{Live, Span};
 use report::Report;
 use rows::{Ask, Shown, Stores, shown};
 use sheet::{Sheet, TimerSheet};
@@ -100,13 +102,14 @@ enum Part {
 struct Asked {
     week: Signal<i64>,
     least: Signal<usize>,
+    span: Signal<Span>,
     paused: Signal<Option<EntryId>>,
 }
 
 impl Asked {
     /// What it is, computing the screen again when it changes.
     fn followed(&self) -> Ask {
-        let _ = (self.week.read(), self.least.read(), self.paused.read());
+        let _ = (self.week.read(), self.least.read(), self.span.read(), self.paused.read());
         self.now()
     }
 
@@ -114,6 +117,7 @@ impl Asked {
         Ask {
             back: *self.week.peek(),
             least: *self.least.peek(),
+            span: *self.span.peek(),
             paused: self.paused.peek().clone(),
         }
     }
@@ -149,7 +153,9 @@ pub fn TimerView(
     use_context_provider(|| PausedEntry(paused));
     let mut week = use_signal(|| 0i64);
     let mut least = use_signal(|| PAGE);
-    let asked = Asked { week, least, paused };
+    let mut span = use_signal(Span::default);
+    let mut report_open = use_signal(|| false);
+    let asked = Asked { week, least, span, paused };
     let mut sheet = use_signal(|| None::<Sheet>);
     let mut part = use_signal(Part::default);
     let mut own_mode = use_signal(|| mode);
@@ -218,6 +224,7 @@ pub fn TimerView(
                 running: now.running,
                 paused: now.paused,
                 today: now.today,
+                waiting: loaded == Loaded::Loading,
                 on_file: file,
                 on_close: move |()| go.call(Mode::Timer),
             }
@@ -227,6 +234,20 @@ pub fn TimerView(
 
     let today = now.day;
     let empty = now.days.is_empty();
+    let turn = use_callback(move |weeks: i64| {
+        let back = (*week.peek() + weeks).max(0);
+        week.set(back);
+    });
+    let going = now.running.is_some();
+    let back_to = span();
+    // What the words on a phone leave to list; a desk lists every day.
+    let on_phone = move |day: Date| match back_to {
+        _ if day < now.first => OnPhone::Nothing,
+        Span::Today => OnPhone::Rows,
+        _ => OnPhone::All,
+    };
+    let none_listed = !now.days.iter().any(|day| day.day >= now.first);
+    let last_listed = now.days.last().is_some_and(|day| day.day >= now.first);
     let entries = *part.read() == Part::Entries;
     rsx! {
         div { class: if empty { "mx-auto flex w-full max-w-3xl flex-col pb-6 md:pt-5" } else { "mx-auto flex w-full max-w-3xl flex-col pb-6 md:pt-5 xl:max-w-6xl" },
@@ -240,9 +261,26 @@ pub fn TimerView(
                     icon: rsx! { Maximize2 { size: 18 } },
                     on_click: move |()| go.call(Mode::Focus),
                 }
+                // On a desk these are on the page.
+                div { class: "contents md:hidden",
+                    if going {
+                        SectionMenuItem {
+                            label: "Project",
+                            icon: rsx! { Folder { size: 18 } },
+                            on_click: move |()| file.call(()),
+                        }
+                    }
+                    if !empty {
+                        SectionMenuItem {
+                            label: "Where the week went",
+                            icon: rsx! { ChartColumn { size: 18 } },
+                            on_click: move |()| report_open.set(true),
+                        }
+                    }
+                }
             }
-            div { class: if empty { "flex flex-col gap-5 px-4 pt-2 md:px-5" } else { "flex flex-col gap-5 px-4 pt-2 md:px-5 xl:grid xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start xl:gap-6" },
-                div { class: "flex min-w-0 flex-col gap-5",
+            div { class: if empty { "flex flex-col md:gap-5 md:px-5 md:pt-2" } else { "flex flex-col md:gap-5 md:px-5 md:pt-2 xl:grid xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start xl:gap-6" },
+                div { class: "flex min-w-0 flex-col md:gap-5",
                     if let Some(running) = now.running {
                         RunningCard {
                             services: services.clone(),
@@ -257,21 +295,38 @@ pub fn TimerView(
                         StartLine { services: services.clone() }
                     }
                     if !empty {
-                        div { class: "grid grid-cols-2 divide-x divide-border/60 rounded-2xl border border-border/70 bg-card",
+                        div { class: "flex h-11 items-center gap-[22px] px-5 md:hidden", role: "group", "aria-label": "How far back",
+                            for choice in Span::ALL {
+                                button {
+                                    key: "{choice.label()}",
+                                    r#type: "button",
+                                    class: if choice == back_to { "h-11 text-base font-semibold text-foreground active:opacity-60" } else { "h-11 text-base font-medium text-foreground/45 active:opacity-60" },
+                                    "aria-pressed": if choice == back_to { "true" } else { "false" },
+                                    onclick: move |_| span.set(choice),
+                                    "{choice.label()}"
+                                }
+                            }
+                            span { class: "ml-auto text-base font-semibold tabular-nums text-foreground", Length { live: now.spent } }
+                        }
+                        div { class: "hidden grid-cols-2 divide-x divide-border/60 rounded-2xl border border-border/70 bg-card md:grid",
                             Total { name: "Today", live: now.today }
                             Total { name: "This week", live: now.week }
                         }
                         div {
-                            class: "flex rounded-full bg-foreground/[0.06] p-0.5 xl:hidden",
+                            class: "hidden rounded-full bg-foreground/[0.06] p-0.5 md:flex xl:hidden",
                             role: "tablist",
                             PartTab { name: "Entries", on: entries, on_pick: move |()| part.set(Part::Entries) }
                             PartTab { name: "Report", on: !entries, on_pick: move |()| part.set(Part::Report) }
                         }
-                        div { class: if entries { "flex flex-col gap-5" } else { "hidden flex-col gap-5 xl:flex" },
+                        div { class: if entries { "flex flex-col md:gap-5" } else { "flex flex-col md:hidden md:gap-5 xl:flex" },
+                            if none_listed {
+                                p { class: "py-16 text-center text-[17px] text-foreground/45 md:hidden", "{back_to.nothing()}" }
+                            }
                             for day in now.days {
                                 DayGroup {
                                     key: "{day.day}",
                                     services: services.clone(),
+                                    on_phone: on_phone(day.day),
                                     day,
                                     on_open: move |next: Sheet| sheet.set(Some(next)),
                                 }
@@ -279,7 +334,7 @@ pub fn TimerView(
                             if now.older {
                                 button {
                                     r#type: "button",
-                                    class: "min-h-11 self-center rounded-full bg-foreground/[0.06] px-5 text-[15px] text-foreground/90 hover:bg-foreground/[0.1] active:scale-[0.98]",
+                                    class: if last_listed { "min-h-[54px] self-center px-5 text-[15px] font-medium text-foreground/50 active:opacity-60 md:min-h-11 md:rounded-full md:bg-foreground/[0.06] md:text-foreground/90 md:hover:bg-foreground/[0.1]" } else { "hidden min-h-11 self-center rounded-full bg-foreground/[0.06] px-5 text-[15px] text-foreground/90 hover:bg-foreground/[0.1] md:block" },
                                     onclick: move |_| least += PAGE,
                                     "Show more"
                                 }
@@ -289,25 +344,25 @@ pub fn TimerView(
                         LoadingState {}
                     } else {
                         div { class: "flex flex-col items-center gap-3 px-6 py-16 text-center text-muted-foreground",
-                            div { class: "flex size-14 items-center justify-center rounded-2xl bg-foreground/[0.06]",
+                            div { class: "flex size-14 items-center justify-center md:rounded-2xl md:bg-foreground/[0.06]",
                                 Timer { size: 26 }
                             }
-                            p { class: "text-[16px]", "No time logged yet" }
+                            p { class: "text-[17px]", "No time logged yet" }
                         }
                     }
                 }
                 if !empty {
-                    div { class: if entries { "hidden min-w-0 xl:block" } else { "min-w-0" },
+                    div { class: if entries { "hidden min-w-0 xl:block" } else { "hidden min-w-0 md:block" },
                         Report {
-                            report: now.report,
-                            on_turn: move |weeks: i64| {
-                                let back = (*week.peek() + weeks).max(0);
-                                week.set(back);
-                            },
+                            report: now.report.clone(),
+                            on_turn: turn,
                         }
                     }
                 }
             }
+        }
+        BottomSheet { open: report_open(), title: "Where the week went", on_close: move |()| report_open.set(false),
+            Report { report: now.report, on_turn: turn }
         }
         {over}
     }

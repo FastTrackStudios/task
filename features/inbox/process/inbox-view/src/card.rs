@@ -19,8 +19,8 @@ use kit::{
     signals::set_if_changed,
 };
 use lucide_dioxus::{
-    AlignLeft, ArrowRight, AtSign, Calendar, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Folder, FolderKanban, MapPin, Pause,
-    Play, Timer, Trash, UserRound,
+    ArrowRight, AtSign, Calendar, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Folder, FolderKanban, MapPin, Pause, Play,
+    TextAlignStart, Timer, Trash, UserRound,
 };
 use process::{Card, Follow, Outcome};
 use project::ProjectId;
@@ -906,7 +906,7 @@ fn Notes(text: String, opened: bool, on_input: EventHandler<String>) -> Element 
     let turned = if open() { "rotate-90" } else { "rotate-0" };
     rsx! {
         div { class: "{ROW} md:flex-col md:gap-0 md:pl-0",
-            span { class: "{SYMBOL} h-[54px] md:hidden", AlignLeft { size: 22 } }
+            span { class: "{SYMBOL} h-[54px] md:hidden", TextAlignStart { size: 22 } }
             button {
                 r#type: "button",
                 class: "hidden items-center gap-1 self-start py-1 text-sm text-muted-foreground hover:text-foreground md:flex",

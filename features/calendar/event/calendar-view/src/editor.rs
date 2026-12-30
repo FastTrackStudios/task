@@ -399,7 +399,7 @@ fn nth(ordinal: i64) -> Option<&'static str> {
 
 /// The days a rule names, in words (empty when it names none); None when
 /// they take more than a few words to say.
-fn day_words(rule: &Rule) -> Option<String> {
+fn rule_days(rule: &Rule) -> Option<String> {
     let is_mixed = !rule.by_day.is_empty() && !rule.by_month_day.is_empty();
     if is_mixed || !rule.by_week_no.is_empty() || !rule.by_year_day.is_empty() {
         return None;
@@ -442,7 +442,7 @@ fn day_words(rule: &Rule) -> Option<String> {
 fn rule_words(raw: &str, when: &When, zones: &impl Zones) -> String {
     let words = Rule::parse(raw).ok().and_then(|rule| {
         let rule = rule.read_for(when, zones);
-        let days = day_words(&rule)?;
+        let days = rule_days(&rule)?;
         let on = if days.is_empty() { days } else { format!(" on {days}") };
         let months: Vec<&str> = rule.by_month.iter().map(|month| month_long(*month)).collect();
         let within = if months.is_empty() {
