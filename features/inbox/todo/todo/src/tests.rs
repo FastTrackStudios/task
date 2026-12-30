@@ -1679,3 +1679,22 @@ fn a_whole_row_edit_keeps_the_rules_a_single_edit_keeps() {
     };
     assert_eq!(status(&run(&list, TodoAction::Replace { todo: moved }), "p"), Status::Open);
 }
+
+#[test]
+fn undo_leaves_the_words_written_since() {
+    let list = TodoList::from_todos([todo("a", "Mix")]);
+    let tick = TodoAction::Complete {
+        id: tid("a"),
+        on: day("2026-12-11"),
+    };
+    let undo = list.undo_of(&tick).unwrap();
+    let mut ticked = list.apply(&tick).unwrap().get(&tid("a")).unwrap().clone();
+    ticked.title = "Mix the bridge".into();
+    let since = TodoList::from_todos([ticked]);
+    let back = since.apply(&since.undo_over(&undo)).unwrap();
+    let todo = back.get(&tid("a")).unwrap();
+    assert_eq!((todo.title.as_str(), todo.is_open()), ("Mix the bridge", true));
+    let gone = TodoList::new();
+    let back = gone.apply(&gone.undo_over(&undo)).unwrap();
+    assert_eq!(back.get(&tid("a")).unwrap().title, "Mix", "one that is gone comes back whole");
+}

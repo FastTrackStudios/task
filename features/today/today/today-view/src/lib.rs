@@ -332,12 +332,16 @@ fn QueueRow(services: TodayServices, row: Row, on_open: EventHandler<String>) ->
                     move |_| {
                         let Some(before) = services.todos.get(TodoId(id.clone())) else { return };
                         let action = TodoAction::Complete { id: before.id.clone(), on: environment.today() };
+                        let undo = services.todos.list().undo_of(&action);
                         match services.todos.execute(action) {
                             Ok(()) => {
                                 let back = services.clone();
                                 let title = format!("Completed: {}", before.title);
-                                toasts.show(&title, None, Some(Callback::new(move |()| {
-                                    let _ = back.todos.execute(TodoAction::Replace { todo: before.clone() });
+                                // The row is gone by the time it is tapped.
+                                toasts.show(&title, None, Some(Callback::leak(move |()| {
+                                    if let Some(undo) = &undo {
+                                        let _ = back.todos.execute(back.todos.list().undo_over(undo));
+                                    }
                                 })));
                             }
                             Err(why) => toasts.show("Could not do that", Some(&why.to_string()), None),

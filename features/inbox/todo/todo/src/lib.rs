@@ -327,6 +327,25 @@ impl Todo {
         !self.status.is_terminal()
     }
 
+    /// This one, as far along as it was `before`: open or not, with its days
+    /// and its place in the list. The words are its own.
+    fn as_far_as(&self, before: &Todo) -> Todo {
+        Todo {
+            status: before.status,
+            waiting: before.waiting.clone(),
+            due: before.due,
+            scheduled: before.scheduled,
+            placed: before.placed.clone(),
+            parent: before.parent.clone(),
+            repeat: before.repeat.clone(),
+            completed: before.completed.clone(),
+            completed_on: before.completed_on,
+            finished_turn: before.finished_turn,
+            reopened_turn: before.reopened_turn,
+            ..self.clone()
+        }
+    }
+
     /// Due on `day` or before (`todo.due.rule`): the deadline, not the plan.
     pub fn is_due_by(&self, day: Date) -> bool {
         self.due.is_some_and(|due| due <= day)

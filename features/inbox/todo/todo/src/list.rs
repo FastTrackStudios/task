@@ -261,6 +261,21 @@ impl TodoList {
         (!todos.is_empty() && after.len() <= before.len()).then_some(TodoAction::Restore { todos })
     }
 
+    /// `undo` of a tick, a won't-do or a delete ([`TodoList::undo_of`]), for the
+    /// list as it is by now: words written in a to-do since then stay, and one
+    /// that is gone comes back whole.
+    #[must_use]
+    pub fn undo_over(&self, undo: &TodoAction) -> TodoAction {
+        let TodoAction::Restore { todos } = undo else {
+            return undo.clone();
+        };
+        let todos = todos
+            .iter()
+            .map(|before| self.get(&before.id).map_or_else(|| before.clone(), |now| now.as_far_as(before)))
+            .collect();
+        TodoAction::Restore { todos }
+    }
+
     /// Do `action` to this settled list. What follows for its family, other
     /// than finishing everything under it, is [`TodoList::settled`]'s.
     fn act(&mut self, action: &TodoAction) -> Result<(), TodoError> {
