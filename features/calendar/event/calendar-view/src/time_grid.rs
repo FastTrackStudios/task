@@ -95,7 +95,7 @@ pub fn TimeGrid(
             div {
                 "data-scroller": "true",
                 "data-swipe": "page",
-                class: "relative min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain scroll-pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] [--rail:2.75rem] [container-type:size] md:scroll-pb-0 md:[--rail:3.5rem]",
+                class: "relative min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain scroll-pb-[var(--bar)] [--rail:2.75rem] [container-type:size] md:scroll-pb-0 md:[--rail:3.5rem]",
                 div { "data-head": "true", class: "sticky top-0 z-30 border-b border-border/70 bg-background",
                     // A phone's day is named by the strip and the title above it.
                     div { class: if one { "hidden md:flex" } else { "flex" },
@@ -125,7 +125,7 @@ pub fn TimeGrid(
                     }
                 }
                 // So the last hours come up from under the phone's tab bar.
-                div { class: "h-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:h-0" }
+                div { class: "h-[var(--bar)] md:h-0" }
             }
             Patterns {}
         }
@@ -142,11 +142,11 @@ fn DayName(day: Date, today: bool, on_day: EventHandler<Date>) -> Element {
             aria_label: "{weekday_short(weekday)} {date_short(day)}",
             "aria-current": if today { "date" },
             onclick: move |_| on_day.call(day),
-            span { class: if today { "text-[11px] font-semibold uppercase text-primary md:text-[13px] md:normal-case" } else { "text-[11px] font-medium uppercase text-muted-foreground md:text-[13px] md:normal-case" },
+            span { class: if today { "text-[11px] font-semibold uppercase text-lilac md:text-[13px] md:normal-case" } else { "text-[11px] font-medium uppercase text-muted-foreground md:text-[13px] md:normal-case" },
                 span { class: "md:hidden", "{weekday_letter(weekday)}" }
                 span { class: "hidden md:inline", "{weekday_short(weekday)}" }
             }
-            span { class: if today { "flex size-7 items-center justify-center rounded-full bg-primary text-[15px] font-semibold tabular-nums text-primary-foreground" } else { "flex h-7 items-center justify-center text-[15px] font-medium tabular-nums text-foreground" },
+            span { class: if today { "flex size-7 items-center justify-center rounded-full bg-primary text-[15px] font-semibold tabular-nums text-primary-foreground max-md:bg-foreground/10 max-md:text-lilac" } else { "flex h-7 items-center justify-center text-[15px] font-medium tabular-nums text-foreground" },
                 "{day.day()}"
             }
         }
@@ -277,18 +277,23 @@ fn HourRail(now: Option<u16>) -> Element {
     }
 }
 
-/// Now, across the grid: faint over the week, bold with a dot on today.
+/// Now, across the grid: faint over the week, bold with a dot on today. It
+/// lies behind the blocks, so it never strikes a name through.
 #[component]
 fn NowLine(minute: u16, column: usize, of: usize) -> Element {
     rsx! {
         div {
-            class: "pointer-events-none absolute left-[var(--rail)] right-0 z-20 h-0",
+            class: "pointer-events-none absolute left-[var(--rail)] right-0 h-0",
             style: "top: {down(minute)}%",
             div { class: "absolute inset-x-0 -top-px h-px bg-rose-500/35" }
             div {
                 class: "absolute -top-px h-0.5 bg-rose-500",
                 style: "left: calc({column} * 100% / {of}); width: calc(100% / {of})",
-                span { class: "absolute -left-1 -top-1 size-2.5 rounded-full bg-rose-500" }
+            }
+            // Over the blocks: it stands on the day's left edge, not on words.
+            span {
+                class: "absolute -top-[5px] z-20 -ml-1 size-2 rounded-full bg-rose-500",
+                style: "left: calc({column} * 100% / {of})",
             }
         }
     }
@@ -415,12 +420,12 @@ fn Tray(tray: Vec<ToPlace>, on_open: EventHandler<String>) -> Element {
         return rsx! {};
     }
     rsx! {
-        div { "data-testid": "to-place", class: "flex shrink-0 items-center gap-3 border-b border-border/60 pl-5 md:pl-4",
+        div { "data-testid": "to-place", class: "flex shrink-0 items-center gap-4 border-b border-foreground/7 pl-5 md:gap-3 md:border-border/60 md:pl-4",
             span { class: "shrink-0 text-[13px] text-muted-foreground",
                 "To place "
                 span { class: "font-semibold tabular-nums text-foreground", "{tray.len()}" }
             }
-            div { class: "flex min-w-0 flex-1 touch-pan-x gap-2 overflow-x-auto py-1.5 pr-5 [scrollbar-width:none]",
+            div { class: "flex min-w-0 flex-1 touch-pan-x gap-5 overflow-x-auto pr-5 md:gap-2 md:py-1.5 [scrollbar-width:none]",
                 for todo in tray {
                     button {
                         key: "{todo.id}",
@@ -428,12 +433,13 @@ fn Tray(tray: Vec<ToPlace>, on_open: EventHandler<String>) -> Element {
                         "data-todo": "{todo.id}",
                         "data-length": "{todo.minutes}",
                         "data-title": "{todo.title}",
-                        class: if todo.late { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-rose-500/15 px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" } else { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 rounded-full bg-foreground/[0.07] px-4 text-[14px] text-foreground md:h-8 md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" },
+                        class: if todo.late { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 text-[15px] text-foreground active:opacity-60 md:h-8 md:rounded-full md:bg-rose-500/15 md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" } else { "flex h-11 max-w-56 shrink-0 cursor-grab touch-pan-x items-center gap-2 text-[15px] text-foreground active:opacity-60 md:h-8 md:rounded-full md:bg-foreground/[0.07] md:px-3 md:text-[13px] [@media(pointer:coarse)]:h-11" },
                         title: "{todo.title}",
                         onclick: {
                             let id = todo.id.clone();
                             move |_| on_open.call(id.clone())
                         },
+                        span { class: if todo.late { "h-5 w-[3px] shrink-0 rounded-full bg-rose-400 md:hidden" } else { "h-5 w-[3px] shrink-0 rounded-full bg-sky-400 md:hidden" } }
                         span { class: "min-w-0 truncate", "{todo.title}" }
                         span { class: "shrink-0 text-[12px] tabular-nums text-muted-foreground", "{duration_short(todo.minutes)}" }
                     }

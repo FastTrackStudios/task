@@ -495,7 +495,7 @@ pub fn CalendarView(
         div {
             id: SURFACE,
             "data-view": "{viewed.key()}",
-            class: "-mb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] flex h-[calc(100dvh-max(0.75rem,env(safe-area-inset-top,0px)))] select-none flex-col overflow-hidden [-webkit-touch-callout:none] md:mb-0 md:h-full",
+            class: "-mb-[var(--bar)] flex h-[calc(100dvh-max(0.75rem,env(safe-area-inset-top,0px)))] select-none flex-col overflow-hidden [-webkit-touch-callout:none] md:mb-0 md:h-full",
             PhoneBar { view: viewed, anchor: anchored, today: now.date, busy, on_command: command, on_day: go_to }
             DeskBar { view: viewed, anchor: anchored, on_command: command }
             div { "data-page": "true", class: "flex min-h-0 flex-1 flex-col",

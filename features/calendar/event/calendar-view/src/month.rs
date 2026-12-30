@@ -46,9 +46,9 @@ pub fn Month(
             div {
                 "data-scroller": "true",
                 "data-swipe": "page",
-                class: "min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain scroll-pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:scroll-pb-0",
+                class: "min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain scroll-pb-[var(--bar)] md:scroll-pb-0",
                 div {
-                    class: "grid min-h-full pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:pb-0",
+                    class: "grid min-h-full pb-[var(--bar)] md:pb-0",
                     style: "grid-template-rows: repeat({weeks.len()}, minmax(6.75rem, 1fr))",
                     for week in weeks.iter().copied() {
                         MonthWeek {
@@ -148,7 +148,7 @@ fn MonthWeek(
 fn number(today: bool, inside: bool) -> &'static str {
     match (today, inside) {
         (true, _) => {
-            "flex size-6 items-center justify-center rounded-full bg-primary text-[12px] font-semibold tabular-nums text-primary-foreground"
+            "flex size-6 items-center justify-center rounded-full bg-primary text-[12px] font-semibold tabular-nums text-primary-foreground max-md:bg-foreground/10 max-md:text-lilac"
         }
         (false, true) => "flex size-6 items-center justify-center text-[12px] font-medium tabular-nums text-foreground",
         (false, false) => "flex size-6 items-center justify-center text-[12px] tabular-nums text-muted-foreground/50",

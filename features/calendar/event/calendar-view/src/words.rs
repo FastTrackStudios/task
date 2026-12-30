@@ -5,18 +5,6 @@ use time::{Date, Weekday};
 
 use crate::{grid::week_start, item::Moment, plan::View};
 
-fn weekday_long(weekday: Weekday) -> &'static str {
-    match weekday {
-        Weekday::Monday => "Monday",
-        Weekday::Tuesday => "Tuesday",
-        Weekday::Wednesday => "Wednesday",
-        Weekday::Thursday => "Thursday",
-        Weekday::Friday => "Friday",
-        Weekday::Saturday => "Saturday",
-        Weekday::Sunday => "Sunday",
-    }
-}
-
 /// "M", "T", "W": the day's name where only a letter fits.
 pub fn weekday_letter(weekday: Weekday) -> &'static str {
     &weekday_short(weekday)[..1]
@@ -32,37 +20,25 @@ pub fn time_range(start: u16, end: u16) -> String {
     }
 }
 
-/// The day in view the way people say it: "Today", "Tomorrow", "Yesterday",
-/// "Thursday" within the week, else "Nov 11", with the year when it is not
-/// this one.
-pub fn day_title(day: Date, today: Date) -> String {
-    match day.days_after(today) {
-        0 => "Today".to_string(),
-        1 => "Tomorrow".to_string(),
-        -1 => "Yesterday".to_string(),
-        -6..=6 => weekday_long(day.weekday()).to_string(),
-        _ if day.year() == today.year() => date_short(day),
-        _ => format!("{}, {}", date_short(day), day.year()),
+/// A phone's title for a page: its month (both, for a week that has two),
+/// with the year when it is not this one. The days are named under it.
+pub fn phone_title(view: View, anchor: Date, today: Date) -> String {
+    match view {
+        View::Week if week_start(anchor).month() != week_end(anchor).month() => {
+            format!(
+                "{} – {}",
+                month_short(week_start(anchor).month()),
+                month_short(week_end(anchor).month())
+            )
+        }
+        _ if anchor.year() == today.year() => month_long(anchor.month()).to_string(),
+        _ => format!("{} {}", month_long(anchor.month()), anchor.year()),
     }
 }
 
-/// A phone's title for a page: the day by name, or the month (both months
-/// for a week that has two; the grid under it says which days).
-pub fn phone_title(view: View, anchor: Date, today: Date) -> String {
-    match view {
-        View::Planner | View::Day => day_title(anchor, today),
-        View::Week => {
-            let first = week_start(anchor);
-            let last = first.plus_days(6).unwrap_or(first);
-            if first.month() == last.month() {
-                month_long(first.month()).to_string()
-            } else {
-                format!("{} – {}", month_short(first.month()), month_short(last.month()))
-            }
-        }
-        View::Month if anchor.year() == today.year() => month_long(anchor.month()).to_string(),
-        View::Month => format!("{} {}", month_long(anchor.month()), anchor.year()),
-    }
+fn week_end(day: Date) -> Date {
+    let first = week_start(day);
+    first.plus_days(6).unwrap_or(first)
 }
 
 /// A desk's title for a page, in full: "Tue, Dec 29, 2026",
@@ -110,22 +86,12 @@ mod tests {
     }
 
     #[test]
-    fn a_day_is_named_the_way_people_do() {
-        let today = day("2026-10-12");
-        let named = |text: &str| day_title(day(text), today);
-        assert_eq!(
-            ["2026-10-12", "2026-10-13", "2026-10-11", "2026-10-15"].map(named),
-            ["Today", "Tomorrow", "Yesterday", "Thursday"]
-        );
-        assert_eq!(["2026-11-11", "2027-11-16"].map(named), ["Nov 11", "Nov 16, 2027"]);
-    }
-
-    #[test]
     fn a_page_says_what_it_covers() {
         let (today, across) = (day("2026-12-11"), day("2026-12-29"));
         assert_eq!(phone_title(View::Week, across, today), "Dec – Jan");
         assert_eq!(phone_title(View::Week, today, today), "December");
         assert_eq!(phone_title(View::Month, day("2027-01-05"), today), "January 2027");
+        assert_eq!(phone_title(View::Day, across, today), "December");
         assert_eq!(range_title(View::Week, across), "Dec 28 – Jan 3, 2027");
         assert_eq!(range_title(View::Week, today), "Dec 7 – 13, 2026");
         assert_eq!(range_title(View::Day, across), "Tue, Dec 29, 2026");

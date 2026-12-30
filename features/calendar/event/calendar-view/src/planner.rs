@@ -48,13 +48,17 @@ pub fn Planner(
             (slot.clone(), item)
         })
         .collect();
+    // Now is marked once, however many things are on.
+    let first_on = rows
+        .iter()
+        .position(|(slot, _)| matches!(slot, Slot::Item { start, end, .. } if DayPlan::now_within(minute, *start, *end).is_some()));
     let empty = bars.is_empty() && !rows.iter().any(|(_, item)| item.is_some());
     rsx! {
         div {
             "data-scroller": "true",
             "data-swipe": "page",
             class: "min-h-0 flex-1 touch-pan-y overflow-y-auto overflow-x-hidden overscroll-contain",
-            div { class: "mx-auto flex min-h-full w-full max-w-2xl flex-col px-3 pt-3 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 md:pt-6 md:pb-10",
+            div { class: "mx-auto flex min-h-full w-full max-w-2xl flex-col px-5 pt-3 pb-[calc(var(--bar)+1rem)] sm:px-6 md:pt-6 md:pb-10",
                 if empty && loading {
                     LoadingState {}
                 } else if empty {
@@ -76,7 +80,7 @@ pub fn Planner(
                         }
                     }
                     if !bars.is_empty() {
-                        div { class: "flex flex-wrap gap-2 pb-2",
+                        div { class: "flex flex-col pb-2 md:flex-row md:flex-wrap md:gap-2",
                             for item in bars {
                                 WholeDay { key: "{item.key}", item, on_open }
                             }
@@ -85,7 +89,7 @@ pub fn Planner(
                     for (at , (slot , item)) in rows.into_iter().enumerate() {
                         match (slot, item) {
                             (Slot::Item { start, end, .. }, Some(item)) => rsx! {
-                                Row { key: "{at}-{item.key}", item, start, end, now: minute, past: over(end), on_open }
+                                Row { key: "{at}-{item.key}", item, start, end, now: minute.filter(|_| first_on == Some(at)), past: over(end), on_open }
                             },
                             (Slot::Free { start, end }, _) => rsx! {
                                 Free { key: "{at}-free", start, end, past: over(end), on_tap: move |()| on_gap.call(gap_event(start, end, minute)) }
@@ -113,12 +117,12 @@ fn WholeDay(item: Item, on_open: EventHandler<Item>) -> Element {
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-11 max-w-full items-center gap-2 rounded-full bg-foreground/[0.07] px-4 text-[14px] text-foreground/90 transition-colors hover:bg-foreground/[0.11] active:bg-foreground/[0.14] md:min-h-8 md:px-3 md:text-[13px]",
+            class: "flex min-h-11 max-w-full items-center gap-3 text-[17px] text-foreground active:opacity-60 md:min-h-8 md:gap-2 md:rounded-full md:bg-foreground/[0.07] md:px-3 md:text-[13px] md:text-foreground/90 md:transition-colors md:hover:bg-foreground/[0.11] md:active:bg-foreground/[0.14] md:active:opacity-100",
             onclick: {
                 let item = item.clone();
                 move |_| on_open.call(item.clone())
             },
-            span { class: "size-2 shrink-0 rounded-full {stripe(item.color)}" }
+            span { class: "h-6 w-[3px] shrink-0 rounded-full md:size-2 {stripe(item.color)}" }
             span { class: "min-w-0 truncate", "{item.title}" }
         }
     }
@@ -130,11 +134,11 @@ fn WholeDay(item: Item, on_open: EventHandler<Item>) -> Element {
 fn Row(item: Item, start: u16, end: u16, now: Option<u16>, past: bool, on_open: EventHandler<Item>) -> Element {
     let across = DayPlan::now_within(now, start, end);
     let class = if across.is_some() {
-        "relative flex min-h-32 w-full items-stretch gap-3 rounded-xl bg-accent/50 py-2 pr-3 text-left transition-colors hover:bg-accent/70 active:bg-accent"
+        "relative flex min-h-32 w-full items-stretch gap-3 rounded-xl py-2 text-left transition-colors active:bg-foreground/5 md:bg-accent/50 md:pr-3 md:hover:bg-accent/70 md:active:bg-accent"
     } else if past {
-        "relative flex min-h-11 w-full items-stretch gap-3 rounded-xl py-2 pr-3 text-left opacity-50 transition-colors hover:bg-accent/40 active:bg-accent/50"
+        "relative flex min-h-11 w-full items-stretch gap-3 rounded-xl py-2 text-left opacity-50 transition-colors active:bg-foreground/5 md:pr-3 md:hover:bg-accent/40"
     } else {
-        "relative flex min-h-11 w-full items-stretch gap-3 rounded-xl py-2 pr-3 text-left transition-colors hover:bg-accent/40 active:bg-accent/50"
+        "relative flex min-h-11 w-full items-stretch gap-3 rounded-xl py-2 text-left transition-colors active:bg-foreground/5 md:pr-3 md:hover:bg-accent/40"
     };
     let times = if across.is_some() {
         "flex w-16 shrink-0 flex-col items-end justify-between"
@@ -157,9 +161,9 @@ fn Row(item: Item, start: u16, end: u16, now: Option<u16>, past: bool, on_open: 
                 span { class: "whitespace-nowrap text-[13px] font-medium tabular-nums text-foreground/85", "{clock12(start)}" }
                 span { class: "whitespace-nowrap text-[12px] tabular-nums text-muted-foreground/80", "{clock12(end)}" }
             }
-            span { class: "w-1 shrink-0 rounded-full {stripe(item.color)}" }
+            span { class: "w-[3px] shrink-0 rounded-full md:w-1 {stripe(item.color)}" }
             span { class: "flex min-w-0 flex-1 flex-col",
-                span { class: "line-clamp-2 break-words text-[16px] leading-6 text-foreground", "{item.title}" }
+                span { class: "line-clamp-2 break-words text-[17px] leading-6 text-foreground md:text-[16px]", "{item.title}" }
                 if item.is_read_only() {
                     span { class: "text-[12px] text-muted-foreground", "read-only" }
                 }
@@ -198,7 +202,7 @@ fn Free(start: u16, end: u16, past: bool, on_tap: EventHandler<()>) -> Element {
             aria_label: "New event at {clock12(start)}",
             onclick: move |_| on_tap.call(()),
             span { class: "w-16 shrink-0" }
-            span { class: "w-1 shrink-0 self-stretch border-l-2 border-dashed border-foreground/15" }
+            span { class: "w-[3px] shrink-0 self-stretch border-l-2 border-dashed border-foreground/15 md:w-1" }
             span { class: "flex-1 text-[13px] tabular-nums text-muted-foreground", "{duration_short(u32::from(end - start))} free" }
             span { class: "text-muted-foreground/60 transition-colors group-hover:text-foreground", Plus { size: 16 } }
         }

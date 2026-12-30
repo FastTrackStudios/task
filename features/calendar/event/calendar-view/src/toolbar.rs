@@ -1,14 +1,14 @@
 //! What stands above every view: which days are shown, how to get to others,
 //! and the way to a new event. A phone has the page title every screen has,
-//! with the views in its menu and the week under it; a desk has one row of
+//! with the views as words and the week under it; a desk has one row of
 //! controls. Both only say what was asked for, as the keys do.
 
 use dioxus::prelude::*;
 use kit::{
     format::{date_short, weekday_short},
-    section_header::{SectionHeader, SectionMenuDivider, SectionMenuItem},
+    section_header::{SectionHeader, SectionMenuItem},
 };
-use lucide_dioxus::{CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, Columns3, ListTodo, Plus, Square};
+use lucide_dioxus::{CalendarCheck, ChevronLeft, ChevronRight, Plus};
 use time::Date;
 
 use crate::{
@@ -44,14 +44,16 @@ pub fn PhoneBar(
                     },
                     on_click: move |()| on_command.call(Command::Today),
                 }
-                SectionMenuDivider {}
-                for option in View::ALL {
-                    SectionMenuItem {
+            }
+            div { class: "flex h-11 items-center gap-[22px] px-5", role: "group", aria_label: "View",
+                for option in View::WORDS {
+                    button {
                         key: "{option.key()}",
-                        label: option.label(),
-                        icon: icon(option, 18),
-                        note: (option == view).then(|| "\u{2713}".to_string()),
-                        on_click: move |()| on_command.call(Command::See(option)),
+                        r#type: "button",
+                        class: if option == view { "h-11 text-base font-semibold text-foreground active:opacity-60" } else { "h-11 text-base font-medium text-foreground/45 active:opacity-60" },
+                        aria_pressed: if option == view { "true" } else { "false" },
+                        onclick: move |_| on_command.call(Command::See(option)),
+                        "{option.word()}"
                     }
                 }
             }
@@ -63,29 +65,12 @@ pub fn PhoneBar(
     }
 }
 
-fn icon(view: View, size: usize) -> Element {
-    match view {
-        View::Planner => rsx! {
-            ListTodo { size }
-        },
-        View::Day => rsx! {
-            Square { size }
-        },
-        View::Week => rsx! {
-            Columns3 { size }
-        },
-        View::Month => rsx! {
-            CalendarDays { size }
-        },
-    }
-}
-
 /// The week in reach of a thumb: a tap goes to a day, a swipe to the next
 /// week or the one before.
 #[component]
 fn WeekStrip(anchor: Date, today: Date, busy: Vec<Date>, on_day: EventHandler<Date>) -> Element {
     rsx! {
-        div { "data-swipe": "week", class: "grid touch-pan-y grid-cols-7 border-b border-border/50 px-2 pb-1",
+        div { "data-swipe": "week", class: "grid touch-pan-y grid-cols-7 border-b border-foreground/7 px-2 pb-1",
             for day in week_of(anchor) {
                 button {
                     key: "{day}",
@@ -95,11 +80,11 @@ fn WeekStrip(anchor: Date, today: Date, busy: Vec<Date>, on_day: EventHandler<Da
                     aria_pressed: if day == anchor { "true" } else { "false" },
                     "aria-current": if day == today { "date" },
                     onclick: move |_| on_day.call(day),
-                    span { class: if day == today { "text-[11px] font-semibold uppercase text-primary" } else { "text-[11px] font-medium uppercase text-muted-foreground" },
+                    span { class: if day == today { "text-[11px] font-semibold uppercase text-lilac" } else { "text-[11px] font-medium uppercase text-muted-foreground" },
                         "{weekday_letter(day.weekday())}"
                     }
                     span { class: number(day == anchor, day == today), "{day.day()}" }
-                    span { class: if busy.contains(&day) && day != anchor { "size-1 rounded-full bg-muted-foreground/60" } else { "size-1" } }
+                    span { class: if busy.contains(&day) { "size-1 rounded-full bg-lilac/80" } else { "size-1" } }
                 }
             }
         }
@@ -108,10 +93,13 @@ fn WeekStrip(anchor: Date, today: Date, busy: Vec<Date>, on_day: EventHandler<Da
 
 fn number(picked: bool, today: bool) -> &'static str {
     match (picked, today) {
-        (true, _) => {
-            "flex size-9 items-center justify-center rounded-full bg-primary text-[17px] font-semibold tabular-nums text-primary-foreground"
+        (true, true) => {
+            "flex size-9 items-center justify-center rounded-full bg-foreground/10 text-[17px] font-semibold tabular-nums text-lilac"
         }
-        (false, true) => "flex size-9 items-center justify-center rounded-full text-[17px] font-semibold tabular-nums text-primary",
+        (true, false) => {
+            "flex size-9 items-center justify-center rounded-full bg-foreground/10 text-[17px] font-semibold tabular-nums text-foreground"
+        }
+        (false, true) => "flex size-9 items-center justify-center rounded-full text-[17px] font-semibold tabular-nums text-lilac",
         (false, false) => "flex size-9 items-center justify-center rounded-full text-[17px] tabular-nums text-foreground",
     }
 }

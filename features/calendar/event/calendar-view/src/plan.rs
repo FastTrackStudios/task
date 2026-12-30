@@ -23,6 +23,17 @@ pub enum View {
 impl View {
     pub const ALL: [View; 4] = [View::Planner, View::Day, View::Week, View::Month];
 
+    /// The order of a phone's row of words, the nearest first.
+    pub const WORDS: [View; 4] = [View::Day, View::Week, View::Month, View::Planner];
+
+    /// Its name in that row.
+    pub fn word(self) -> &'static str {
+        match self {
+            View::Planner => "Plan",
+            _ => self.label(),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             View::Planner => "Planner",
