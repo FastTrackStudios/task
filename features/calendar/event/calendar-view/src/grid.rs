@@ -265,6 +265,7 @@ mod tests {
             all_day: false,
             start: Moment::new(day(date), from),
             end: Moment::new(day(date), to),
+            when: None,
         }
     }
 

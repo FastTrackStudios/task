@@ -1,6 +1,7 @@
 //! The action on the calendar, and the rule for each.
 
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -8,11 +9,11 @@ use alloc::{
 use link::Link;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, Instant, When, Zones};
+use time::{Date, Instant, Rule, When, Zones};
 
 use crate::{
     AppLink, Calendar, Color, Event, EventId, Note, Outside, Recurrence,
-    range::{meeting, placed_on},
+    range::{kept, series_on},
 };
 
 /// Which meetings of a recurring event an edit or a delete is for.
@@ -87,9 +88,10 @@ pub enum EventAction {
         new_id: Option<EventId>,
     },
     /// Remove an event, or some of a recurring one's meetings. An override
-    /// deleted by its own id is that meeting left out for `This`; for `All`
-    /// it is the override alone, and the meeting is its series' again (what
-    /// a calendar sync says when the change was taken back).
+    /// deleted by its own id is that meeting left out for `This`, and its
+    /// series ended before it for `ThisAndFollowing`; for `All` it is the
+    /// override alone, and the meeting is its series' again (what a calendar
+    /// sync says when the change was taken back).
     Delete {
         id: EventId,
         scope: Scope,
@@ -292,55 +294,24 @@ impl Calendar {
             if change.recurrence.is_some() && scope == Scope::This {
                 return Err(EventError::ThisCantRepeat);
             }
-            let edited = patched(&master, change)?;
+            let edited = patched(&master, change, zones)?;
             self.events.insert(id.clone(), edited);
             return Ok(());
         }
-        let start = master.when.start_date();
         match scope {
             Scope::This => {
                 if change.recurrence.is_some() {
                     return Err(EventError::ThisCantRepeat);
                 }
                 let date = occurrence.ok_or_else(|| EventError::NeedsOccurrence { id: id.clone() })?;
-                self.check_meeting(zones, &master, date)?;
-                let existing = self.override_on(id, date).cloned();
-                let base = existing.unwrap_or_else(|| meeting(&master, date, zones));
-                let edited = patched(&base, change)?;
-                self.events.insert(edited.id.clone(), edited);
+                self.change_meeting(zones, &master, date, change)?;
             }
             Scope::ThisAndFollowing => {
                 let date = occurrence.ok_or_else(|| EventError::NeedsOccurrence { id: id.clone() })?;
-                if date <= start {
-                    return self.change_series(zones, id, &master, start, change);
-                }
-                self.check_meeting(zones, &master, date)?;
-                let rule = master.rule(zones).ok_or_else(|| EventError::RuleNotUnderstood { id: id.clone() })?;
-                let later_id = new_id.cloned().ok_or_else(|| EventError::NeedsNewId { id: id.clone() })?;
-                if self.events.contains_key(&later_id) {
-                    return Err(EventError::Exists { id: later_id });
-                }
-                // The earlier half stops the day before; the later one is this
-                // meeting carrying on, with what was left out and moved after it.
-                let later = Event {
-                    id: later_id,
-                    when: placed_on(&master.when, date, zones),
-                    recurrence: Some(Recurrence::from_rule(&rule.starting_at(start, date))),
-                    except: master.except.iter().copied().filter(|except| *except >= date).collect(),
-                    outside: None,
-                    history: Vec::new(),
-                    ..master.clone()
-                };
-                self.change_series(zones, id, &later, date, change)?;
-                let earlier = Event {
-                    recurrence: Some(Recurrence::from_rule(&rule.ending_before(start, date))),
-                    except: master.except.iter().copied().filter(|except| *except < date).collect(),
-                    ..master
-                };
-                self.events.insert(id.clone(), earlier);
+                self.change_from(zones, &master, date, change, new_id)?;
             }
             Scope::All => {
-                let date = occurrence.unwrap_or(start);
+                let date = occurrence.unwrap_or(master.when.start_date());
                 if occurrence.is_some() && master.rule(zones).is_some() {
                     self.check_meeting(zones, &master, date)?;
                 }
@@ -350,9 +321,25 @@ impl Calendar {
         Ok(())
     }
 
+    /// Change the one meeting of `series` on `date`: it becomes an event of
+    /// its own that stands for that meeting.
+    pub(crate) fn change_meeting(&mut self, zones: &impl Zones, series: &Event, date: Date, change: &Change) -> Result<(), EventError> {
+        self.check_meeting(zones, series, date)?;
+        let base = match self.override_on(&series.id, date) {
+            Some(have) => have.clone(),
+            None => Event {
+                id: self.free_id(EventId::occurrence(&series.id, date)),
+                ..kept(series, date, zones)
+            },
+        };
+        let edited = patched(&base, change, zones)?;
+        self.events.insert(edited.id.clone(), edited);
+        Ok(())
+    }
+
     /// Whether `date` is a meeting of `series` (and not one left out), or
     /// one an override already stands for.
-    fn check_meeting(&self, zones: &impl Zones, series: &Event, date: Date) -> Result<(), EventError> {
+    pub(crate) fn check_meeting(&self, zones: &impl Zones, series: &Event, date: Date) -> Result<(), EventError> {
         if self.override_on(&series.id, date).is_some() {
             return Ok(());
         }
@@ -369,17 +356,47 @@ impl Calendar {
         }
     }
 
+    /// Whether `series` has a meeting before `date`, laid out by its rule or
+    /// changed on its own. When not, `date` and after is all of it.
+    pub(crate) fn begins_before(&self, series: &Event, rule: &Rule, date: Date) -> bool {
+        let start = series.when.start_date();
+        let laid_out = date.plus_days(-1).map_or_else(Vec::new, |last| rule.dates(start, start, last));
+        laid_out.iter().any(|on| !series.except.contains(on))
+            || self
+                .overrides_of(&series.id)
+                .iter()
+                .any(|event| event.of.as_ref().is_some_and(|of| of.occurrence < date))
+    }
+
+    /// `id`, or while that is another event's, `id-2`, `id-3` and so on: the
+    /// same on every device that has the same events.
+    pub(crate) fn free_id(&self, id: EventId) -> EventId {
+        let mut free = id.clone();
+        let mut n = 1;
+        while self.events.contains_key(&free) {
+            n += 1;
+            free = EventId(format!("{id}-{n}"));
+        }
+        free
+    }
+
     fn delete(&mut self, zones: &impl Zones, id: &EventId, scope: Scope, occurrence: Option<Date>) -> Result<(), EventError> {
         let event = self.writable(id)?.clone();
-        // A meeting moved or changed: deleting it leaves that date out of its series.
-        if let (Scope::This, Some(of)) = (scope, &event.of) {
+        // A meeting moved or changed: leaving it out, or ending with the one
+        // before it, is for its series.
+        if let Some(of) = &event.of
+            && scope != Scope::All
+            && self.events.get(&of.series).is_some_and(Event::is_recurring)
+        {
+            return self.delete(zones, &of.series, scope, Some(of.occurrence));
+        }
+        if !event.is_recurring() {
+            // What still says it is a meeting of this one shows as an event
+            // of its own: a person sees two, and deleted one.
             self.events.remove(id);
-            if let Some(series) = self.events.get_mut(&of.series) {
-                series.except.insert(of.occurrence);
-            }
             return Ok(());
         }
-        if !event.is_recurring() || scope == Scope::All {
+        if scope == Scope::All {
             self.events.remove(id);
             let overridden: Vec<EventId> = self.overrides_of(id).into_iter().map(|event| event.id.clone()).collect();
             for gone in overridden {
@@ -408,6 +425,9 @@ impl Calendar {
                     return self.delete(zones, id, Scope::All, None);
                 }
                 let rule = event.rule(zones).ok_or_else(|| EventError::RuleNotUnderstood { id: id.clone() })?;
+                if !self.begins_before(&event, &rule, date) {
+                    return self.delete(zones, id, Scope::All, None);
+                }
                 let later: Vec<EventId> = self
                     .overrides_of(id)
                     .into_iter()
@@ -468,7 +488,7 @@ pub(crate) fn reworded(base: &Event, change: &Change) -> Result<Event, EventErro
 }
 
 /// `base`, one event or one meeting, with `change` made to it.
-fn patched(base: &Event, change: &Change) -> Result<Event, EventError> {
+fn patched(base: &Event, change: &Change, zones: &impl Zones) -> Result<Event, EventError> {
     let mut event = reworded(base, change)?;
     if let Some(when) = &change.when {
         event.when = when.clone();
@@ -477,8 +497,33 @@ fn patched(base: &Event, change: &Change) -> Result<Event, EventError> {
         event.recurrence = recurrence.as_deref().filter(|raw| !raw.trim().is_empty()).map(Recurrence::new);
         event.except.clear();
     }
+    if event.is_recurring() {
+        event = begun(event, zones);
+    }
     check(&event)?;
     Ok(event)
+}
+
+/// One event that repeats from now on, as a series: it starts on the first
+/// day its rule names ("every Wednesday", set on a Sunday, starts on the
+/// Wednesday), and is no meeting of the series it may once have been of.
+fn begun(event: Event, zones: &impl Zones) -> Event {
+    let start = event.when.start_date();
+    let first = event.rule(zones).and_then(|rule| rule.first_named(start));
+    let when = match first {
+        Some(first) if first != start => series_on(&event.when, first, zones),
+        _ => event.when.clone(),
+    };
+    let outside = match &event.of {
+        Some(_) => event.outside.as_ref().map(|outside| outside.beside(&event.id.0)),
+        None => event.outside.clone(),
+    };
+    Event {
+        when,
+        of: None,
+        outside,
+        ..event
+    }
 }
 
 /// An app's link for an event, as a one-line helper for the apps that make them.

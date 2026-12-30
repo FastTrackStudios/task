@@ -4,7 +4,7 @@
 //! The screen only reports where the pointer went; these say what that does.
 
 use event::{Change, EventAction, EventId, Scope};
-use time::{Date, Duration, When, Zone, Zones};
+use time::{Date, Duration, Instant, When, Zone, Zones};
 use todo::{Placed, TodoAction, TodoId};
 
 use crate::item::{Item, Moment, Source};
@@ -104,16 +104,17 @@ pub fn minute_at(y: f64) -> u16 {
 /// What the pointer is doing to an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grab {
-    /// Holding the body, `offset` minutes below its top: the item follows.
+    /// Holding the body, `offset` minutes after its start (on a later day's
+    /// column too): the item follows.
     Move { offset: i64 },
     /// Holding the bottom edge: the end follows.
     Resize,
 }
 
 /// Where an item is after the pointer is released at `(day, minute)`: its
-/// start and end. A move keeps the length and the grab point; a resize keeps
-/// the start and never makes it shorter than a quarter hour. An all-day item
-/// moves by whole days.
+/// start and end. A move keeps the length and the grab point, so letting go
+/// where it was held moves nothing; a resize keeps the start and never makes
+/// it shorter than a quarter hour. An all-day item moves by whole days.
 pub fn dropped(item: &Item, grab: Grab, day: Date, minute: u16) -> (Moment, Moment) {
     match grab {
         Grab::Move { .. } if item.all_day => {
@@ -121,26 +122,48 @@ pub fn dropped(item: &Item, grab: Grab, day: Date, minute: u16) -> (Moment, Mome
             (Moment::new(day, 0), item.end.plus_minutes(by * 1440))
         }
         Grab::Move { offset } => {
-            let start = Moment::new(
-                day,
-                u16::try_from(snap(i64::from(minute) - offset).clamp(0, 24 * 60 - i64::from(SNAP))).unwrap_or(0),
-            );
+            let held = item.start.plus_minutes(offset);
+            let by = snap(Moment::new(day, minute).minutes_after(held));
+            let start = item.start.plus_minutes(by);
+            // Held by its first day it stays in the day it is dropped on;
+            // held by a later one it began on a day before.
+            let start = if held.date == item.start.date {
+                start.max(Moment::new(day, 0))
+            } else {
+                start
+            };
             (start, start.plus_minutes(item.minutes()))
         }
         Grab::Resize => {
-            let wanted = Moment::new(item.start.date, minute);
+            // The edge is in the column of the day it ends on, which for a
+            // party past midnight isn't the one it starts on.
+            let on = if day == item.end.date { day } else { item.start.date };
             let shortest = item.start.plus_minutes(i64::from(SNAP));
-            (item.start, wanted.max(shortest))
+            (item.start, Moment::new(on, minute).max(shortest))
         }
     }
 }
 
+/// `range` on the viewer's wall as the event's own `when`: in the zones it is
+/// in, so New York's first Tuesday stays that when it is moved from Tokyo.
 fn when_of(item: &Item, range: (Moment, Moment), zone: &Zone, zones: &impl Zones) -> Option<When> {
     if item.all_day {
         let days = u32::try_from(range.1.minutes_after(range.0) / 1440).ok()?.max(1);
         return Some(When::AllDay { first: range.0.date, days });
     }
-    When::timed(range.0.instant(zone, zones)?, range.1.instant(zone, zones)?)
+    let start = range.0.instant(zone, zones)?.instant;
+    let end = match &item.when {
+        // Moved, not resized: it lasts as long as it did, whatever the clocks
+        // do that night.
+        Some(was) if range.1.minutes_after(range.0) == item.minutes() => start.plus(was.length()),
+        _ => range.1.instant(zone, zones)?.instant,
+    };
+    let (starts_in, ends_in) = match &item.when {
+        Some(When::Timed { start, end }) => (&start.zone, &end.zone),
+        _ => (zone, zone),
+    };
+    let read = |own: &Zone, at: Instant| zones.zoned(own, at).or_else(|| zones.zoned(zone, at));
+    When::timed(read(starts_in, start)?, read(ends_in, end)?)
 }
 
 // ── Recurring edits ─────────────────────────────────────────────────
@@ -162,6 +185,12 @@ pub fn needs_scope(item: &Item) -> bool {
 /// moved, not edited.
 pub fn can_edit(item: &Item) -> bool {
     !item.is_read_only()
+}
+
+/// Whether the edge that sets its end is in `day`'s column: only the last
+/// day it touches has it.
+pub fn can_resize(item: &Item, day: Date) -> bool {
+    can_edit(item) && item.last_day() == day
 }
 
 /// The action that moves or resizes an item to `range`, for a chosen
@@ -267,6 +296,7 @@ mod tests {
             all_day: false,
             start: Moment::new(day("2026-12-11"), from),
             end: Moment::new(day("2026-12-11"), to),
+            when: None,
         }
     }
 
@@ -320,6 +350,65 @@ mod tests {
         assert_eq!(longer, (one_off().start, Moment::new(day("2026-12-11"), 660)));
         let shortest = dropped(&one_off(), Grab::Resize, day("2026-12-11"), 500);
         assert_eq!(shortest.1.minute, 555);
+    }
+
+    /// 22:00 on Friday to 02:00 on Saturday.
+    fn party() -> Item {
+        Item {
+            start: Moment::new(day("2026-12-11"), 1320),
+            end: Moment::new(day("2026-12-12"), 120),
+            ..one_off()
+        }
+    }
+
+    #[test]
+    fn an_event_past_midnight_is_held_and_resized_by_its_second_day() {
+        let party = party();
+        // Held at 00:30 on the second day, 150 minutes after it starts.
+        let grab = Grab::Move { offset: 150 };
+        assert_eq!(
+            dropped(&party, grab, day("2026-12-12"), 30),
+            (party.start, party.end),
+            "a click moves nothing"
+        );
+        let later = dropped(&party, grab, day("2026-12-13"), 90);
+        assert_eq!(
+            later,
+            (Moment::new(day("2026-12-12"), 1380), Moment::new(day("2026-12-13"), 180)),
+            "a day and an hour later"
+        );
+        let longer = dropped(&party, Grab::Resize, day("2026-12-12"), 180);
+        assert_eq!(longer, (party.start, Moment::new(day("2026-12-12"), 180)));
+        let ends_on_friday = dropped(&party, Grab::Resize, day("2026-12-11"), 1410);
+        assert_eq!(ends_on_friday, (party.start, Moment::new(day("2026-12-11"), 1410)));
+    }
+
+    #[test]
+    fn only_the_last_day_of_an_event_has_the_edge_that_ends_it() {
+        let days = ["2026-12-11", "2026-12-12"].map(day);
+        assert_eq!(days.map(|on| can_resize(&party(), on)), [false, true]);
+        assert_eq!(days.map(|on| can_resize(&one_off(), on)), [true, false]);
+        let until_midnight = Item {
+            end: Moment::new(day("2026-12-12"), 0),
+            ..party()
+        };
+        assert_eq!(days.map(|on| can_resize(&until_midnight, on)), [true, false]);
+    }
+
+    #[test]
+    fn a_click_on_an_event_off_the_quarter_hour_moves_nothing() {
+        let mut call = one_off();
+        call.start = Moment::new(day("2026-12-11"), 550);
+        call.end = Moment::new(day("2026-12-11"), 590);
+        // The pointer, ten minutes into it, reads as the quarter hour next to it.
+        let clicked = dropped(&call, Grab::Move { offset: 10 }, day("2026-12-11"), minute_at(560.0));
+        assert_eq!(clicked, (call.start, call.end));
+    }
+
+    #[test]
+    fn a_drag_past_the_top_of_the_day_stops_there() {
+        let moved = dropped(&one_off(), Grab::Move { offset: 45 }, day("2026-12-12"), 15);
+        assert_eq!(moved, (Moment::new(day("2026-12-12"), 0), Moment::new(day("2026-12-12"), 60)));
     }
 
     #[test]

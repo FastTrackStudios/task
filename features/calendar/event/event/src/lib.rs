@@ -172,6 +172,37 @@ impl Outside {
     pub fn is_same_event(&self, other: &Outside) -> bool {
         self.integration == other.integration && self.calendar == other.calendar && self.uid == other.uid
     }
+
+    /// Another event of the same outside calendar, which that calendar hasn't
+    /// got yet: no path, no version, `uid` as its own, and what is kept for
+    /// the way back (alarms, guests). A sync makes it there. What says on
+    /// which dates this one is stays with this one.
+    pub fn beside(&self, uid: &str) -> Outside {
+        Outside {
+            href: String::new(),
+            etag: None,
+            uid: uid.to_string(),
+            ..self.of_one_meeting()
+        }
+    }
+
+    /// The same without the lines that say which dates a whole series has:
+    /// written with one meeting, they would make that meeting repeat.
+    pub(crate) fn of_one_meeting(&self) -> Outside {
+        Outside {
+            extra: self.extra.iter().filter(|(name, _)| !says_dates(name)).cloned().collect(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Whether a property kept from an outside calendar (with or without its
+/// parameters: `RDATE;VALUE=DATE`) says when a series is.
+fn says_dates(property: &str) -> bool {
+    let name = property.split(';').next().unwrap_or(property);
+    ["RRULE", "RDATE", "EXDATE", "EXRULE", "RECURRENCE-ID"]
+        .iter()
+        .any(|dates| name.eq_ignore_ascii_case(dates))
 }
 
 /// A line of an event's history: something that happened to it that a person
@@ -316,6 +347,17 @@ impl Calendar {
             .values()
             .filter(|event| event.of.as_ref().is_some_and(|of| &of.series == series))
             .collect()
+    }
+
+    /// The meeting of `series` on `date` as the series itself gives it, under
+    /// the id it has once it is changed on its own: what such a change begins
+    /// from, the same on every device. None when the series gives none that
+    /// day.
+    pub fn meeting(&self, zones: &impl Zones, series: &EventId, date: Date) -> Option<Event> {
+        let series = self.events.get(series)?;
+        let rule = series.rule(zones)?;
+        let given = !series.except.contains(&date) && rule.falls_on(series.when.start_date(), date);
+        given.then(|| range::kept(series, date, zones))
     }
 
     /// The event the outside calendar knows as `outside`, tombstoned or not

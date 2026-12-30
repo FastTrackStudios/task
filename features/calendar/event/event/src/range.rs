@@ -9,9 +9,9 @@ use alloc::{
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, DateTime, Instant, Interval, When, Zone, Zoned, Zones};
+use time::{Date, DateTime, Instant, Interval, Offset, When, Zone, Zoned, Zones};
 
-use crate::{Calendar, Event, EventId};
+use crate::{Calendar, Event, EventId, Outside};
 
 /// What to show: the stretch of time (start in, end out), the zone the
 /// person looks at it in (what an all-day event's days mean), and whether
@@ -66,7 +66,7 @@ pub struct Shown {
 pub(crate) fn occurrence_start(series: &Event, date: Date, zones: &impl Zones) -> Option<Zoned> {
     match &series.when {
         When::AllDay { .. } => None,
-        When::Timed { start, .. } => Some(start_on(start, date, zones)),
+        When::Timed { start, .. } => Some(named_on(start, date, zones)),
     }
 }
 
@@ -77,6 +77,29 @@ fn start_on(start: &Zoned, date: Date, zones: &impl Zones) -> Zoned {
             let moved = date.days_after(start.date());
             Zoned::new(start.instant.plus(time::Duration::days(moved)), start.zone.clone(), start.offset)
         })
+}
+
+/// [`start_on`], still saying the time of day `start` says when the clocks
+/// jump over it on `date`: the same instant, at the offset from before the
+/// jump. A series lays its other meetings out by what its own start says,
+/// and other calendars know the meeting of that night by it too.
+fn named_on(start: &Zoned, date: Date, zones: &impl Zones) -> Zoned {
+    let mut on = start_on(start, date, zones);
+    let wall = DateTime::new(date, start.local().time).wall_seconds();
+    on.offset = i32::try_from(wall - on.instant.0).map_or(on.offset, Offset);
+    on
+}
+
+/// `when` for a series that has its first meeting on `date`: [`placed_on`],
+/// with a start that keeps saying the series' time of day.
+pub(crate) fn series_on(when: &When, date: Date, zones: &impl Zones) -> When {
+    match (when, placed_on(when, date, zones)) {
+        (When::Timed { start, .. }, When::Timed { end, .. }) => When::Timed {
+            start: named_on(start, date, zones),
+            end,
+        },
+        (_, placed) => placed,
+    }
 }
 
 /// `when` as it falls on `date`: the same time on the wall, the same length.
@@ -98,8 +121,8 @@ pub(crate) fn placed_on(when: &When, date: Date, zones: &impl Zones) -> When {
     }
 }
 
-/// A meeting of `series` as an event: its fields, the `when` of that date,
-/// no repeat, replacing that date.
+/// A meeting of `series` as an event to show: its fields, the `when` of that
+/// date, no repeat, replacing that date.
 pub(crate) fn meeting(series: &Event, date: Date, zones: &impl Zones) -> Event {
     Event {
         id: EventId::occurrence(&series.id, date),
@@ -114,6 +137,16 @@ pub(crate) fn meeting(series: &Event, date: Date, zones: &impl Zones) -> Event {
         tombstone: None,
         history: Vec::new(),
         ..series.clone()
+    }
+}
+
+/// The same meeting as an event to keep, changed on its own: the outside
+/// calendar still knows it as a meeting of the series, with the alarms and
+/// guests written there.
+pub(crate) fn kept(series: &Event, date: Date, zones: &impl Zones) -> Event {
+    Event {
+        outside: series.outside.as_ref().map(Outside::of_one_meeting),
+        ..meeting(series, date, zones)
     }
 }
 
