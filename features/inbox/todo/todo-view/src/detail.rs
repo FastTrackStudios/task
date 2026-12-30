@@ -46,7 +46,7 @@ use todo::{Anchor, Placed, Priority, Repeat, Status, Todo, TodoAction, TodoError
 
 use crate::{
     TodoServices,
-    add::unknown_project,
+    add::{todo_of, unknown_project},
     board::{
         Act, COLUMNS, Column, LOCATIONS, Move, column_of, context_name, days_late, due_pill, estimate_word, late_label, moves, next_monday,
         priority_word, repeat_words, title_case,
@@ -881,14 +881,15 @@ fn OneTodo(services: TodoServices, id: TodoId, on_close: EventHandler<()>, on_op
             };
             // The closed ones too: naming one is no reason to make it again.
             let mut known = names_of(&services.projects.portfolio());
-            let draft = capture_parser::parse(&words, environment.today());
+            let now = environment.zoned_now();
+            let draft = capture_parser::parse_at(&words, now.local());
             if let Some(name) = unknown_project(&draft, &known) {
                 let Some(project) = new_project(&services, &environment, &mut toasts, &name) else {
                     return false;
                 };
                 known.push((project, name));
             }
-            let made = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
+            let made = todo_of(&draft, &environment.new_id(), &now, services.me.clone(), &known, &environment);
             match services.todos.execute(TodoAction::Add {
                 todo: subtask_of(&parent, made),
             }) {
