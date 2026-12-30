@@ -539,7 +539,10 @@ dependencies = [
  "event-fake",
  "kit",
  "lucide-dioxus",
+ "serde",
+ "serde_json",
  "time 26.12.3",
+ "timer",
  "todo",
  "todo-fake",
 ]
@@ -5071,6 +5074,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "project-view"
+version = "26.12.3"
+dependencies = [
+ "capture-parser",
+ "dioxus",
+ "dioxus-ssr",
+ "event",
+ "event-fake",
+ "kit",
+ "link",
+ "lucide-dioxus",
+ "people",
+ "project",
+ "project-fake",
+ "time 26.12.3",
+ "time-report",
+ "timer",
+ "timer-fake",
+ "today",
+ "todo",
+ "todo-fake",
+]
+
+[[package]]
 name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6013,17 +6040,21 @@ version = "26.12.3"
 dependencies = [
  "capture",
  "capture-fake",
+ "capture-parser",
  "dioxus",
  "dioxus-ssr",
+ "event",
  "event-fake",
  "inbox-view",
  "kit",
  "lucide-dioxus",
  "people",
+ "project",
  "project-fake",
  "time 26.12.3",
  "timer",
  "timer-fake",
+ "todo",
  "todo-fake",
 ]
 
@@ -6407,6 +6438,9 @@ dependencies = [
  "objc2-ui-kit",
  "people",
  "process",
+ "project",
+ "project-view",
+ "reminder",
  "reqwest",
  "serde",
  "serde_json",
@@ -6743,6 +6777,7 @@ dependencies = [
  "event-fake",
  "kit",
  "lucide-dioxus",
+ "people",
  "time 26.12.3",
  "timer",
  "timer-fake",
@@ -6809,6 +6844,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "kit",
+ "link",
  "lucide-dioxus",
  "people",
  "project",

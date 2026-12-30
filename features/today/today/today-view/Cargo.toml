@@ -21,6 +21,7 @@ dioxus.workspace = true
 lucide-dioxus.workspace = true
 
 [dev-dependencies]
+people.workspace = true
 todo-fake.workspace = true
 timer-fake.workspace = true
 capture-fake.workspace = true

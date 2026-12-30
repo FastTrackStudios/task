@@ -14,8 +14,11 @@ kit.workspace = true
 time.workspace = true
 event.workspace = true
 todo.workspace = true
+timer.workspace = true
 dioxus.workspace = true
 lucide-dioxus.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 event-fake.workspace = true

@@ -6,7 +6,8 @@
 //! was not one (an app's `studio:set:cya_2026-11-19`, a CalDAV `UID`). Here
 //! an id is a plain string end to end, and no conversion can refuse it.
 
-use event::{Color, Shown};
+use event::{Calendar, Color, Event, Shown};
+use kit::Environment;
 use time::{Date, DateTime, Duration, Instant, TimeOfDay, When, Zone, Zones};
 use todo::Todo;
 
@@ -20,6 +21,12 @@ pub struct Moment {
 impl Moment {
     pub fn new(date: Date, minute: u16) -> Moment {
         Moment { date, minute }
+    }
+
+    /// What the person's own clock says now.
+    pub fn now(environment: &Environment) -> Moment {
+        let local = environment.zoned_now().local();
+        Moment::new(local.date, u16::try_from(local.time.seconds_since_midnight() / 60).unwrap_or(0))
     }
 
     /// `minutes` later (or earlier, negative), across midnights.
@@ -73,9 +80,24 @@ pub struct Item {
     pub when: Option<When>,
 }
 
+/// The key of the event being written and not saved yet ([`draft`]).
+pub const DRAFT: &str = "calendar:draft";
+
 impl Item {
     pub fn is_read_only(&self) -> bool {
         matches!(self.source, Source::App { .. })
+    }
+
+    /// The event being written: drawn where it will be, and nothing else can
+    /// be done to it until it is saved.
+    pub fn is_draft(&self) -> bool {
+        self.key == DRAFT
+    }
+
+    /// Whether it is drawn as a bar over whole days, not as a block in one:
+    /// all day, or a day long and longer.
+    pub fn is_bar(&self) -> bool {
+        self.all_day || self.minutes() >= 24 * 60
     }
 
     pub fn is_recurring(&self) -> bool {
@@ -101,7 +123,8 @@ impl Item {
     }
 }
 
-fn local(at: Instant, zone: &Zone, zones: &impl Zones) -> Option<Moment> {
+/// What the clock on the wall of `zone` says at `at`, to the minute.
+pub(crate) fn local(at: Instant, zone: &Zone, zones: &impl Zones) -> Option<Moment> {
     let zoned = zones.zoned(zone, at)?;
     let time = zoned.local().time;
     Some(Moment::new(zoned.date(), u16::try_from(time.seconds_since_midnight() / 60).ok()?))
@@ -115,17 +138,23 @@ fn when_moments(when: &When, zone: &Zone, zones: &impl Zones) -> Option<(bool, M
 }
 
 /// An event laid out by the calendar, as an item. An event stored with an
-/// app link is that app's: read-only when it says so.
-pub fn from_shown(shown: &Shown, zone: &Zone, zones: &impl Zones) -> Option<Item> {
+/// app link is that app's: read-only when it says so. A meeting whose series
+/// is not in `calendar` (one can be invited to just the one) is an event by
+/// itself: there is nothing else to ask about, or to change.
+pub fn from_shown(shown: &Shown, calendar: &Calendar, zone: &Zone, zones: &impl Zones) -> Option<Item> {
     let (all_day, start, end) = when_moments(&shown.event.when, zone, zones)?;
+    let series = shown
+        .series
+        .as_ref()
+        .filter(|series| calendar.get(series).is_some_and(Event::is_recurring));
     let source = match &shown.event.app {
         Some(link) if link.read_only => Source::App {
             app: link.app.clone(),
             link: link.link.clone(),
         },
         _ => Source::Event {
-            series: shown.series.as_ref().map(|series| series.0.clone()),
-            occurrence: shown.occurrence,
+            series: series.map(|series| series.0.clone()),
+            occurrence: shown.occurrence.filter(|_| series.is_some()),
         },
     };
     Some(Item {
@@ -137,6 +166,25 @@ pub fn from_shown(shown: &Shown, zone: &Zone, zones: &impl Zones) -> Option<Item
         start,
         end,
         when: Some(shown.event.when.clone()),
+    })
+}
+
+/// The event being written, as an item, so its place stays marked while its
+/// name is typed.
+pub fn draft(when: &When, zone: &Zone, zones: &impl Zones) -> Option<Item> {
+    let (all_day, start, end) = when_moments(when, zone, zones)?;
+    Some(Item {
+        key: DRAFT.to_string(),
+        title: "New event".to_string(),
+        color: Color::default(),
+        source: Source::Event {
+            series: None,
+            occurrence: None,
+        },
+        all_day,
+        start,
+        end,
+        when: Some(when.clone()),
     })
 }
 

@@ -4,10 +4,10 @@
 
 use time::{Date, Instant, Weekday, Zone, Zones};
 
-/// "01:02:03": a running clock.
+/// "0:04:22", "1:02:03": a running clock.
 pub fn fmt_hms(seconds: i64) -> String {
     let s = seconds.max(0);
-    format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
 }
 
 /// "1h 20m", "45m", "2h".
@@ -16,6 +16,30 @@ pub fn duration_short(minutes: u32) -> String {
         (0, m) => format!("{m}m"),
         (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+/// The day a late to-do was due, in the fewest words that leave no doubt:
+/// "Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025".
+pub fn was_due(due: Date, today: Date) -> String {
+    match today.days_after(due) {
+        ..=1 => "Yesterday".to_string(),
+        2..=6 => weekday_long(due.weekday()).to_string(),
+        7..=13 => format!("{} {}", weekday_long(due.weekday()), due.day()),
+        14..=299 => date_short(due),
+        _ => format!("{}, {}", date_short(due), due.year()),
+    }
+}
+
+fn weekday_long(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Monday => "Monday",
+        Weekday::Tuesday => "Tuesday",
+        Weekday::Wednesday => "Wednesday",
+        Weekday::Thursday => "Thursday",
+        Weekday::Friday => "Friday",
+        Weekday::Saturday => "Saturday",
+        Weekday::Sunday => "Sunday",
     }
 }
 
@@ -117,9 +141,10 @@ mod tests {
     }
 
     #[test]
-    fn a_running_clock_pads_and_never_goes_negative() {
-        assert_eq!(fmt_hms(3723), "01:02:03");
-        assert_eq!(fmt_hms(-5), "00:00:00");
+    fn a_running_clock_pads_its_minutes_and_never_goes_negative() {
+        assert_eq!(fmt_hms(3723), "1:02:03");
+        assert_eq!(fmt_hms(45_296), "12:34:56");
+        assert_eq!(fmt_hms(-5), "0:00:00");
     }
 
     #[test]
@@ -132,5 +157,14 @@ mod tests {
         assert_eq!(age("2026-10-14T10:00:00Z"), "Yesterday");
         assert_eq!(age("2026-10-11T12:00:00Z"), "4d");
         assert_eq!(age("2026-10-01T12:00:00Z"), "Oct 1");
+    }
+
+    #[test]
+    fn a_day_gone_by_is_named_in_the_fewest_words() {
+        let day = |text: &str| text.parse::<Date>().expect("a date");
+        assert_eq!(
+            ["2026-12-28", "2026-12-25", "2026-12-20", "2026-12-01", "2025-11-03"].map(|due| was_due(day(due), day("2026-12-29"))),
+            ["Yesterday", "Friday", "Sunday 20", "Dec 1", "Nov 3, 2025"].map(String::from)
+        );
     }
 }

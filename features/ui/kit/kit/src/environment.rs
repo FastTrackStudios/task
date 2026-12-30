@@ -146,6 +146,29 @@ pub fn use_second_tick() -> Signal<u64> {
     tick
 }
 
+/// How often the clock is looked at for a new minute. Short, so a phone
+/// woken in the afternoon does not go on showing the morning.
+const MINUTE_LOOK: u32 = 5;
+
+/// The minute it is (since the epoch), changing once a minute: what a "now"
+/// line, a late count, an age or today's date is drawn from. Reading it
+/// re-renders the reader once a minute, and at once after a sleep.
+pub fn use_minute() -> Signal<i64> {
+    let environment = use_environment();
+    let of = |environment: &Environment| environment.now().0.div_euclid(60);
+    let mut minute = use_signal(|| of(&environment));
+    use_future(move || {
+        let environment = environment.clone();
+        async move {
+            loop {
+                environment.sleep(MINUTE_LOOK).await;
+                crate::signals::set_if_changed(&mut minute, of(&environment));
+            }
+        }
+    });
+    minute
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
