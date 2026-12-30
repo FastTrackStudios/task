@@ -24,9 +24,10 @@ use crate::{
 const KEPT: Duration = Duration(30 * 86_400);
 
 /// How long after its start an unseen reminder for a meeting stays written.
-/// Nobody is shown it by then; it is a day, not [`Rules::event_grace`], so two
-/// peers told different graces don't take turns writing and withdrawing it.
-const LONG_PAST: Duration = Duration(86_400);
+/// Nobody is shown it by then; it is a day whatever [`Rules::event_grace`]
+/// says, so two peers told different graces don't take turns writing and
+/// withdrawing it.
+pub(crate) const LONG_PAST: Duration = Duration(86_400);
 
 /// How far ahead a written reminder is checked against the calendar.
 const FURTHEST: Duration = Duration(7 * 86_400);
@@ -52,7 +53,7 @@ pub fn standing(list: &ReminderList, inputs: &Inputs<'_>, rules: &Rules) -> Vec<
     let due = due(inputs, rules);
     let written = list
         .iter()
-        .filter(|reminder| still_so(reminder, inputs) && !is_past(reminder, inputs.now, rules.event_grace))
+        .filter(|reminder| still_so(reminder, inputs) && has_come(reminder, inputs) && !is_past(reminder, inputs.now, rules.event_grace))
         .cloned();
     // What is due here is said last: its words are the newer ones.
     let by_id: BTreeMap<ReminderId, Reminder> = written.chain(due).map(|reminder| (reminder.id.clone(), reminder)).collect();
@@ -67,8 +68,8 @@ pub fn standing(list: &ReminderList, inputs: &Inputs<'_>, rules: &Rules) -> Vec<
 }
 
 /// What to do to `list` so it says what is so at `inputs.now`: raise what is
-/// due and not written, withdraw what nobody has seen and is no longer so,
-/// forget what was dismissed long ago. Nothing to do is an empty list, so a
+/// due and not written, withdraw what nobody has seen and is over, forget
+/// what was dismissed long ago. Nothing to do is an empty list, so a
 /// clock that looks again writes nothing.
 pub fn upkeep(list: &ReminderList, inputs: &Inputs<'_>, rules: &Rules) -> Vec<ReminderAction> {
     let raised = due(inputs, rules)
@@ -77,7 +78,7 @@ pub fn upkeep(list: &ReminderList, inputs: &Inputs<'_>, rules: &Rules) -> Vec<Re
         .map(|reminder| ReminderAction::Raise { reminder });
     let withdrawn = list
         .iter()
-        .filter(|reminder| !reminder.is_seen() && is_over(reminder, inputs, rules))
+        .filter(|reminder| !reminder.is_seen() && is_over(reminder, inputs))
         .map(|reminder| ReminderAction::Withdraw { id: reminder.id.clone() });
     raised.chain(withdrawn).chain(forget(list, inputs)).collect()
 }
@@ -127,12 +128,27 @@ fn still_so(reminder: &Reminder, inputs: &Inputs<'_>) -> bool {
     }
 }
 
-/// Whether an unseen one is over: long past, or no longer so. Between the
-/// grace and long past it is left alone: the calendar is not asked that far
-/// back, so whether the meeting is still there can't be told.
-fn is_over(reminder: &Reminder, inputs: &Inputs<'_>, rules: &Rules) -> bool {
-    let long_past = rules.event_grace.max(LONG_PAST);
-    is_past(reminder, inputs.now, long_past) || (!is_past(reminder, inputs.now, rules.event_grace) && !still_so(reminder, inputs))
+/// Whether the day a capture comes back on has come here: a peer may live in a
+/// zone where it already has. Only what is shown asks this, not what is
+/// written: two peers in two zones would write and withdraw it in turn.
+fn has_come(reminder: &Reminder, inputs: &Inputs<'_>) -> bool {
+    let About::Capture { capture } = &reminder.about else {
+        return true;
+    };
+    let capture = inputs.captures.get(&CaptureId(capture.clone()));
+    capture.is_some_and(|capture| capture.in_review_queue(inputs.today))
+}
+
+/// Whether an unseen one is over. One about something that starts waits until
+/// that is long past, moved or not: nobody is shown it after a move
+/// ([`standing`]), and taken back at once, a dismissal made meanwhile on a
+/// device that had not heard of the move would go with it. A peer that was
+/// told to look less far ahead leaves it alone too.
+fn is_over(reminder: &Reminder, inputs: &Inputs<'_>) -> bool {
+    match starts_at(reminder) {
+        Some(_) => is_past(reminder, inputs.now, LONG_PAST),
+        None => !still_so(reminder, inputs),
+    }
 }
 
 /// Whether `other` makes `reminder` old news: both are about the same timer,

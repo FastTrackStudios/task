@@ -16,7 +16,7 @@ use time::{Date, DateTime, Duration, Instant, TimeOfDay, When, Zone, Zones};
 use timer::{Entry, For, TimerLog};
 use todo::{Todo, TodoId, TodoList};
 
-use crate::{About, Reminder, ReminderId};
+use crate::{About, Reminder, ReminderId, standing::LONG_PAST};
 
 /// How soon, and how long after, things are reminded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub struct Rules {
     pub event_lead: Duration,
     /// An event whose start is up to this long gone is still raised, for a
     /// peer that was down when it began. Older ones are not: a reminder for
-    /// last week's meeting is noise.
+    /// last week's meeting is noise. Over a day counts as a day.
     pub event_grace: Duration,
     /// A timer running this long is raised, and again at every multiple.
     pub timer_limit: Duration,
@@ -99,7 +99,8 @@ pub(crate) fn todo_start(todo: &Todo) -> Option<Instant> {
 
 /// The reminders that should exist now, whoever may have dismissed one.
 pub fn due(inputs: &Inputs<'_>, rules: &Rules) -> Vec<Reminder> {
-    let from = inputs.now.plus(Duration(-rules.event_grace.0));
+    // Never raised once another peer would call it long past.
+    let from = inputs.now.plus(Duration(-rules.event_grace.min(LONG_PAST).0));
     let to = inputs.now.plus(rules.event_lead);
     let is_near = |starts: &Instant| (from..=to).contains(starts);
 
@@ -160,13 +161,17 @@ fn timer_due(inputs: &Inputs<'_>, rules: &Rules) -> Option<Reminder> {
     let limit = rules.timer_limit.as_seconds();
     let running = inputs.timers.running().filter(|_| limit > 0)?;
     let times = running.length(inputs.now).as_seconds() / limit;
+    // Named by the moment it is due, as a meeting's is by its start: dismissed
+    // at one limit, or before the timer's start was corrected, it says nothing
+    // about another moment.
+    let due = running.start.plus(Duration(limit * times));
     (times >= 1).then(|| Reminder {
-        id: ReminderId(format!("timer:{}:{times}", running.id.0)),
+        id: ReminderId(format!("timer:{}:{}", running.id.0, due.0)),
         about: About::Timer {
             entry: running.id.0.clone(),
         },
         title: timer_title(&running, inputs.todos),
-        due: running.start.plus(Duration(limit * times)),
+        due,
         raised: inputs.now,
         seen: None,
     })

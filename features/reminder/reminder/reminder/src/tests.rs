@@ -334,15 +334,16 @@ fn a_timer_left_running_is_due_at_the_limit_and_again_at_each_multiple() {
     assert!(world.due_at(hours(8) - 1, "2026-12-14").is_empty());
     let first = world.due_at(hours(8), "2026-12-14");
     assert_eq!(first.len(), 1);
-    assert_eq!(first[0].id.0, "timer:e1:1");
+    let id = |due: i64| format!("timer:e1:{}", at(due).0);
+    assert_eq!(first[0].id.0, id(hours(8)));
     assert_eq!(first[0].title, "Mixing");
     assert_eq!(first[0].due, at(hours(8)));
     assert_eq!(
         world.due_at(hours(15), "2026-12-14")[0].id.0,
-        "timer:e1:1",
+        id(hours(8)),
         "the same reminder until the next multiple"
     );
-    assert_eq!(world.due_at(hours(16), "2026-12-14")[0].id.0, "timer:e1:2");
+    assert_eq!(world.due_at(hours(16), "2026-12-14")[0].id.0, id(hours(16)));
 }
 
 #[test]
@@ -449,13 +450,12 @@ fn a_meeting_moved_or_deleted_after_it_was_raised_is_not_reminded_at_the_old_tim
     world.upcoming = vec![shown("dentist", "Dentist", 20_000, 1_800)];
     assert!(world.shown_at(&list, 520).is_empty(), "gone at once, before any peer looks");
     let list = world.kept_at(&list, 530);
-    assert!(list.is_empty(), "and taken back from the document");
     let list = world.kept_at(&list, 19_500);
     assert_eq!(world.shown_at(&list, 19_510), ["Dentist"], "it comes at the new time");
 
     world.upcoming.clear();
     assert!(world.shown_at(&list, 19_520).is_empty());
-    assert!(world.kept_at(&list, 19_530).is_empty());
+    assert!(world.kept_at(&list, 20_001 + 86_400).is_empty(), "both are forgotten a day later");
 }
 
 #[test]
@@ -494,7 +494,7 @@ fn a_timer_left_running_twice_over_is_one_reminder_and_dismissing_it_dismisses_t
     assert_eq!(world.shown_at(&list, 16 * 3600), ["Mixing"], "one is shown");
     let list = list
         .apply(&ReminderAction::Dismiss {
-            id: ReminderId("timer:e1:2".into()),
+            id: ReminderId(format!("timer:e1:{}", at(16 * 3600).0)),
             at: at(16 * 3600 + 5),
         })
         .expect("dismissed");
@@ -590,6 +590,7 @@ fn a_reminder_reads_as_a_sentence() {
         (659, "Band practice starts now"),
         (780, "Band practice started 3 minutes ago"),
         (600 - 3 * 3600, "Band practice starts in 3 hours"),
+        (600 - 9_000, "Band practice starts in 2 hours 30 minutes"),
     ] {
         assert_eq!(band.words(at(now)), words);
     }
@@ -634,4 +635,95 @@ fn an_action_is_json_a_front_end_can_send() {
             keep: BTreeSet::new()
         }
     );
+}
+
+#[test]
+fn a_moved_meetings_reminder_stays_written_so_a_dismissal_elsewhere_is_not_lost() {
+    let mut world = World {
+        upcoming: vec![shown("band", "Band practice", 1_000, 7_200)],
+        ..World::empty()
+    };
+    let list = world.kept_at(&ReminderList::new(), 500);
+    world.upcoming = vec![shown("band", "Band practice", 4_600, 7_200)];
+    assert!(world.shown_at(&list, 560).is_empty(), "not shown");
+    assert_eq!(world.kept_at(&list, 560), list, "and not deleted yet");
+}
+
+#[test]
+fn a_peer_told_a_short_lead_leaves_alone_what_another_raised_ten_days_ahead() {
+    let far = Rules {
+        event_lead: Duration::days(10),
+        ..Rules::default()
+    };
+    let world = World {
+        upcoming: vec![shown("flight", "Flight", 9 * 86_400, 7_200)],
+        ..World::empty()
+    };
+    let raised = upkeep(&ReminderList::new(), &world.inputs(0, "2026-12-14"), &far);
+    let list = ReminderList::new().apply(&raised[0]).expect("raised");
+    // The other peer looks seven days ahead: its calendar's answer doesn't hold the flight.
+    assert_eq!(World::empty().kept_at(&list, 15), list);
+}
+
+#[test]
+fn a_peer_told_a_long_grace_raises_nothing_another_would_take_back() {
+    let three_days = Rules {
+        event_grace: Duration::days(3),
+        ..Rules::default()
+    };
+    let world = World {
+        upcoming: vec![shown("band", "Band practice", 0, 7_200)],
+        ..World::empty()
+    };
+    let raised_after = |hours: i64| upkeep(&ReminderList::new(), &world.inputs(hours * 3600, "2026-12-14"), &three_days).len();
+    assert_eq!((raised_after(23), raised_after(25)), (1, 0));
+}
+
+#[test]
+fn a_timer_dismissed_at_a_peers_four_hours_is_still_reminded_at_this_devices_eight() {
+    let world = World {
+        timers: running_since(0, "Mixing", For::None),
+        ..World::empty()
+    };
+    let four = Rules {
+        timer_limit: Duration::hours(4),
+        ..Rules::default()
+    };
+    let raised = upkeep(&ReminderList::new(), &world.inputs(4 * 3600, "2026-12-14"), &four);
+    let list = ReminderList::new().apply(&raised[0]).expect("raised");
+    let id = list.iter().next().expect("one").id.clone();
+    let list = list
+        .apply(&ReminderAction::Dismiss { id, at: at(4 * 3600 + 60) })
+        .expect("dismissed");
+    assert!(world.shown_at(&list, 7 * 3600).is_empty());
+    assert_eq!(world.shown_at(&list, 8 * 3600), ["Mixing"]);
+}
+
+#[test]
+fn a_timer_dismissed_under_its_old_name_does_not_come_up_under_the_new_one() {
+    let world = World {
+        timers: running_since(0, "Mixing", For::None),
+        ..World::empty()
+    };
+    let list = ReminderList::from_reminders([Reminder {
+        id: ReminderId("timer:e1:1".into()),
+        about: About::Timer { entry: "e1".into() },
+        due: at(8 * 3600),
+        seen: Some(at(8 * 3600 + 60)),
+        ..reminder("timer", 0)
+    }]);
+    assert!(world.shown_at(&list, 9 * 3600).is_empty());
+    assert_eq!(world.shown_at(&list, 16 * 3600), ["Mixing"]);
+}
+
+#[test]
+fn a_capture_raised_where_its_day_has_come_waits_where_it_has_not() {
+    let world = World {
+        captures: captures(Some("2026-12-15")),
+        ..World::empty()
+    };
+    let raised = upkeep(&ReminderList::new(), &world.inputs(0, "2026-12-15"), &Rules::default());
+    let list = ReminderList::new().apply(&raised[0]).expect("raised");
+    let shown_on = |today: &str| standing(&list, &world.inputs(10, today), &Rules::default()).len();
+    assert_eq!((shown_on("2026-12-14"), shown_on("2026-12-15")), (0, 1));
 }

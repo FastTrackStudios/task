@@ -38,11 +38,12 @@ fn start_words(starts: Instant, now: Instant) -> String {
     }
 }
 
-/// "1 minute", "45 minutes"; from two hours on, "3 hours".
+/// "1 minute", "45 minutes"; from two hours on, "3 hours", "2 hours 30 minutes".
 fn length_words(minutes: i64) -> String {
     match minutes {
         1 => "1 minute".to_string(),
         ..120 => format!("{minutes} minutes"),
-        _ => format!("{} hours", (minutes + 30) / 60),
+        _ if minutes % 60 == 0 => format!("{} hours", minutes / 60),
+        _ => format!("{} hours {}", minutes / 60, length_words(minutes % 60)),
     }
 }

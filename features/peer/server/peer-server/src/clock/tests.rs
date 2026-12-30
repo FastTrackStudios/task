@@ -170,8 +170,13 @@ fn a_capture_snoozed_again_is_raised_again_on_its_new_day() {
         .expect("a new day");
     assert!(next > day("2026-12-14"));
     world.clock.set(MORNING + 86_400 * next.days_after(day("2026-12-14")));
-    assert_eq!(world.look().raised, 1, "a new day is a new reminder");
-    assert_eq!(world.reminders.list().len(), 2);
+    let done = world.look();
+    assert_eq!(
+        (done.raised, done.withdrawn),
+        (1, 1),
+        "a new day is a new reminder, and the old day's is taken back"
+    );
+    assert_eq!(world.reminders.list().len(), 1);
 }
 
 #[test]
@@ -281,13 +286,14 @@ fn a_meeting_moved_after_it_was_raised_is_reminded_once_at_the_new_time() {
     };
     world.events.execute(EventAction::Replace { event: moved }).expect("moved");
     world.clock.set(start - 480);
-    let done = world.look();
-    assert_eq!((done.raised, done.withdrawn), (0, 1));
-    assert!(world.reminders.list().is_empty(), "nothing at the old time");
+    // Nobody is shown it any more, and it stays written: a dismissal made
+    // meanwhile on a device that had not heard of the move has to land on it.
+    assert_eq!(world.look(), Tick::default());
 
     world.clock.set(start + 5 * 3600 - 600);
     assert_eq!(world.look().raised, 1);
-    assert_eq!(world.unseen(), ["Dentist"]);
+    world.clock.set(start + 5 * 3600 + 86_401);
+    assert_eq!(world.look().withdrawn, 2, "both go when they are long past");
 }
 
 #[test]
@@ -316,7 +322,7 @@ fn stopping_a_forgotten_timer_takes_its_reminder_back() {
 }
 
 #[test]
-fn a_to_do_placed_at_two_is_raised_ten_minutes_before_and_taken_back_when_it_is_done() {
+fn a_to_do_placed_at_two_is_raised_ten_minutes_before_and_forgotten_once_it_is_done() {
     let world = World::new();
     let start = MORNING + 5 * 3600;
     let mut todo = Todo::new("t1", "Call the bank", Instant(MORNING));
@@ -337,8 +343,13 @@ fn a_to_do_placed_at_two_is_raised_ten_minutes_before_and_taken_back_when_it_is_
             on: day("2026-12-14"),
         })
         .expect("completed");
+    assert_eq!(
+        world.look(),
+        Tick::default(),
+        "not shown any more, and written until it is long past"
+    );
+    world.clock.set(start + 86_401);
     assert_eq!(world.look().withdrawn, 1);
-    assert!(world.unseen().is_empty());
 }
 
 #[test]

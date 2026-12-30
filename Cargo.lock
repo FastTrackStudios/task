@@ -5421,28 +5421,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "reminder-view"
-version = "26.12.3"
-dependencies = [
- "capture",
- "capture-fake",
- "dioxus",
- "dioxus-ssr",
- "event",
- "event-fake",
- "kit",
- "lucide-dioxus",
- "people",
- "reminder",
- "reminder-fake",
- "time 26.12.3",
- "timer",
- "timer-fake",
- "todo",
- "todo-fake",
-]
-
-[[package]]
 name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

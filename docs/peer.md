@@ -10,10 +10,11 @@ sleep; the peer doesn't, so it is the one place that can:
   talks to each account, so two devices never fight over one ETag;
 - **raise reminders** by writing them into Task's documents (a "later" capture
   whose day has come, an event or a to-do placed in the calendar about to
-  start, a timer left running), and take back one nobody has seen when what it
-  is about moves, is deleted or is done. Nothing outside Task is notified: the
-  app draws the reminders, and works out the same ones itself when no peer
-  runs. All-day events are not reminded.
+  start, a timer left running), and take back one nobody has seen when its
+  capture is processed, its timer stops, or a day after its start: no screen
+  shows it from the moment what it is about moves, is deleted or is done.
+  Nothing outside Task is notified: the app works out the same reminders
+  itself when no peer runs. All-day events are not reminded.
 
 It is a peer, not a server in the old sense: it holds the same Loro documents
 every device holds, synced through a Drive node, and nothing is stored only

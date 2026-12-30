@@ -3,7 +3,7 @@
 //! [`tick`] is what the reminder clock does each time it looks: read the
 //! captures, the to-dos, the calendar about to start and the timer, ask
 //! `reminder::upkeep` what has to change in the reminders, and do it. What is
-//! due is raised, what moved, is gone or is done is taken back. It is safe to
+//! due is raised; what is done, or long past, is taken back. It is safe to
 //! run as often as you like and on two peers at once: a reminder is raised
 //! once (its id is made from what it is about) and one a person dismissed is
 //! not raised again. Nothing is sent outside Task.
@@ -41,8 +41,8 @@ impl Clock for SystemClock {
 pub struct Tick {
     /// Reminders written that weren't there.
     pub raised: usize,
-    /// Reminders nobody had seen, taken back because what they were about
-    /// moved, is gone, is done or is long past.
+    /// Reminders nobody had seen, taken back: their capture was processed or
+    /// put off, their timer stopped, or their meeting is long past.
     pub withdrawn: usize,
     /// Dismissed reminders forgotten.
     pub pruned: usize,
@@ -96,7 +96,7 @@ where
 
 /// Do one of the clock's actions, and count what came of it.
 fn carry_out(reminders: &impl Reminders, action: ReminderAction, done: &mut Tick) {
-    let before = reminders.list().len();
+    let before = matches!(action, ReminderAction::Prune { .. }).then(|| reminders.list().len());
     if let Err(why) = reminders.execute(action.clone()) {
         done.refused.push(why.to_string());
         return;
@@ -104,7 +104,7 @@ fn carry_out(reminders: &impl Reminders, action: ReminderAction, done: &mut Tick
     match action {
         ReminderAction::Raise { .. } => done.raised += 1,
         ReminderAction::Withdraw { .. } => done.withdrawn += 1,
-        ReminderAction::Prune { .. } => done.pruned += before.saturating_sub(reminders.list().len()),
+        ReminderAction::Prune { .. } => done.pruned += before.unwrap_or(0).saturating_sub(reminders.list().len()),
         // A person's, never the clock's.
         ReminderAction::Dismiss { .. } | ReminderAction::DismissShown { .. } => {}
     }
