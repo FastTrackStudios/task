@@ -2,6 +2,7 @@ use people::Creator;
 
 use alloc::{
     collections::BTreeSet,
+    format,
     string::{String, ToString},
     vec,
     vec::Vec,
