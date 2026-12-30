@@ -215,9 +215,9 @@ pub fn recent_days<'a>(log: &'a TimerLog, least: usize, now: Instant, zone: &Zon
     let mut entries: Vec<&Entry> = log.iter().collect();
     entries.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
     // Nothing before the day of the last entry asked for has to be looked at.
-    let from = entries
-        .get(least.saturating_sub(1))
-        .map_or(Instant(i64::MIN), |entry| midnight(local(entry.start, zone, zones).date, zone, zones));
+    let from = entries.get(least.saturating_sub(1)).map_or(Instant(i64::MIN), |entry| {
+        midnight(local(entry.start, zone, zones).date, zone, zones)
+    });
     let mut days: BTreeMap<Date, Vec<Piece>> = BTreeMap::new();
     let mut older = false;
     for entry in entries {

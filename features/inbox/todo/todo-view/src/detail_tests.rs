@@ -205,7 +205,10 @@ fn a_key_opens_its_line() {
 
 #[test]
 fn the_near_days_are_one_tap() {
-    let days: Vec<String> = day_choices(day(TODAY)).into_iter().map(|(words, day)| format!("{words} {day}")).collect();
+    let days: Vec<String> = day_choices(day(TODAY))
+        .into_iter()
+        .map(|(words, day)| format!("{words} {day}"))
+        .collect();
     assert_eq!(days, ["Today 2026-12-11", "Tomorrow 2026-12-12", "Next week 2026-12-14"]);
 }
 

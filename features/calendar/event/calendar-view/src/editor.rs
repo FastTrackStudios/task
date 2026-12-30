@@ -762,10 +762,10 @@ const COLORS: [(Color, &str, &str); 6] = [
 const HEADER: &str = "flex shrink-0 items-start gap-2 pb-2 pl-5 pr-3 pt-2 md:pt-[max(1.25rem,env(safe-area-inset-top,0px))]";
 
 /// The title: as big as a page's own on a phone.
-const TITLE: &str =
-    "max-h-40 min-w-0 flex-1 py-[7px] text-[24px] font-semibold leading-[30px] tracking-tight md:py-2 md:text-[22px] md:leading-7 md:tracking-[-0.01em]";
+const TITLE: &str = "max-h-40 min-w-0 flex-1 py-[7px] text-[24px] font-semibold leading-[30px] tracking-tight md:py-2 md:text-[22px] md:leading-7 md:tracking-[-0.01em]";
 
-const BODY: &str = "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:px-3";
+const BODY: &str =
+    "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:px-3";
 
 /// Rows that belong together: from a tablet up one surface, on a phone the
 /// sheet's own ground.
@@ -777,7 +777,8 @@ const FIELD: &str = "min-w-0 flex-1 self-stretch bg-transparent text-[17px] text
 /// A day or a time on a phone: its words, with the device's own field lying
 /// clear over them, so a tap on the words opens its picker. The words turn
 /// violet while it is open.
-const PICK: &str = "relative flex h-11 shrink-0 items-center justify-end px-2 tabular-nums active:opacity-60 max-md:focus-within:text-primary md:contents";
+const PICK: &str =
+    "relative flex h-11 shrink-0 items-center justify-end px-2 tabular-nums active:opacity-60 max-md:focus-within:text-primary md:contents";
 
 /// The device's own date or time field: clear on a phone (the mark that
 /// opens it in a browser as big as it), from a tablet up the value at the
@@ -1054,7 +1055,10 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
         })
     };
     let ask_remove = use_callback(move |()| {
-        let known = stored.peek().as_ref().map(|opened| (opened.scopes.clone(), opened.asks(&opened.scopes)));
+        let known = stored
+            .peek()
+            .as_ref()
+            .map(|opened| (opened.scopes.clone(), opened.asks(&opened.scopes)));
         let Some((scopes, asks)) = known else { return };
         if asks {
             asking.set(Some(Asked { deleting: true, scopes }));
@@ -1239,7 +1243,11 @@ fn Close(
     #[props(default)]
     leads: bool,
 ) -> Element {
-    let place = if leads { "max-md:-ml-[11px] max-md:-mr-[5px] md:order-1" } else { "" };
+    let place = if leads {
+        "max-md:-ml-[11px] max-md:-mr-[5px] md:order-1"
+    } else {
+        ""
+    };
     rsx! {
         button {
             r#type: "button",
@@ -1667,8 +1675,7 @@ fn question_words(deleting: bool, scopes: &[Scope]) -> &'static str {
 }
 
 /// An answer of the question, and its words with the hairline over them.
-const ANSWER: &str =
-    "flex w-full pl-5 text-left text-[17px] active:bg-foreground/5 md:border-t md:border-foreground/[0.08] md:pl-4 md:text-[16px] md:hover:bg-foreground/[0.04] md:active:bg-foreground/[0.06]";
+const ANSWER: &str = "flex w-full pl-5 text-left text-[17px] active:bg-foreground/5 md:border-t md:border-foreground/[0.08] md:pl-4 md:text-[16px] md:hover:bg-foreground/[0.04] md:active:bg-foreground/[0.06]";
 const ANSWER_WORDS: &str = "flex min-h-[54px] min-w-0 flex-1 items-center border-t border-foreground/7 pr-5 md:border-t-0 md:pr-4";
 
 /// Which meetings a save or a delete is for, over the foot of the sheet. A

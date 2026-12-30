@@ -77,13 +77,7 @@ pub const REPEATS: [&str; 6] = [
 ];
 
 /// The priorities offered, the most urgent first.
-const PRIORITIES: [Priority; 5] = [
-    Priority::Critical,
-    Priority::High,
-    Priority::Normal,
-    Priority::Low,
-    Priority::None,
-];
+const PRIORITIES: [Priority; 5] = [Priority::Critical, Priority::High, Priority::Normal, Priority::Low, Priority::None];
 
 /// Whether a save scheduled at `ticket` is still the latest typing.
 pub fn is_latest(ticket: u64, latest: u64) -> bool {
@@ -275,14 +269,20 @@ pub fn facts(list: &TodoList, log: &TimerLog, portfolio: &Portfolio, id: &TodoId
         .collect();
 
     let mut tags = BTreeSet::new();
-    let mut contexts: BTreeSet<String> = LOCATIONS.iter().chain(&["phone", "computer"]).map(|name| name.to_string()).collect();
+    let mut contexts: BTreeSet<String> = LOCATIONS
+        .iter()
+        .chain(&["phone", "computer"])
+        .map(|name| name.to_string())
+        .collect();
     let mut people: Vec<Person> = Vec::new();
     for known in list.iter() {
         tags.extend(known.tags.iter().cloned());
         contexts.extend(known.contexts.iter().map(|context| context_name(context)));
         // Once by name: that is all there is to tell them apart by on screen.
         if let Some(waiting) = &known.waiting
-            && !people.iter().any(|person| person.name().eq_ignore_ascii_case(waiting.person.name()))
+            && !people
+                .iter()
+                .any(|person| person.name().eq_ignore_ascii_case(waiting.person.name()))
         {
             people.push(waiting.person.clone());
         }
@@ -633,7 +633,13 @@ pub fn repeat_line(repeat: &Repeat) -> String {
         .by_day
         .iter()
         .filter(|day| day.ordinal != 0)
-        .map(|day| format!("{} {}", counted(day.ordinal.unsigned_abs(), day.ordinal < 0), weekday_short(day.weekday)))
+        .map(|day| {
+            format!(
+                "{} {}",
+                counted(day.ordinal.unsigned_abs(), day.ordinal < 0),
+                weekday_short(day.weekday)
+            )
+        })
         .collect();
     // "The 31st, or the last a shorter month has" is written as the days up to
     // it and the last of those: it reads as the one that was meant.
@@ -1150,7 +1156,11 @@ fn Words(services: TodoServices, id: TodoId, part: Part, stored: String, #[props
         Part::Title => TITLE_LOOK,
         Part::Notes => NOTES_LOOK,
     };
-    let tone = if finished { "text-muted-foreground line-through" } else { "text-foreground" };
+    let tone = if finished {
+        "text-muted-foreground line-through"
+    } else {
+        "text-foreground"
+    };
     let text = typed.borrow().text().to_string();
     rsx! {
         div {
@@ -1303,7 +1313,11 @@ fn Subtasks(
 #[component]
 fn SubtaskRow(row: Subtask, today: Date, on_tick: EventHandler<TodoId>, on_open: EventHandler<TodoId>) -> Element {
     let done = row.status.is_terminal();
-    let tone = if done { "text-muted-foreground line-through" } else { "text-foreground" };
+    let tone = if done {
+        "text-muted-foreground line-through"
+    } else {
+        "text-foreground"
+    };
     let due = row.due.map(|due| (day_words(due, today), due_pill(due, today, done).1));
     let label = if done {
         format!("Reopen {}", row.title)
@@ -2133,7 +2147,13 @@ fn RepeatChoices(
     let now = repeat.as_ref().and_then(Repeat::rule);
     let offered: Vec<(String, &'static str, bool)> = REPEATS
         .into_iter()
-        .map(|rule| (title_case(&repeat_words(rule)), rule, now.is_some() && Rule::parse(rule).ok() == now))
+        .map(|rule| {
+            (
+                title_case(&repeat_words(rule)),
+                rule,
+                now.is_some() && Rule::parse(rule).ok() == now,
+            )
+        })
         .collect();
     let custom = repeat.as_ref().filter(|_| offered.iter().all(|(_, _, on)| !on)).map(repeat_line);
     let anchors = repeat.clone().map(|repeat| {
