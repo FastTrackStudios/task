@@ -285,7 +285,7 @@ fn tomorrow_said_in_the_evening_is_the_next_day_where_the_person_is() {
     assert_eq!(evening.today(), day("2026-12-11"));
     let words = "Call Sam tomorrow".to_string();
     execute(&services, &evening, Command::AddTodo { words }).expect("added");
-    let Reply::Todos { todos } = run(&services, Command::Todos { all: false }) else {
+    let Reply::Todos { todos, .. } = run(&services, Command::Todos(TodoQuery::default())) else {
         panic!("to-dos")
     };
     assert_eq!(todos[0].due.as_deref(), Some("2026-12-12"));
@@ -327,7 +327,7 @@ fn today_and_events_show_a_meeting_since_october_at_its_own_hour_in_december() {
     };
     let mut meeting = Event::new("choir", "Choir", when);
     meeting.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
-    services.events.execute(EventAction::Add { event: meeting }).expect("added");
+    services.events.execute(event::EventAction::Add { event: meeting }).expect("added");
 
     let env = in_new_york("2026-12-16T15:00:00Z");
     let Reply::Today { events: today, .. } = execute(&services, &env, Command::Today).expect("today") else {
@@ -348,11 +348,12 @@ fn today_and_events_show_a_meeting_since_october_at_its_own_hour_in_december() {
 #[test]
 fn an_event_added_here_is_stored_in_the_persons_zone_by_name() {
     let services = in_memory();
-    let command = Command::AddEvent {
+    let command = Command::AddEvent(NewEvent {
         title: "Band practice".into(),
         start: "2026-12-14T19:00:00-05:00".into(),
         end: "2026-12-14T21:00:00-05:00".into(),
-    };
+        ..NewEvent::default()
+    });
     let id = id_of(execute(&services, &in_new_york("2026-12-11T15:00:00Z"), command).expect("added"));
     let event = services.events.get(event::EventId(id)).expect("it is there");
     let When::Timed { start, .. } = &event.when else {
