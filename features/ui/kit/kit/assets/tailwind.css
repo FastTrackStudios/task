@@ -16,12 +16,59 @@
 @source "../../../shell/shell/src/**/*.rs";
 @source "../../../../../apps/task/src/**/*.rs";
 
+/* `dark:` follows the palette that is on (task-theme.css), not the system. */
+@custom-variant dark {
+    &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
+    @media (prefers-color-scheme: dark) {
+        &:where([data-theme="system"], [data-theme="system"] *) { @slot; }
+    }
+}
+
 @theme {
     --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* The violet as small words and numbers on the ground, where the button's own
+ * is too dark to read (task-theme.css): `text-lilac`. */
+@theme inline {
+    --color-lilac: var(--lilac);
+}
+
+/* A phone's sheet comes up from the edge it stands on: `animate-sheet-in`. */
+@theme {
+    --animate-sheet-in: sheet-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+
+    @keyframes sheet-in {
+        from { transform: translateY(100%); }
+    }
+}
+
+/*
+ * What the frame's foot covers, for whatever sits at a page's own bottom edge
+ * (the end of a list, a button, a toast): `var(--bar)`, kept on the page's root
+ * so what is drawn outside the frame knows it too. On a phone that is the tabs
+ * (62px, and the home indicator's room as iOS's own bars leave it) and, while
+ * the running timer has its row there (`data-timer-row`), that row; from `md`
+ * up only the safe area. A page's own button there (`data-foot-button`) lifts
+ * the toasts over itself.
+ */
 @layer base {
-    html { color-scheme: dark; }
+    :root {
+        --bar-tabs: calc(62px + max(0px, env(safe-area-inset-bottom, 0px) - 12px));
+        --bar-timer: 52px;
+        --bar: var(--bar-tabs);
+        --toast-foot: var(--bar);
+    }
+    :root:has([data-timer-row]) { --bar: calc(var(--bar-tabs) + var(--bar-timer)); }
+    :root:has([data-foot-button]) { --toast-foot: calc(var(--bar) + 60px); }
+    @media (min-width: 768px) {
+        :root, :root:has([data-timer-row]) { --bar: env(safe-area-inset-bottom, 0px); }
+    }
+}
+
+@layer base {
+    /* What shows past the page: behind an overscroll, before the first frame. */
+    html, body { background-color: var(--background); }
 
     /* Thin, theme-tinted scrollbars: the default fat gutters fight the shell. */
     * {
@@ -35,4 +82,68 @@
         border-radius: 9999px;
     }
     *::-webkit-scrollbar-thumb:hover { background: var(--border); }
+}
+
+/*
+ * A finger's 44px for a control that looks smaller: the class only grows what
+ * can be hit, never what is drawn, and only where the pointer is a finger.
+ * Give two neighbours at least 8px between them, or their areas meet.
+ */
+@utility tap {
+    position: relative;
+    @media (pointer: coarse) {
+        &::after {
+            content: "";
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: max(100%, 44px);
+            height: max(100%, 44px);
+            transform: translate(-50%, -50%);
+        }
+    }
+}
+
+/*
+ * Rows under one another on a phone: a hairline between two of them, from
+ * where their text starts (`--line-from`, 16px in unless the list says
+ * otherwise) to the right edge. A border and not an extra element, so a field
+ * can be a row too. From `md` up a list draws its own.
+ */
+@utility hairlines {
+    @media (max-width: 767px) {
+        & > * + *, & + & {
+            border-top: 1px solid transparent;
+            border-image: linear-gradient(
+                to right,
+                transparent var(--line-from, 1rem),
+                color-mix(in srgb, var(--foreground) 7%, transparent) var(--line-from, 1rem)
+            ) 1;
+        }
+    }
+}
+
+@layer base {
+    /* A page, not a document: nothing scrolls sideways, a long press on a
+     * button selects nothing, a tap leaves no grey flash. */
+    html, body { overflow-x: clip; overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
+    button, [role="button"], nav { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    button { touch-action: manipulation; }
+    /* A sideways scroller keeps its swipe to itself. */
+    .overflow-x-auto, .overflow-x-scroll { overscroll-behavior-x: contain; }
+    /* Safari zooms the page into a field under 16px and stays there. A field
+     * bigger than that keeps its size, also when a desk's is small
+     * (`text-[17px] md:text-sm`). */
+    @media (max-width: 767px) {
+        input, select, textarea { font-size: 16px; }
+        :is(input, select, textarea):is(
+            [class^="text-xs"], [class*=" text-xs"],
+            [class^="text-sm"], [class*=" text-sm"],
+            [class^="text-[13px]"], [class*=" text-[13px]"],
+            [class^="text-[14px]"], [class*=" text-[14px]"],
+            [class^="text-[15px]"], [class*=" text-[15px]"]
+        ) {
+            font-size: 16px !important;
+        }
+    }
 }

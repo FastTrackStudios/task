@@ -1,0 +1,32 @@
+[package]
+name = "project-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The projects: how far each has come and what is next in it, and one project in full with its to-dos, its dates and its clock"
+
+[package.metadata.style]
+kind = "ui"
+
+[dependencies]
+kit.workspace = true
+time.workspace = true
+people.workspace = true
+project.workspace = true
+todo.workspace = true
+timer.workspace = true
+time-report.workspace = true
+event.workspace = true
+today.workspace = true
+capture-parser.workspace = true
+dioxus.workspace = true
+lucide-dioxus.workspace = true
+
+[dev-dependencies]
+link.workspace = true
+project-fake.workspace = true
+todo-fake.workspace = true
+timer-fake.workspace = true
+event-fake.workspace = true
+dioxus-ssr.workspace = true

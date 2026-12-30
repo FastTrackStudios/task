@@ -1,7 +1,11 @@
 //! Toasts: the line that says what just happened ("Filed", "Marked done"),
 //! with an **Undo** when the thing can be taken back. Where they sit is
-//! decided here: bottom-centre on a phone, clear of the tab bar;
-//! bottom-right on a desk.
+//! decided here: bottom-centre on a phone, above whatever stands at the
+//! page's foot (`--toast-foot`, see `tailwind.css`) and above the keyboard
+//! while it is up (`--kb`, which the shell's page script keeps); bottom-right
+//! on a desk.
+
+use std::rc::Rc;
 
 use dioxus::prelude::*;
 
@@ -13,13 +17,36 @@ pub const TOAST_SECONDS: u32 = 6;
 /// How many show at once; older ones drop off.
 pub const MAX_TOASTS: usize = 4;
 
+/// What a toast's Undo does. It is the toast's own: a `Callback` belongs to
+/// the screen that made it and is gone once that screen is left, while the
+/// toast is still there to be pressed. For the same reason, write to the
+/// services in it, never to a signal of the screen.
+#[derive(Clone)]
+pub struct Undo(Rc<dyn Fn()>);
+
+impl Undo {
+    pub fn new(back: impl Fn() + 'static) -> Undo {
+        Undo(Rc::new(back))
+    }
+
+    pub fn run(&self) {
+        (self.0)();
+    }
+}
+
+impl PartialEq for Undo {
+    fn eq(&self, other: &Undo) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// One toast.
 #[derive(Clone, PartialEq)]
 pub struct ToastItem {
     pub id: u64,
     pub title: String,
     pub detail: Option<String>,
-    pub undo: Option<Callback<()>>,
+    pub undo: Option<Undo>,
 }
 
 /// The toasts showing, and a way to raise one. Held in context by
@@ -32,7 +59,7 @@ pub struct Toasts {
 
 impl Toasts {
     /// Say something happened; with `undo`, offer to take it back.
-    pub fn show(&mut self, title: &str, detail: Option<&str>, undo: Option<Callback<()>>) {
+    pub fn show(&mut self, title: &str, detail: Option<&str>, undo: Option<Undo>) {
         let id = *self.next.peek();
         self.next.set(id + 1);
         let item = ToastItem {
@@ -79,7 +106,7 @@ pub fn ToastRegion(children: Element) -> Element {
         div {
             role: "region",
             aria_label: "Notifications",
-            class: "pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-[60] flex justify-center px-3 md:inset-x-auto md:bottom-10 md:right-4 md:justify-end md:px-0",
+            class: "pointer-events-none fixed inset-x-0 bottom-[calc(max(var(--kb,0px),_var(--toast-foot,0px))_+_0.5rem)] z-[60] flex justify-center px-3 md:inset-x-auto md:bottom-10 md:right-4 md:justify-end md:px-0",
             ol { class: "flex w-full max-w-sm flex-col gap-2",
                 for item in items.read().iter().cloned() {
                     ToastView { key: "{item.id}", item }
@@ -104,19 +131,19 @@ fn ToastView(item: ToastItem) -> Element {
     rsx! {
         li { class: "pointer-events-auto flex items-center gap-3 rounded-2xl bg-popover px-4 py-3 text-foreground shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)]",
             div { class: "flex min-w-0 flex-1 flex-col",
-                span { class: "truncate text-sm font-medium", "{item.title}" }
+                span { class: "truncate text-[15px] font-medium md:text-sm", "{item.title}" }
                 if let Some(detail) = item.detail.clone() {
-                    span { class: "truncate text-xs text-muted-foreground", "{detail}" }
+                    span { class: "truncate text-[13px] text-foreground/50 md:text-xs md:text-muted-foreground", "{detail}" }
                 }
             }
             if let Some(undo) = item.undo {
                 button {
                     r#type: "button",
                     "data-toast-action": "true",
-                    class: "shrink-0 rounded-lg px-2 py-1 text-sm font-semibold text-primary active:bg-foreground/10",
+                    class: "tap shrink-0 rounded-lg px-2 py-1 text-[15px] font-semibold text-lilac active:opacity-60 md:text-sm md:text-primary md:active:bg-foreground/10 md:active:opacity-100",
                     onclick: move |_| {
                         toasts.dismiss(id);
-                        undo.call(());
+                        undo.run();
                     },
                     "Undo"
                 }
@@ -136,6 +163,16 @@ mod tests {
             detail: None,
             undo: None,
         }
+    }
+
+    #[test]
+    fn an_undo_is_itself_and_runs() {
+        let ran = Rc::new(std::cell::Cell::new(0));
+        let counting = ran.clone();
+        let undo = Undo::new(move || counting.set(counting.get() + 1));
+        undo.clone().run();
+        assert_eq!(ran.get(), 1);
+        assert!(undo == undo.clone() && undo != Undo::new(|| ()));
     }
 
     #[test]

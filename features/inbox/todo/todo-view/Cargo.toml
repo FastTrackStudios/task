@@ -13,6 +13,7 @@ kind = "ui"
 kit.workspace = true
 time.workspace = true
 people.workspace = true
+link.workspace = true
 todo.workspace = true
 timer.workspace = true
 project.workspace = true

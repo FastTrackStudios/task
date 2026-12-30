@@ -1,14 +1,20 @@
-//! The to-do board, as plain values: what the Active and Relevant chips and
-//! the filter sheet hold back, which column a card is in and what dropping it
-//! on another does, what each key does, when a press becomes a drag, and how
-//! a row is read. No screen here, so every rule is a test.
+//! The to-do list and board, as plain values: what the chips, the search and
+//! the filter sheet hold back, in what order, which column a card is in, what
+//! each gesture on a to-do does ([`moves`]) and how it is taken back, when a
+//! press becomes a drag, and how a row is read. No screen here, so every rule
+//! is a test.
 //!
 //! Ported from old Task's `task_board.rs`, `task_proto::relevance` (the gates
 //! of `@home`, `@evening`), `tasks.rs`' filter facets, `kanban.rs` and the
 //! board's key model in `tasks_app.rs`.
+//!
+//! Decided against: showing one next action per project and folding the rest
+//! away. Old Task had given it up too, because work out of sight is work
+//! forgotten; a long project folds under its own heading instead.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{cmp::Reverse, collections::BTreeSet};
 
+use people::Person;
 use project::ProjectId;
 use time::{Date, Duration, Weekday};
 use timer::{For, TimerLog};
@@ -63,10 +69,115 @@ pub fn is_relevant(todo: &Todo, moving: bool, today: Date, here: &Here) -> bool 
 
 // ── Filters ─────────────────────────────────────────────────────────
 
-/// What the header chips and the filter sheet say. The chips and the
-/// location live per device (`Device`); the picks are this visit's.
+/// What order the to-dos of a section are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    /// The oldest date first, then what matters most.
+    #[default]
+    Date,
+    Priority,
+    Title,
+    /// The newest first.
+    Added,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 4] = [Sort::Date, Sort::Priority, Sort::Title, Sort::Added];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Date => "Due date",
+            Sort::Priority => "Priority",
+            Sort::Title => "Title",
+            Sort::Added => "Newest",
+        }
+    }
+
+    /// How a device remembers it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Sort::Date => "date",
+            Sort::Priority => "priority",
+            Sort::Title => "title",
+            Sort::Added => "added",
+        }
+    }
+
+    /// The order a device remembered, by due date for a word it doesn't know.
+    pub fn from_word(word: &str) -> Sort {
+        Sort::ALL.into_iter().find(|sort| sort.word() == word).unwrap_or_default()
+    }
+
+    /// Put a section, already by due date, in this order. Equal ones keep
+    /// the order they had.
+    pub fn arrange(self, todos: &mut [&Todo]) {
+        match self {
+            Sort::Date => {}
+            Sort::Priority => todos.sort_by_key(|todo| todo.priority.rank()),
+            Sort::Title => todos.sort_by_key(|todo| todo.title.to_lowercase()),
+            Sort::Added => todos.sort_by_key(|todo| Reverse(todo.created)),
+        }
+    }
+}
+
+/// Which to-dos the list is about: the words under a phone's title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    /// All there is to do, by when.
+    #[default]
+    Active,
+    /// What someone else has to answer first.
+    Waiting,
+    /// What says no day at all.
+    Someday,
+    /// What is finished.
+    Done,
+}
+
+impl View {
+    pub const ALL: [View; 4] = [View::Active, View::Waiting, View::Someday, View::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Active => "Active",
+            View::Waiting => "Waiting",
+            View::Someday => "Someday",
+            View::Done => "Done",
+        }
+    }
+
+    /// How a device remembers it.
+    pub fn word(self) -> &'static str {
+        match self {
+            View::Active => "active",
+            View::Waiting => "waiting",
+            View::Someday => "someday",
+            View::Done => "done",
+        }
+    }
+
+    /// The one a device remembered, Active for a word it doesn't know.
+    pub fn from_word(word: &str) -> View {
+        View::ALL.into_iter().find(|view| view.word() == word).unwrap_or_default()
+    }
+
+    /// What it says with nothing in it.
+    pub fn nothing(self) -> &'static str {
+        match self {
+            View::Active => "Nothing to do right now",
+            View::Waiting => "Waiting for nobody",
+            View::Someday => "Nothing left for someday",
+            View::Done => "Nothing done yet",
+        }
+    }
+}
+
+/// What the header chips and the filter sheet say. All of it is kept per
+/// device (`remember`), so the list is as it was left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filters {
+    /// Which to-dos it is about. The board has a column for each instead.
+    pub view: View,
     /// Hide what is finished.
     pub active: bool,
     /// Hide what doesn't fit where I am.
@@ -74,21 +185,55 @@ pub struct Filters {
     pub location: String,
     /// The filter sheet's picks, as `ctx:@home`, `proj:<id>`, `pri:high`.
     pub picks: BTreeSet<String>,
+    /// The words typed in the search field.
+    pub search: String,
+    pub sort: Sort,
 }
 
 impl Default for Filters {
     fn default() -> Filters {
         Filters {
+            view: View::default(),
             active: true,
             relevant: true,
             location: String::new(),
             picks: BTreeSet::new(),
+            search: String::new(),
+            sort: Sort::default(),
         }
     }
 }
 
+impl Filters {
+    /// How many filters narrow the list: the picks, and the search as one.
+    pub fn on(&self) -> usize {
+        self.picks.len() + usize::from(!self.search.trim().is_empty())
+    }
+
+    /// The same with no picks and no search, about the same to-dos: what
+    /// Clear does.
+    pub fn cleared(&self) -> Filters {
+        Filters {
+            picks: BTreeSet::new(),
+            search: String::new(),
+            ..self.clone()
+        }
+    }
+
+    /// The same with one pick made, or taken back.
+    pub fn with_pick(&self, key: &str, on: bool) -> Filters {
+        let mut next = self.clone();
+        if on {
+            next.picks.insert(key.to_string());
+        } else {
+            next.picks.remove(key);
+        }
+        next
+    }
+}
+
 /// The sheet's sections, in order: key prefix and title.
-pub const FACET_KINDS: [(&str, &str); 3] = [("ctx:", "Context"), ("proj:", "Project"), ("pri:", "Priority")];
+pub const FACET_KINDS: [(&str, &str); 4] = [("proj:", "Project"), ("tag:", "Tag"), ("ctx:", "Context"), ("pri:", "Priority")];
 
 /// The sheet's keys a to-do carries.
 pub fn facet_keys(todo: &Todo) -> Vec<String> {
@@ -97,11 +242,53 @@ pub fn facet_keys(todo: &Todo) -> Vec<String> {
         .iter()
         .map(|context| format!("ctx:@{}", context_name(context)))
         .collect();
+    keys.extend(todo.tags.iter().map(|tag| format!("tag:{tag}")));
     if let Some(project) = &todo.project {
         keys.push(format!("proj:{}", project.0));
     }
     keys.push(format!("pri:{}", priority_word(todo.priority)));
     keys
+}
+
+/// How a pick reads: a project by its name, `@home`, `#bills`, "High".
+pub fn pick_label(key: &str, names: &[(ProjectId, String)]) -> String {
+    if let Some(id) = key.strip_prefix("proj:") {
+        name_in(names, id).unwrap_or("A project that is gone").to_string()
+    } else if let Some(tag) = key.strip_prefix("tag:") {
+        format!("#{tag}")
+    } else if let Some(priority) = key.strip_prefix("pri:") {
+        title_case(priority)
+    } else {
+        key.strip_prefix("ctx:").unwrap_or(key).to_string()
+    }
+}
+
+fn name_in<'a>(names: &'a [(ProjectId, String)], id: &str) -> Option<&'a str> {
+    names.iter().find(|(known, _)| known.0 == id).map(|(_, name)| name.as_str())
+}
+
+/// Whether every word typed is somewhere in the to-do: its title and notes,
+/// its project, `#tag`, `@context`, or who it waits on.
+pub fn has_words(todo: &Todo, project: Option<&str>, search: &str) -> bool {
+    let typed = search.to_lowercase();
+    if typed.trim().is_empty() {
+        return true;
+    }
+    let mut text = format!("{}\n{}\n{}", todo.title, todo.notes, project.unwrap_or_default());
+    for tag in &todo.tags {
+        text.push_str(" #");
+        text.push_str(tag);
+    }
+    for context in &todo.contexts {
+        text.push_str(" @");
+        text.push_str(&context_name(context));
+    }
+    if let Some(waiting) = &todo.waiting {
+        text.push(' ');
+        text.push_str(waiting.person.name());
+    }
+    let text = text.to_lowercase();
+    typed.split_whitespace().all(|word| text.contains(word))
 }
 
 /// Whether a to-do passes the sheet's picks: within a section any pick
@@ -116,34 +303,29 @@ pub fn passes_picks(keys: &[String], picked: &BTreeSet<String>) -> bool {
 /// A facet section: its title and `(key, label)` entries.
 pub type Facet = (&'static str, Vec<(String, String)>);
 
-/// What the sheet offers, from the to-dos on the board before its picks
-/// narrow them.
+/// What the sheet offers, from the to-dos there are before its picks narrow
+/// them: by name, and the priorities from the most urgent down.
 pub fn facets_of(todos: &[&Todo], names: &[(ProjectId, String)]) -> Vec<Facet> {
-    let mut by_kind: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
-    for todo in todos {
-        for key in facet_keys(todo) {
-            let Some((kind, _)) = FACET_KINDS.iter().find(|(prefix, _)| key.starts_with(prefix)) else {
-                continue;
-            };
-            let rest = &key[kind.len()..];
-            let label = match *kind {
-                "proj:" => names
-                    .iter()
-                    .find(|(id, _)| id.0 == rest)
-                    .map_or_else(|| rest.to_string(), |(_, name)| name.clone()),
-                "pri:" => title_case(rest),
-                _ => rest.to_string(),
-            };
-            by_kind.entry(kind).or_default().insert(key.clone(), label);
-        }
-    }
+    let keys: BTreeSet<String> = todos.iter().flat_map(|todo| facet_keys(todo)).collect();
     FACET_KINDS
         .iter()
-        .filter_map(|(kind, title)| by_kind.remove(kind).map(|entries| (*title, entries.into_iter().collect())))
+        .filter_map(|(kind, title)| {
+            let mut entries: Vec<(String, String)> = keys
+                .iter()
+                .filter(|key| key.starts_with(kind))
+                .map(|key| (key.clone(), pick_label(key, names)))
+                .collect();
+            entries.sort_by_key(|(key, label)| {
+                let rank = key.strip_prefix("pri:").and_then(Priority::parse).map_or(0, Priority::rank);
+                (rank, label.to_lowercase())
+            });
+            (!entries.is_empty()).then_some((*title, entries))
+        })
         .collect()
 }
 
-fn title_case(word: &str) -> String {
+/// `high` as "High".
+pub fn title_case(word: &str) -> String {
     let mut letters = word.chars();
     letters
         .next()
@@ -171,17 +353,21 @@ impl Held {
         }
     }
 
-    /// The foot of the list: "2 to-dos wait for @errands, @home."
+    /// The foot of the list: "2 to-dos wait for @errands, @home". At most
+    /// three places are named, so it stays one line.
     pub fn phrase(&self) -> Option<String> {
         if self.elsewhere == 0 {
             return None;
         }
         let what = if self.elsewhere == 1 { "to-do waits" } else { "to-dos wait" };
-        let places = self.waiting_for.join(", ");
+        let mut places = self.waiting_for.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        if self.waiting_for.len() > 3 {
+            places.push_str(&format!(" and {} more", self.waiting_for.len() - 3));
+        }
         Some(if places.is_empty() {
-            format!("{} {what}.", self.elsewhere)
+            format!("{} {what}", self.elsewhere)
         } else {
-            format!("{} {what} for {places}.", self.elsewhere)
+            format!("{} {what} for {places}", self.elsewhere)
         })
     }
 }
@@ -206,22 +392,39 @@ pub struct Visible<'a> {
     pub held: Held,
 }
 
-/// Apply the chips and the picks to the list.
-pub fn filter<'a>(todos: &'a TodoList, timers: &TimerLog, filters: &Filters, today: Date, here: &Here) -> Visible<'a> {
+/// Apply the view, the chips, the picks and the search to the list. What is
+/// searched for is found wherever I am: a search looks past Relevant, and so
+/// does every view but Active, which alone is about what to do now.
+pub fn filter<'a>(
+    todos: &'a TodoList,
+    timers: &TimerLog,
+    names: &[(ProjectId, String)],
+    filters: &Filters,
+    today: Date,
+    here: &Here,
+) -> Visible<'a> {
     let mut held = Held::default();
     let mut waiting_for = BTreeSet::new();
     let mut shown = Vec::new();
     let mut triage = Vec::new();
+    let here_and_now = filters.relevant && filters.view == View::Active && filters.search.trim().is_empty();
     for todo in todos.iter() {
-        if filters.active && !todo.is_open() {
-            held.done += 1;
+        let project = todo.project.as_ref().and_then(|id| name_in(names, &id.0));
+        if !passes_picks(&facet_keys(todo), &filters.picks) || !has_words(todo, project, &filters.search) {
             continue;
         }
-        if !passes_picks(&facet_keys(todo), &filters.picks) {
+        let looks_at = match filters.view {
+            View::Active => !filters.active || todo.is_open(),
+            View::Waiting => todo.status == Status::Waiting,
+            View::Someday => todo.is_open() && todo.status != Status::Waiting,
+            View::Done => !todo.is_open(),
+        };
+        if !looks_at {
+            held.done += usize::from(filters.view == View::Active);
             continue;
         }
         let moving = timers.in_progress(&For::Todo(todo.id.0.clone()));
-        if filters.relevant && todo.is_open() && !is_relevant(todo, moving, today, here) {
+        if here_and_now && todo.is_open() && !is_relevant(todo, moving, today, here) {
             held.elsewhere += 1;
             waiting_for.extend(todo.contexts.iter().map(|context| format!("@{}", context_name(context))));
             continue;
@@ -235,6 +438,23 @@ pub fn filter<'a>(todos: &'a TodoList, timers: &TimerLog, filters: &Filters, tod
     triage.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
     held.waiting_for = waiting_for.into_iter().collect();
     Visible { shown, triage, held }
+}
+
+/// Where a to-do just added is to be found, for the line that says it was:
+/// the section it is in, or what holds it back.
+pub fn landing(todo: &Todo, names: &[(ProjectId, String)], filters: &Filters, today: Date, here: &Here) -> String {
+    let project = todo.project.as_ref().and_then(|id| name_in(names, &id.0));
+    if !passes_picks(&facet_keys(todo), &filters.picks) || !has_words(todo, project, &filters.search) {
+        return "Hidden by the filter".to_string();
+    }
+    if filters.relevant && filters.search.trim().is_empty() && !is_relevant(todo, false, today, here) {
+        let places: Vec<String> = todo.contexts.iter().map(|context| format!("@{}", context_name(context))).collect();
+        return format!("Waits for {}", places.join(", "));
+    }
+    if is_unfiled(todo) {
+        return "Unsorted".to_string();
+    }
+    today::classify(todo, false, today).label().to_string()
 }
 
 // ── The board's columns ─────────────────────────────────────────────
@@ -293,7 +513,7 @@ pub fn column_of(todo: &Todo, moving: bool) -> Column {
     }
 }
 
-/// What dropping a card on a column does.
+/// One thing a gesture does. What it asks for is an [`Act`].
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::large_enum_variant, reason = "short-lived values, built and consumed in one gesture")]
 pub enum Move {
@@ -305,7 +525,7 @@ pub enum Move {
     Stop,
     /// Nothing to do: already there.
     Stay,
-    /// Waiting needs a person: open the to-do to say who.
+    /// Waiting needs a person: ask who.
     NeedsPerson,
 }
 
@@ -340,19 +560,6 @@ pub fn drop_on(todo: &Todo, from: Column, to: Column, today: Date) -> Vec<Move> 
     }
 }
 
-/// The board: each column with its to-dos, in the list's own order.
-pub fn columns<'a>(visible: &[&'a Todo], timers: &TimerLog) -> Vec<(Column, Vec<&'a Todo>)> {
-    let mut out: Vec<(Column, Vec<&Todo>)> = COLUMNS.iter().map(|column| (*column, Vec::new())).collect();
-    for todo in visible {
-        let moving = timers.in_progress(&For::Todo(todo.id.0.clone()));
-        let column = column_of(todo, moving);
-        if let Some((_, cards)) = out.iter_mut().find(|(have, _)| *have == column) {
-            cards.push(*todo);
-        }
-    }
-    out
-}
-
 // ── Gestures ────────────────────────────────────────────────────────
 
 /// How far (CSS px) a press travels before it becomes a drag.
@@ -382,78 +589,107 @@ impl Press {
     }
 }
 
-/// What a key does on the focused row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
+/// What a gesture on one to-do asks for: a tap, a key, a pick in its menu or
+/// a card let go over a column. [`moves`] says what that does to this one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
     /// Complete, or reopen.
     Toggle,
     /// Start, or stop, the clock on it.
     Track,
     Open,
-    DueToday,
-    DueTomorrow,
+    Due(Option<Date>),
     Priority(Priority),
-    /// Shift+arrow on a card: to the next (`1`) or previous (`-1`) column.
-    Column(i8),
-    Help,
+    Project(Option<ProjectId>),
+    /// Won't do.
+    Cancel,
+    Delete,
+    /// To the next (`1`) or previous (`-1`) column.
+    Step(i8),
+    To(Column),
+    WaitOn(Person),
 }
 
-/// What `key` means: `x` complete or reopen, `s` start or stop the clock,
-/// `e` open, `t` due today, `T` tomorrow, `1`-`4` priority (critical, high,
-/// normal, low), Shift+arrows move a card, `?` help.
-pub fn key_for(key: &str, shift: bool) -> Option<Key> {
+/// What `act` does to `todo` on `today`. One that ends, goes or waits takes
+/// its running clock with it, because nobody is working on it any more; and
+/// one that is finished opens before it can end the other way, or wait.
+/// Opening it in full changes nothing, so it has no moves.
+pub fn moves(act: &Act, todo: &Todo, moving: bool, today: Date) -> Vec<Move> {
+    let id = todo.id.clone();
+    let from = column_of(todo, moving);
+    let mut out = match act {
+        Act::Toggle => vec![Move::Todo(todo::click(todo, today))],
+        Act::Track if moving => vec![Move::Stop],
+        Act::Track => drop_on(todo, from, Column::InProgress, today),
+        Act::Open => Vec::new(),
+        Act::Due(due) => vec![Move::Todo(TodoAction::SetDue { id, due: *due })],
+        Act::Priority(priority) => vec![Move::Todo(TodoAction::SetPriority { id, priority: *priority })],
+        Act::Project(project) => vec![Move::Todo(TodoAction::SetProject {
+            id,
+            project: project.clone(),
+        })],
+        Act::Cancel => drop_on(todo, from, Column::Cancelled, today),
+        Act::Delete => vec![Move::Todo(TodoAction::Delete { id })],
+        Act::Step(by) => from.step(*by).map_or_else(Vec::new, |to| drop_on(todo, from, to, today)),
+        Act::To(to) => drop_on(todo, from, *to, today),
+        Act::WaitOn(person) => vec![Move::Todo(TodoAction::WaitOn {
+            id,
+            person: person.clone(),
+            asked_on: today,
+        })],
+    };
+    let ends = |step: &Move| {
+        matches!(
+            step,
+            Move::Todo(TodoAction::Complete { .. } | TodoAction::Cancel { .. } | TodoAction::WaitOn { .. })
+        )
+    };
+    let goes = |step: &Move| matches!(step, Move::Todo(TodoAction::Delete { .. }));
+    if !todo.is_open() && out.iter().any(ends) {
+        out.insert(0, Move::Todo(TodoAction::Reopen { id: todo.id.clone() }));
+    }
+    if moving && !out.contains(&Move::Stop) && out.iter().any(|step| ends(step) || goes(step)) {
+        out.insert(0, Move::Stop);
+    }
+    out
+}
+
+/// Whether a change from `before` to `after` left the clock running on a
+/// to-do nobody works on any more: a subtask that was finished, or went, with
+/// its parent. A clock on a to-do this device had not heard of is left alone.
+pub fn left_running(before: &TodoList, after: &TodoList, log: &TimerLog) -> bool {
+    let Some(For::Todo(id)) = log.running().map(|entry| entry.on) else {
+        return false;
+    };
+    let id = TodoId(id);
+    let is_work = |list: &TodoList| list.get(&id).is_some_and(|todo| todo.is_open() && todo.status != Status::Waiting);
+    is_work(before) && !is_work(after)
+}
+
+/// What `key` asks for on the focused to-do: `x` complete or reopen, `s`
+/// start or stop the clock, `e` open, `t` due today, `T` tomorrow, `1`-`4`
+/// priority (critical, high, normal, low), Shift+arrows move a card. The
+/// keys that are about the page (`j`, `k`, `n`, `?`) are `keys`'.
+pub fn key_for(key: &str, shift: bool, today: Date) -> Option<Act> {
     Some(match (key, shift) {
-        ("x", _) => Key::Toggle,
-        ("s", _) => Key::Track,
-        ("e", _) => Key::Open,
-        ("t", _) => Key::DueToday,
-        ("T", _) => Key::DueTomorrow,
-        ("1", _) => Key::Priority(Priority::Critical),
-        ("2", _) => Key::Priority(Priority::High),
-        ("3", _) => Key::Priority(Priority::Normal),
-        ("4", _) => Key::Priority(Priority::Low),
-        ("ArrowLeft", true) => Key::Column(-1),
-        ("ArrowRight", true) => Key::Column(1),
-        ("?", _) => Key::Help,
+        ("x", _) => Act::Toggle,
+        ("s", _) => Act::Track,
+        ("e", _) => Act::Open,
+        ("t", _) => Act::Due(Some(today)),
+        ("T", _) => Act::Due(today.plus_days(1)),
+        ("1", _) => Act::Priority(Priority::Critical),
+        ("2", _) => Act::Priority(Priority::High),
+        ("3", _) => Act::Priority(Priority::Normal),
+        ("4", _) => Act::Priority(Priority::Low),
+        ("ArrowLeft", true) => Act::Step(-1),
+        ("ArrowRight", true) => Act::Step(1),
         _ => return None,
     })
 }
 
-/// A write a key causes on a to-do.
-#[derive(Debug, Clone, PartialEq)]
-#[expect(clippy::large_enum_variant, reason = "short-lived values, built and consumed in one gesture")]
-pub enum Keyed {
-    Todo(TodoAction),
-    Track,
-    Open,
-    Help,
-    Moves(Vec<Move>),
-}
-
-/// What `key` does to `todo` on `today`.
-pub fn apply_key(key: Key, todo: &Todo, moving: bool, today: Date) -> Keyed {
-    match key {
-        Key::Toggle => Keyed::Todo(todo::click(todo, today)),
-        Key::Track => Keyed::Track,
-        Key::Open => Keyed::Open,
-        Key::Help => Keyed::Help,
-        Key::DueToday => Keyed::Todo(TodoAction::SetDue {
-            id: todo.id.clone(),
-            due: Some(today),
-        }),
-        Key::DueTomorrow => Keyed::Todo(TodoAction::SetDue {
-            id: todo.id.clone(),
-            due: today.plus_days(1),
-        }),
-        Key::Priority(priority) => Keyed::Todo(TodoAction::SetPriority {
-            id: todo.id.clone(),
-            priority,
-        }),
-        Key::Column(by) => {
-            let from = column_of(todo, moving);
-            Keyed::Moves(from.step(by).map_or_else(Vec::new, |to| drop_on(todo, from, to, today)))
-        }
-    }
+/// "Next week": the Monday after today.
+pub fn next_monday(today: Date) -> Option<Date> {
+    today.plus_days(7 - i64::from(today.weekday().number()))
 }
 
 /// What a finished action says in its toast, or nothing for one that is not
@@ -499,13 +735,15 @@ pub fn due_pill(due: Date, today: Date, done: bool) -> (String, &'static str) {
         _ => kit::format::date_short(due),
     };
     let tone = if done {
-        "bg-muted text-muted-foreground"
+        "text-muted-foreground md:bg-muted"
     } else if days < 0 {
-        "bg-rose-500/15 text-rose-400"
+        "text-rose-400 md:bg-rose-500/15"
     } else if days == 0 {
-        "bg-amber-500/15 text-amber-400"
+        "text-foreground/70 md:bg-amber-500/15 md:text-amber-400"
+    } else if days <= 6 {
+        "text-foreground/70 md:bg-sky-500/15 md:text-sky-400"
     } else {
-        "bg-muted text-muted-foreground"
+        "text-muted-foreground md:bg-muted"
     };
     (label, tone)
 }
@@ -542,6 +780,43 @@ pub fn weekday_word(date: Date) -> &'static str {
         Weekday::Friday => "Friday",
         Weekday::Saturday => "Saturday",
         Weekday::Sunday => "Sunday",
+    }
+}
+
+/// How a repeat rule reads: "every day", "every 2 weeks", "every Mon". A
+/// rule with more to it than that is "repeats".
+pub fn repeat_words(rule: &str) -> String {
+    let part = |name: &str| {
+        rule.split(';')
+            .find_map(|piece| piece.split_once('=').filter(|(key, _)| *key == name).map(|(_, value)| value))
+    };
+    let every: u32 = part("INTERVAL").and_then(|count| count.parse().ok()).unwrap_or(1);
+    let days: Option<Vec<&str>> = part("BYDAY").map(|codes| {
+        codes
+            .split(',')
+            .filter_map(Weekday::from_code)
+            .map(kit::format::weekday_short)
+            .collect()
+    });
+    if let Some(days) = days.filter(|days| !days.is_empty()) {
+        return match (every, days.as_slice()) {
+            (1, ["Mon", "Tue", "Wed", "Thu", "Fri"]) => "every weekday".to_string(),
+            (1, days) => format!("every {}", days.join(", ")),
+            (2, days) => format!("every other {}", days.join(", ")),
+            (every, days) => format!("every {every} weeks on {}", days.join(", ")),
+        };
+    }
+    let unit = match part("FREQ") {
+        Some("DAILY") => "day",
+        Some("WEEKLY") => "week",
+        Some("MONTHLY") => "month",
+        Some("YEARLY") => "year",
+        _ => return "repeats".to_string(),
+    };
+    if every == 1 {
+        format!("every {unit}")
+    } else {
+        format!("every {every} {unit}s")
     }
 }
 
@@ -588,6 +863,7 @@ mod tests {
         let kept = filter(
             &todos,
             &TimerLog::new(),
+            &[],
             &Filters {
                 relevant: false,
                 ..Filters::default()
@@ -600,6 +876,7 @@ mod tests {
         let all = filter(
             &todos,
             &TimerLog::new(),
+            &[],
             &Filters {
                 active: false,
                 relevant: false,
@@ -620,12 +897,12 @@ mod tests {
         let mut late = todo("3", "mix");
         late.due = Some(day(TODAY));
         let todos = list([home, errand, late]);
-        let seen = filter(&todos, &TimerLog::new(), &Filters::default(), day(TODAY), &here("studio", 600));
+        let seen = filter(&todos, &TimerLog::new(), &[], &Filters::default(), day(TODAY), &here("studio", 600));
         assert_eq!(seen.shown.len(), 1);
         assert_eq!(seen.held.waiting_for, ["@errands", "@home"]);
         assert_eq!(seen.held.note().as_deref(), Some("2 for later or elsewhere"));
-        assert_eq!(seen.held.phrase().as_deref(), Some("2 to-dos wait for @errands, @home."));
-        let at_home = filter(&todos, &TimerLog::new(), &Filters::default(), day(TODAY), &here("home", 600));
+        assert_eq!(seen.held.phrase().as_deref(), Some("2 to-dos wait for @errands, @home"));
+        let at_home = filter(&todos, &TimerLog::new(), &[], &Filters::default(), day(TODAY), &here("home", 600));
         assert!(at_home.shown.iter().any(|todo| todo.id.0 == "1"), "being at home opens @home");
     }
 
@@ -661,7 +938,7 @@ mod tests {
         let mut filed = todo("3", "filed");
         filed.project = Some(ProjectId("house".into()));
         let todos = list([loose, dated, filed]);
-        let seen = filter(&todos, &TimerLog::new(), &Filters::default(), day(TODAY), &here("", 600));
+        let seen = filter(&todos, &TimerLog::new(), &[], &Filters::default(), day(TODAY), &here("", 600));
         assert_eq!(seen.triage.iter().map(|todo| todo.id.0.as_str()).collect::<Vec<_>>(), ["1"]);
         assert_eq!(seen.shown.len(), 2);
     }
@@ -729,47 +1006,230 @@ mod tests {
     fn every_key_on_a_row_means_one_thing() {
         let today = day(TODAY);
         let item = todo("t", "Mix");
-        let key = |key: &str, shift| key_for(key, shift).map(|key| apply_key(key, &item, false, today));
+        let id = || item.id.clone();
+        let key = |key: &str, shift| key_for(key, shift, today).map(|act| moves(&act, &item, false, today));
         assert_eq!(
             key("x", false),
-            Some(Keyed::Todo(TodoAction::Complete {
-                id: item.id.clone(),
-                on: today
-            }))
+            Some(vec![Move::Todo(TodoAction::Complete { id: id(), on: today })])
         );
         assert_eq!(
             key("t", false),
-            Some(Keyed::Todo(TodoAction::SetDue {
-                id: item.id.clone(),
+            Some(vec![Move::Todo(TodoAction::SetDue {
+                id: id(),
                 due: Some(today)
-            }))
+            })])
         );
         assert_eq!(
-            key("T", false),
-            Some(Keyed::Todo(TodoAction::SetDue {
-                id: item.id.clone(),
+            key("T", true),
+            Some(vec![Move::Todo(TodoAction::SetDue {
+                id: id(),
                 due: Some(day("2026-12-12"))
-            }))
+            })])
         );
         assert_eq!(
             key("2", false),
-            Some(Keyed::Todo(TodoAction::SetPriority {
-                id: item.id.clone(),
+            Some(vec![Move::Todo(TodoAction::SetPriority {
+                id: id(),
                 priority: Priority::High
-            }))
+            })])
         );
-        assert_eq!(key("s", false), Some(Keyed::Track));
-        assert_eq!(key("e", false), Some(Keyed::Open));
-        assert_eq!(key("?", false), Some(Keyed::Help));
-        assert_eq!(key("ArrowRight", true), Some(Keyed::Moves(vec![Move::Start(item.id.clone())])));
+        assert_eq!(key("s", false), Some(vec![Move::Start(id())]));
+        assert_eq!(key_for("e", false, today), Some(Act::Open));
+        assert_eq!(key("ArrowRight", true), Some(vec![Move::Start(id())]));
         assert_eq!(key("ArrowRight", false), None, "an arrow alone moves focus, not the card");
         assert_eq!(key("z", false), None);
         let mut done = item.clone();
         done.status = Status::Done;
         assert_eq!(
-            apply_key(Key::Toggle, &done, false, today),
-            Keyed::Todo(TodoAction::Reopen { id: done.id.clone() })
+            moves(&Act::Toggle, &done, false, today),
+            [Move::Todo(TodoAction::Reopen { id: id() })]
         );
+    }
+
+    #[test]
+    fn what_ends_a_to_do_stops_its_clock_first() {
+        let today = day(TODAY);
+        let item = todo("t", "Mix");
+        let complete = Move::Todo(TodoAction::Complete {
+            id: item.id.clone(),
+            on: today,
+        });
+        assert_eq!(moves(&Act::Toggle, &item, true, today), [Move::Stop, complete.clone()]);
+        assert_eq!(
+            moves(&Act::To(Column::Done), &item, true, today),
+            [Move::Stop, complete],
+            "and only once"
+        );
+        assert_eq!(moves(&Act::Track, &item, true, today), [Move::Stop]);
+        assert_eq!(moves(&Act::Delete, &item, true, today).len(), 2);
+        assert_eq!(
+            moves(&Act::Due(None), &item, true, today).len(),
+            1,
+            "a new date leaves the clock alone"
+        );
+    }
+
+    #[test]
+    fn a_subtask_that_goes_with_its_parent_leaves_no_clock_running() {
+        let parent = todo("p", "Plan release");
+        let mut part = todo("s", "Write notes");
+        part.parent = Some(parent.id.clone());
+        let before = list([parent.clone(), part, todo("o", "Other")]);
+        let running = |id: &str| {
+            TimerLog::from_entries([timer::Entry {
+                id: timer::EntryId("e".into()),
+                start: Instant(0),
+                end: None,
+                description: String::new(),
+                on: For::Todo(id.into()),
+                clocked: None,
+                project: None,
+            }])
+        };
+        let after = before
+            .apply(&TodoAction::Complete {
+                id: parent.id,
+                on: day(TODAY),
+            })
+            .expect("allowed");
+        assert!(left_running(&before, &after, &running("s")));
+        assert!(!left_running(&before, &after, &running("o")), "it is still open");
+        assert!(!left_running(&before, &after, &running("elsewhere")), "nothing here says it ended");
+        assert!(!left_running(&before, &after, &TimerLog::new()));
+    }
+
+    #[test]
+    fn each_view_is_about_its_own_to_dos() {
+        let open = todo("open", "a");
+        let mut waits = todo("waits", "b");
+        waits.status = Status::Waiting;
+        waits.contexts.insert("@home".into());
+        let mut elsewhere = todo("elsewhere", "c");
+        elsewhere.contexts.insert("@home".into());
+        let mut done = todo("done", "d");
+        done.status = Status::Done;
+        let todos = list([open, waits, elsewhere, done]);
+        let seen = |view: View| {
+            let filters = Filters {
+                view,
+                ..Filters::default()
+            };
+            let seen = filter(&todos, &TimerLog::new(), &[], &filters, day(TODAY), &here("studio", 600));
+            let mut ids: Vec<String> = seen.shown.iter().chain(&seen.triage).map(|todo| todo.id.0.clone()).collect();
+            ids.sort();
+            (ids, seen.held.done, seen.held.elsewhere)
+        };
+        assert_eq!(seen(View::Active), (vec!["open".to_string()], 1, 2));
+        assert_eq!(seen(View::Waiting), (vec!["waits".to_string()], 0, 0), "wherever I am");
+        assert_eq!(seen(View::Someday), (vec!["elsewhere".to_string(), "open".to_string()], 0, 0));
+        assert_eq!(seen(View::Done), (vec!["done".to_string()], 0, 0));
+        assert!(View::ALL.into_iter().all(|view| View::from_word(view.word()) == view));
+        assert_eq!(View::from_word("nonsense"), View::Active);
+    }
+
+    #[test]
+    fn a_finished_one_opens_before_it_ends_another_way_or_waits() {
+        let today = day(TODAY);
+        let mut item = todo("t", "Mix");
+        item.status = Status::Done;
+        let id = || item.id.clone();
+        assert_eq!(
+            moves(&Act::Cancel, &item, false, today),
+            [
+                Move::Todo(TodoAction::Reopen { id: id() }),
+                Move::Todo(TodoAction::Cancel { id: id() })
+            ]
+        );
+        let sam = Person::named("Sam").expect("a name");
+        let list = list([item.clone()]);
+        let after = moves(&Act::WaitOn(sam), &item, false, today)
+            .into_iter()
+            .fold(list, |list, step| match step {
+                Move::Todo(action) => list.apply(&action).expect("allowed"),
+                _ => list,
+            });
+        assert_eq!(after.get(&item.id).map(|todo| todo.status), Some(Status::Waiting));
+    }
+
+    #[test]
+    fn a_search_finds_every_word_wherever_i_am() {
+        let mut item = todo("1", "Buy strings");
+        item.contexts.insert("@out".into());
+        item.tags.insert("guitar".into());
+        assert!(has_words(&item, Some("Shop run"), "STRINGS shop #guitar @out"));
+        assert!(!has_words(&item, None, "strings drums"));
+        let todos = list([item, todo("2", "Mix")]);
+        let filters = Filters {
+            search: "strings".into(),
+            ..Filters::default()
+        };
+        assert_eq!(filters.on(), 1);
+        let seen = filter(&todos, &TimerLog::new(), &[], &filters, day(TODAY), &here("home", 600));
+        assert_eq!((seen.shown.len(), seen.triage.len()), (1, 0));
+        assert_eq!(filters.with_pick("pri:high", true).cleared(), Filters::default());
+    }
+
+    #[test]
+    fn an_added_to_do_says_where_it_went() {
+        let names = [(ProjectId("house".into()), "House".to_string())];
+        let at = |todo: &Todo, filters: &Filters| landing(todo, &names, filters, day(TODAY), &here("studio", 600));
+        let mut item = todo("1", "Water plants");
+        assert_eq!(at(&item, &Filters::default()), "Unsorted");
+        item.project = Some(ProjectId("house".into()));
+        assert_eq!(at(&item, &Filters::default()), "Anytime");
+        assert_eq!(at(&item, &Filters::default().with_pick("pri:high", true)), "Hidden by the filter");
+        item.contexts.insert("home".into());
+        assert_eq!(at(&item, &Filters::default()), "Waits for @home");
+        item.due = Some(day(TODAY));
+        assert_eq!(at(&item, &Filters::default()), "Today");
+    }
+
+    #[test]
+    fn an_order_is_kept_by_its_word_and_ties_stay() {
+        assert!(Sort::ALL.into_iter().all(|sort| Sort::from_word(sort.word()) == sort));
+        assert_eq!(Sort::from_word("nonsense"), Sort::Date);
+        let (mut low, high, mut normal) = (todo("1", "b"), todo("2", "a"), todo("3", "c"));
+        low.priority = Priority::Low;
+        normal.created = Instant(9);
+        let high = Todo {
+            priority: Priority::High,
+            ..high
+        };
+        let order = |sort: Sort| {
+            let mut all = [&low, &high, &normal];
+            sort.arrange(&mut all);
+            all.map(|todo| todo.id.0.clone())
+        };
+        assert_eq!(order(Sort::Date), ["1", "2", "3"]);
+        assert_eq!(order(Sort::Priority), ["2", "3", "1"]);
+        assert_eq!(order(Sort::Title), ["2", "1", "3"]);
+        assert_eq!(order(Sort::Added), ["3", "1", "2"]);
+    }
+
+    #[test]
+    fn a_repeat_reads_as_words() {
+        assert_eq!(repeat_words("FREQ=DAILY"), "every day");
+        assert_eq!(repeat_words("FREQ=WEEKLY;INTERVAL=2"), "every 2 weeks");
+        assert_eq!(repeat_words("FREQ=WEEKLY;BYDAY=MO"), "every Mon");
+        assert_eq!(repeat_words("FREQ=WEEKLY;BYDAY=FR;INTERVAL=2"), "every other Fri");
+        assert_eq!(repeat_words("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"), "every weekday");
+        assert_eq!(repeat_words("FREQ=HOURLY"), "repeats");
+    }
+
+    #[test]
+    fn next_week_starts_on_monday() {
+        assert_eq!(next_monday(day(TODAY)), Some(day("2026-12-14")));
+        assert_eq!(next_monday(day("2026-12-14")), Some(day("2026-12-21")), "never today");
+    }
+
+    #[test]
+    fn many_places_are_named_in_one_line() {
+        let held = Held {
+            done: 0,
+            elsewhere: 6,
+            waiting_for: ["@a", "@b", "@c", "@d", "@e"].map(String::from).to_vec(),
+        };
+        assert_eq!(held.phrase().as_deref(), Some("6 to-dos wait for @a, @b, @c and 2 more"));
     }
 
     #[test]
@@ -821,18 +1281,10 @@ mod tests {
             clocked: None,
             project: None,
         }]);
-        let all = [&working, &waiting, &idle];
-        let board = columns(&all, &log);
-        let ids = |column: Column| {
-            board
-                .iter()
-                .find(|(have, _)| *have == column)
-                .map(|(_, cards)| cards.iter().map(|todo| todo.id.0.clone()).collect::<Vec<_>>())
-                .unwrap_or_default()
-        };
+        let column = |todo: &Todo| column_of(todo, log.in_progress(&For::Todo(todo.id.0.clone())));
         assert_eq!(
-            (ids(Column::InProgress), ids(Column::Waiting), ids(Column::Open)),
-            (vec!["a".to_string()], vec!["b".to_string()], vec!["c".to_string()])
+            [column(&working), column(&waiting), column(&idle)],
+            [Column::InProgress, Column::Waiting, Column::Open]
         );
         assert_eq!(Column::Open.step(-1), None);
         assert_eq!(Column::Open.step(1), Some(Column::InProgress));
