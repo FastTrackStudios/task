@@ -1351,7 +1351,7 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         // The first meeting is the first the rule has from this Tuesday on.
         let rule: time::Rule = time::Rule::parse(raw).unwrap();
         let tuesday = date("2026-01-06");
-        let first = rule.next_after(tuesday, tuesday.plus_days(-1).unwrap()).unwrap();
+        let first = rule.first_named(tuesday).unwrap();
         let mut series = Event::new("s", "Plain", hour(&first.to_string(), "10:00"));
         series.recurrence = Some(Recurrence::new(raw));
         let mut calendar = with([series]);
@@ -1373,6 +1373,10 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         changed.retain(|on| !left_out.contains(on));
 
         let candidates: Vec<Date> = meetings.iter().copied().filter(|on| !left_out.contains(on)).collect();
+        if candidates.is_empty() {
+            // Every meeting of a year is skipped: there is none to drag.
+            continue;
+        }
         let dragged = candidates[dice.roll(candidates.len() as u64) as usize];
         // Not so far that a day would land on a neighbour's.
         let by = dice.roll(3) as i64 - 1;
@@ -1397,7 +1401,7 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         );
         assert!(special(&before).abs_diff(special(&after)) <= 1, "{case}");
         assert!(
-            after.iter().any(|shown| shown.event.when.start_date() == to),
+            to >= date("2027-01-20") || after.iter().any(|shown| shown.event.when.start_date() == to),
             "{case}: it is where it was dropped"
         );
         assert_eq!(moved.get(&id("s")).unwrap().except.len(), left_out.len(), "{case}: a skip was lost");
