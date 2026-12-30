@@ -90,7 +90,7 @@ pub enum Follow {
 /// One write to one store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "store", rename_all = "snake_case")]
-#[expect(clippy::large_enum_variant, reason = "short-lived values, built and written in one decision")]
+#[allow(clippy::large_enum_variant, reason = "short-lived values, built and written in one decision")]
 pub enum Write {
     Capture { action: CaptureAction },
     Todo { action: TodoAction },
