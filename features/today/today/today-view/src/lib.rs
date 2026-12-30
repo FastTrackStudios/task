@@ -336,7 +336,8 @@ fn QueueRow(services: TodayServices, row: Row, on_open: EventHandler<String>) ->
                             Ok(()) => {
                                 let back = services.clone();
                                 let title = format!("Completed: {}", before.title);
-                                toasts.show(&title, None, Some(Callback::new(move |()| {
+                                // The row is gone by the time it is tapped.
+                                toasts.show(&title, None, Some(Callback::leak(move |()| {
                                     let _ = back.todos.execute(TodoAction::Replace { todo: before.clone() });
                                 })));
                             }
