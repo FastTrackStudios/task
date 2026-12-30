@@ -112,7 +112,7 @@ pub(crate) fn Board(columns: Vec<(Column, Vec<RowData>)>) -> Element {
     };
     rsx! {
         div {
-            class: "-mx-4 flex min-h-[55vh] min-w-0 scroll-px-4 select-none gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:thin] sm:-mx-8 sm:scroll-px-8 sm:px-8 {hold_still}",
+            class: "flex min-h-[55vh] min-w-0 scroll-px-5 select-none gap-4 overflow-x-auto px-5 pb-2 [scrollbar-width:thin] md:-mx-8 md:scroll-px-8 md:gap-3 md:px-8 {hold_still}",
             "data-board": "true",
             // Let go between columns, or off the board: the card goes back.
             onpointerup: move |_| drag.put_back(),
@@ -163,7 +163,7 @@ fn ColumnView(column: Column, cards: Vec<RowData>, drag: Drag) -> Element {
     let more = left.min(page(column));
     rsx! {
         section {
-            class: "flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-xl border p-2 transition-colors sm:w-72 xl:w-0 xl:min-w-44 xl:max-w-none xl:flex-1 {frame}",
+            class: "flex w-[82vw] max-w-xs shrink-0 snap-start flex-col gap-2 rounded-xl transition-colors md:border md:p-2 sm:w-72 xl:w-0 xl:min-w-44 xl:max-w-none xl:flex-1 {frame}",
             "data-column": "{column.label()}",
             onpointermove: move |event: PointerEvent| {
                 let at = event.client_coordinates();
@@ -178,7 +178,7 @@ fn ColumnView(column: Column, cards: Vec<RowData>, drag: Drag) -> Element {
             },
             h2 { class: "flex items-center gap-2 px-1 py-1",
                 span { class: "size-2 shrink-0 rounded-full {column.dot()}" }
-                span { class: "min-w-0 truncate text-xs font-semibold uppercase tracking-wider text-foreground", "{column.label()}" }
+                span { class: "min-w-0 truncate text-[15px] font-semibold text-foreground/50 md:text-xs md:uppercase md:tracking-wider md:text-foreground", "{column.label()}" }
                 span { class: "ml-auto text-xs tabular-nums text-muted-foreground", "{count}" }
             }
             if count == 0 || target {
@@ -303,7 +303,7 @@ fn CardView(card: RowData, column: Column, drag: Drag) -> Element {
                 "data-row-focus": "true",
                 class: "min-w-0 text-left focus-visible:outline-none",
                 aria_keyshortcuts: "Shift+ArrowLeft Shift+ArrowRight",
-                span { class: "line-clamp-3 break-words text-[15px] leading-5 md:text-sm md:leading-5 {strike}", "{card.title}" }
+                span { class: "line-clamp-3 break-words text-[17px] leading-[22px] md:text-sm md:leading-5 {strike}", "{card.title}" }
             }
             div { class: "flex flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden", Marks { row: card.clone() } }
             // Always there for a finger: the way a card moves without a

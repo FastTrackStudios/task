@@ -401,10 +401,12 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
                 if !facts.is_empty() {
                     span { class: "truncate text-[14px] leading-5 tabular-nums text-foreground/45 md:hidden",
                         for (at, (word, warns)) in facts.into_iter().enumerate() {
-                            if at > 0 {
-                                " · "
+                            span { key: "{at}",
+                                if at > 0 {
+                                    " · "
+                                }
+                                span { class: if warns { "text-rose-400" }, "{word}" }
                             }
-                            span { key: "{at}", class: if warns { "text-rose-400" } else { "" }, "{word}" }
                         }
                     }
                 }
