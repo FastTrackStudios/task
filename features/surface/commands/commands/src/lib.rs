@@ -366,9 +366,13 @@ fn process(services: &Services, env: &Env, id: &str, decision: Decision) -> Resu
         id: id.to_string(),
     })?;
     let outcome = match decision {
-        Decision::Task => Outcome::Task {
-            todo: draft(services, env, &fresh("t", env), &capture.words),
-        },
+        Decision::Task => {
+            // As the card does: the first line is the to-do, the rest its notes.
+            let first = capture.words.trim().lines().next().unwrap_or_default();
+            let mut todo = draft(services, env, &fresh("t", env), first);
+            todo.notes = capture.beyond_first_line().into();
+            Outcome::Task { todo }
+        }
         Decision::Done => Outcome::Done,
         Decision::Soon => Outcome::Later { response: Response::Hard },
         Decision::Maybe => Outcome::Later { response: Response::Good },

@@ -302,3 +302,14 @@ fn the_mcp_server_lists_and_calls_the_tools_over_json_rpc() {
     assert_eq!(called[0]["result"]["isError"], json!(false), "{called:?}");
     assert_eq!(services.captures.list().len(), 1);
 }
+
+#[test]
+fn the_lines_after_the_first_of_a_capture_are_the_notes_of_its_todo() {
+    let services = in_memory();
+    let words = "Dentist\n14 High St\nbring the x-rays".to_string();
+    let id = id_of(run(&services, Command::Capture { words }));
+    let decision = Decision::Task;
+    run(&services, Command::Process { id, decision });
+    let todo = services.todos.list().iter().next().cloned().expect("a to-do");
+    assert_eq!((todo.title.as_str(), todo.notes.as_str()), ("Dentist", "14 High St\nbring the x-rays"));
+}

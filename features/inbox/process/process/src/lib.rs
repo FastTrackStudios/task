@@ -337,7 +337,9 @@ fn made_todo(todo: Todo) -> Made {
     Made {
         into: Became::Todo(todo.id.0.clone()),
         writes: vec![Write::Todo {
-            action: TodoAction::Add { todo },
+            // Add it, or, where an earlier try already made it, what is said
+            // now: the capture still waits, so nothing else was made of it.
+            action: TodoAction::Replace { todo },
         }],
     }
 }
@@ -457,7 +459,8 @@ fn stop_clock_of(todo: &TodoId, at: Instant, timers: &TimerLog) -> Option<Write>
 }
 
 /// The to-do `capture` becomes, from the one the person filled in: titled and
-/// open, with the capture's id for it, and the rest of the words in its notes.
+/// open, with the capture's id for it. Its form shows the rest of the words as
+/// notes, so none there is what the person wants.
 fn todo_for(capture: &Capture, filled_in: &Todo) -> Result<Todo, ProcessError> {
     if filled_in.title.trim().is_empty() {
         return Err(ProcessError::NoTitle);
@@ -467,13 +470,12 @@ fn todo_for(capture: &Capture, filled_in: &Todo) -> Result<Todo, ProcessError> {
     }
     Ok(Todo {
         id: todo_id(&capture.id),
-        notes: notes_for(capture, &filled_in.notes),
         ..filled_in.clone()
     })
 }
 
-/// The notes of what `capture` becomes: the ones filled in, or, when nothing
-/// was, what the person wrote beyond the first line. It is not read for an
+/// The notes of the event `capture` becomes, whose form has no field for them:
+/// the ones filled in, or, when nothing was, what the person wrote beyond the first line. It is not read for an
 /// address or a date: it is theirs, as they wrote it.
 fn notes_for(capture: &Capture, filled_in: &str) -> String {
     if filled_in.trim().is_empty() {

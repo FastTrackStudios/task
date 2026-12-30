@@ -327,7 +327,33 @@ fn what_was_written_beyond_the_first_line_becomes_the_notes() {
 
     let mut world = World::default();
     process(&mut world, &card, &Outcome::Task { todo: a_todo() });
-    assert_eq!(world.todos.get(&the_todo()).unwrap().notes, "14 High St\nbring the x-rays");
+    let notes = &world.todos.get(&the_todo()).unwrap().notes;
+    assert_eq!(notes, "", "the form of a to-do shows them, so none is none");
+}
+
+#[test]
+fn what_is_said_the_second_time_is_what_the_todo_becomes() {
+    let (mut world, card) = stored();
+    // Started on a device whose clock is ahead: this one can't start before.
+    world.timers = running_on(For::None, Instant(1_800_009_999));
+    let now = Outcome::DoNow {
+        todo: a_todo(),
+        entry: EntryId("e1".into()),
+        at: Instant(1_800_000_100),
+    };
+    let first = plan(&card, &now, day("2026-12-11")).unwrap();
+    carry_out(&first.writes, &mut world).unwrap_err();
+    let waiting = Outcome::Waiting {
+        todo: Todo {
+            due: Some(day("2026-12-18")),
+            ..a_todo()
+        },
+        person: Person::named("Sam").unwrap(),
+        asked_on: day("2026-12-11"),
+    };
+    process(&mut world, &card, &waiting);
+    let todo = world.todos.get(&the_todo()).unwrap();
+    assert_eq!((todo.status, todo.due), (TodoStatus::Waiting, Some(day("2026-12-18"))));
 }
 
 #[test]

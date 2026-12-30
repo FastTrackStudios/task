@@ -324,3 +324,60 @@ fn the_count_is_the_one_number() {
     fakes.capture("b", "two", "2026-12-10T11:00:00Z");
     assert_eq!(to_process_count(&fakes.captures.list(), today()), 2);
 }
+
+#[test]
+fn undo_keeps_what_another_device_did_before_the_decision() {
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Call the roofer", "2026-12-09T12:00:00Z");
+    let card = fakes.card("c1");
+    let today = "2026-12-11".parse().unwrap();
+    let later = CaptureAction::Later {
+        id: CaptureId("c1".into()),
+        response: Response::Good,
+        today,
+    };
+    fakes.captures.execute(later).unwrap();
+    let snoozed = fakes.card("c1").capture;
+    let done = run::decide(&fakes.services(), &card, &Outcome::Done, today).unwrap();
+    let (_, undo) = deck::toast_for(&done).unwrap();
+    run::undo(&fakes.services(), undo.unwrap()).unwrap();
+    assert_eq!(fakes.card("c1").capture, snoozed);
+}
+
+#[test]
+fn undo_leaves_what_another_device_made_of_it() {
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Call the roofer", "2026-12-09T12:00:00Z");
+    let later = Outcome::Later { response: Response::Good };
+    let today = "2026-12-11".parse().unwrap();
+    let decided = run::decide(&fakes.services(), &fakes.card("c1"), &later, today).unwrap();
+    let into = Some(capture::Became::Todo("c1-todo".into()));
+    let id = CaptureId("c1".into());
+    fakes.captures.execute(CaptureAction::Process { id, into }).unwrap();
+    let (_, undo) = deck::toast_for(&decided).unwrap();
+    assert!(run::undo(&fakes.services(), undo.unwrap()).is_err());
+    assert_eq!(fakes.card("c1").capture.status, Status::Processed);
+}
+
+#[test]
+fn doing_it_now_goes_on_from_a_clock_that_is_ahead() {
+    use timer::Timers as _;
+    let fakes = Fakes::new();
+    fakes.capture("c1", "Fix the tap", "2026-12-09T12:00:00Z");
+    let ahead = at("2026-12-11T10:02:00Z");
+    let start = |id: &str, at| timer::TimerAction::Switch {
+        id: timer::EntryId(id.into()),
+        at,
+        description: String::new(),
+        on: timer::For::None,
+    };
+    fakes.timers.execute(start("e0", ahead)).unwrap();
+    let now = Outcome::DoNow {
+        todo: todo::Todo::new("t", "Fix the tap", at("2026-12-11T10:01:00Z")),
+        entry: timer::EntryId("e1".into()),
+        at: at("2026-12-11T10:01:00Z"),
+    };
+    run::decide(&fakes.services(), &fakes.card("c1"), &now, "2026-12-11".parse().unwrap()).unwrap();
+    let running = fakes.timers.log().running().unwrap();
+    assert_eq!((running.id.0.as_str(), running.start), ("e1", ahead));
+}
