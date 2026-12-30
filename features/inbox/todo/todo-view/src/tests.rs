@@ -137,15 +137,14 @@ fn completing_from_the_screen_goes_through_the_store_and_can_be_undone() {
     fakes.add("a", "Mix", Some("2026-12-11"));
     let before = fakes.todos.get(TodoId("a".into())).expect("a to-do");
     let services = fakes.services();
-    services
-        .todos
-        .execute(TodoAction::Complete {
-            id: before.id.clone(),
-            on: "2026-12-11".parse().expect("a date"),
-        })
-        .expect("completed");
+    let tick = TodoAction::Complete {
+        id: before.id.clone(),
+        on: "2026-12-11".parse().expect("a date"),
+    };
+    let undo = fakes.todos.list().undo_of(&tick).expect("a tick can be taken back");
+    services.todos.execute(tick).expect("completed");
     assert!(!fakes.todos.get(TodoId("a".into())).expect("a to-do").is_open());
-    services.todos.execute(board::undo_for(&before)).expect("undone");
+    services.todos.execute(undo).expect("undone");
     assert_eq!(fakes.todos.get(TodoId("a".into())).expect("a to-do").status, before.status);
 }
 
