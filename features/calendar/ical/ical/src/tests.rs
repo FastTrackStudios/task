@@ -1,17 +1,22 @@
 //! Real-world files in, the same events out, and what was written read back.
 //! The fixtures are written in the shapes Google, iCloud, Fastmail,
-//! Nextcloud (Sabre) and Exchange write them.
+//! Nextcloud (Sabre), Exchange and Outlook write them.
 
-use event::{Event, Recurrence};
-use time::{Date, FixedZones, Instant, Offset, Rules, When, Zone, ZoneTable, Zones};
+use std::cell::Cell;
 
-use crate::{IcalError, Origin, Reading, Resource, Writing, parse, render};
+use event::{Calendar, Change, Event, EventAction, EventId, Recurrence, Scope, Shown, Window};
+use time::{Date, FixedZones, Instant, Offset, Rules, Until, When, Zone, ZoneTable, Zones};
+
+use crate::{IcalError, Origin, Reading, Resource, Writing, is_cancelled, parse, render};
 
 const GOOGLE: &str = include_str!("../tests/fixtures/google.ics");
 const ICLOUD: &str = include_str!("../tests/fixtures/icloud.ics");
 const FASTMAIL: &str = include_str!("../tests/fixtures/fastmail.ics");
 const NEXTCLOUD: &str = include_str!("../tests/fixtures/nextcloud.ics");
 const EXCHANGE: &str = include_str!("../tests/fixtures/exchange.ics");
+const OUTLOOK: &str = include_str!("../tests/fixtures/outlook.ics");
+const INVITATIONS: &str = include_str!("../tests/fixtures/invitations.ics");
+const CANCELLED: &str = include_str!("../tests/fixtures/cancelled.ics");
 
 fn date(text: &str) -> Date {
     text.parse().expect("a date")
@@ -66,6 +71,7 @@ fn database() -> ZoneTable {
                     ("2026-03-29T01:00:00Z", 2),
                     ("2026-10-25T01:00:00Z", 1),
                     ("2027-03-28T01:00:00Z", 2),
+                    ("2027-10-31T01:00:00Z", 1),
                 ],
             ),
         )
@@ -121,6 +127,28 @@ fn extra<'a>(event: &'a Event, name: &str) -> Option<&'a str> {
         .iter()
         .find(|(have, _)| have == name || have.starts_with(&format!("{name};")))
         .map(|(_, value)| value.as_str())
+}
+
+/// What a person sees of `events` from the first moment to the last.
+fn shown(events: &[Event], from: &str, to: &str) -> Vec<Shown> {
+    let window = Window::new(at(from), at(to), Zone::new("America/New_York"));
+    Calendar::from_events(events.iter().cloned()).range(&database(), &window, &[])
+}
+
+/// `events` after `action`, in Task.
+fn after(events: &[Event], action: &EventAction) -> Vec<Event> {
+    let calendar = Calendar::from_events(events.iter().cloned());
+    let calendar = calendar.apply(&database(), action).expect("Task can do it");
+    calendar.iter().cloned().collect()
+}
+
+/// The `VEVENT` of a written file that has this line, unfolded.
+fn vevent_with(text: &str, line: &str) -> String {
+    let text = text.replace("\r\n ", "");
+    text.split("BEGIN:VEVENT")
+        .find(|part| part.contains(&format!("{line}\r\n")))
+        .unwrap_or_else(|| panic!("no event with {line:?} in\n{text}"))
+        .to_string()
 }
 
 fn timed(event: &Event) -> (Instant, Instant, &str) {
@@ -282,6 +310,9 @@ fn every_fixture_round_trips_through_write_and_read() {
         ("fastmail", FASTMAIL),
         ("nextcloud", NEXTCLOUD),
         ("exchange", EXCHANGE),
+        ("outlook", OUTLOOK),
+        ("invitations", INVITATIONS),
+        ("cancelled", CANCELLED),
     ] {
         let first = read(text);
         assert!(!first.is_empty(), "{name} has events");
@@ -315,6 +346,9 @@ fn every_fixture_round_trips_with_no_tz_database_too() {
         ("icloud", ICLOUD),
         ("nextcloud", NEXTCLOUD),
         ("exchange", EXCHANGE),
+        ("outlook", OUTLOOK),
+        ("invitations", INVITATIONS),
+        ("cancelled", CANCELLED),
     ] {
         let first = read_with(text, &FixedZones);
         for resource in &first {
@@ -391,6 +425,37 @@ fn the_last_weekday_of_the_month_is_understood_and_goes_back_exactly_as_it_came(
 }
 
 #[test]
+fn a_rule_task_cannot_expand_goes_back_exactly_as_it_came() {
+    let text = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:pills\nDTSTAMP:20261201T000000Z\nDTSTART:20261214T080000Z\nDTEND:20261214T081000Z\nRRULE:FREQ=HOURLY;INTERVAL=6;UNTIL=20261220\nSUMMARY:Medicine\nEND:VEVENT\nEND:VCALENDAR\n";
+    let all = read(text);
+    let rule = all[0].events[0].recurrence.as_ref().expect("kept");
+    assert!(rule.rule().is_none(), "every six hours is more than days");
+    assert!(write_with(&all[0].events, &database()).contains("RRULE:FREQ=HOURLY;INTERVAL=6;UNTIL=20261220\r\n"));
+}
+
+#[test]
+fn a_series_that_ends_on_a_day_keeps_its_last_meeting_on_a_phone() {
+    // 09:00 in New York, ended in Task after 4 January. A phone reads a bare
+    // date as that day's midnight and leaves the 4th out.
+    let mut standup = in_new_york("standup", "2026-12-14T14:00:00Z");
+    standup.recurrence = Some(Recurrence::new("FREQ=DAILY;UNTIL=20270104"));
+    let text = write_with(&[standup], &database());
+    assert!(text.contains("RRULE:FREQ=DAILY;UNTIL=20270104T140000Z\r\n"), "{text}");
+
+    let back = &read(&text)[0].events[0];
+    let rule = back.recurrence.as_ref().and_then(Recurrence::rule).expect("a rule");
+    assert_eq!(rule.read_for(&back.when, &database()).until, Some(Until::Day(date("2027-01-04"))));
+
+    let mut holiday = Event::new("holiday", "Holiday", When::all_day(date("2026-12-24")));
+    holiday.recurrence = Some(Recurrence::new("FREQ=DAILY;UNTIL=20270104"));
+    let text = write_with(&[holiday], &database());
+    assert!(
+        text.contains("RRULE:FREQ=DAILY;UNTIL=20270104\r\n"),
+        "an all-day series does end on a date: {text}"
+    );
+}
+
+#[test]
 fn a_time_with_no_zone_is_in_the_calendars_own() {
     let all = read(FASTMAIL);
     let standup = &resource(&all, "fm-floating-0003@fastmail.com").events[0];
@@ -432,54 +497,228 @@ fn rdate_and_custom_properties_are_kept_for_the_way_back() {
     assert_eq!(extra(choir, "URL"), Some("https://cloud.example.org/apps/calendar/e/1"));
 }
 
-// ── Exchange: a zone only the file knows ────────────────────────────────
+#[test]
+fn an_extra_date_of_a_series_is_shown_and_not_written_twice() {
+    let all = read(NEXTCLOUD);
+    let choir = resource(&all, "6c1e0f0a-2d5b-4c47-8d0a-1f6a1d5c0002");
+    let seen = shown(&choir.events, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
+    assert_eq!(
+        seen.iter()
+            .map(|shown| (shown.event.title.as_str(), timed(&shown.event).0))
+            .collect::<Vec<_>>(),
+        [
+            ("Choir rehearsal", at("2026-12-05T09:00:00Z")),
+            ("Choir rehearsal", at("2026-12-12T09:00:00Z")),
+        ]
+    );
+    let text = write_with(&choir.events, &database());
+    assert_eq!(text.matches("BEGIN:VEVENT").count(), 1, "the RDATE says it already: {text}");
+    assert!(text.contains("RDATE;TZID=Europe/Berlin:20261212T100000\r\n"), "{text}");
+}
 
 #[test]
-fn a_windows_zone_name_is_read_from_the_files_own_timezone() {
-    let all = read_with(EXCHANGE, &FixedZones);
-    let planning = &resource(&all, "040000008200E00074C5B7101A82E00800000000").events[0];
-    // December: +01:00. 10:00 there is 09:00 UTC.
-    assert_eq!(
-        timed(planning),
-        (at("2026-12-15T09:00:00Z"), at("2026-12-15T10:00:00Z"), "W. Europe Standard Time")
+fn an_extra_date_moved_or_deleted_in_task_goes_out_as_that() {
+    let text = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:band\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T180000Z\nDTEND:20261207T190000Z\nRRULE:FREQ=WEEKLY;COUNT=3\nRDATE:20261214T180000Z,20261219T140000Z\nSUMMARY:Band\nEND:VEVENT\nEND:VCALENDAR\n";
+    let events = &read(text)[0].events;
+    assert_eq!(events.len(), 2, "the 14th is a meeting of the rule already, the 19th isn't");
+    let saturday = events[1].id.clone();
+    let moved = after(
+        events,
+        &EventAction::Edit {
+            id: saturday.clone(),
+            scope: Scope::This,
+            occurrence: None,
+            change: Change {
+                title: Some("Band, in the hall".into()),
+                ..Change::default()
+            },
+            new_id: None,
+        },
     );
-    let summer = &resource(&all, "040000008200E00074C5B7101A82E00800000001").events[0];
-    // July 2027: +02:00, from a yearly rule that started in 1601.
-    assert_eq!(timed(summer).0, at("2027-07-15T08:00:00Z"));
-    assert_eq!(
-        planning
-            .outside
-            .as_ref()
-            .expect("outside")
-            .extra
-            .iter()
-            .find(|(name, _)| name.starts_with("ORGANIZER"))
-            .expect("organizer")
-            .0,
-        "ORGANIZER;CN=\"Meyer, Anna\""
+    let text = write_with(&moved, &database());
+    let changed = vevent_with(&text, "RECURRENCE-ID:20261219T140000Z");
+    assert!(changed.contains("SUMMARY:Band\\, in the hall\r\n"), "{text}");
+    assert!(!changed.contains("RDATE"), "the extra dates are the series': {text}");
+
+    let deleted = after(
+        events,
+        &EventAction::Delete {
+            id: saturday,
+            scope: Scope::This,
+            occurrence: None,
+        },
     );
+    let text = write_with(&deleted, &database());
+    assert!(text.contains("EXDATE:20261219T140000Z\r\n"), "{text}");
+    assert_eq!(read(&text)[0].events.len(), 1, "and it stays deleted: {text}");
+}
+
+// ── Exchange and Outlook: zones by other names ──────────────────────────
+
+#[test]
+fn a_windows_zone_name_is_the_zone_it_stands_for() {
+    // With a tz database, and with only the file's own rules.
+    for all in [read(EXCHANGE), read_with(EXCHANGE, &FixedZones)] {
+        let planning = &resource(&all, "040000008200E00074C5B7101A82E00800000000").events[0];
+        // December: +01:00. 10:00 there is 09:00 UTC.
+        assert_eq!(
+            timed(planning),
+            (at("2026-12-15T09:00:00Z"), at("2026-12-15T10:00:00Z"), "Europe/Berlin")
+        );
+        let summer = &resource(&all, "040000008200E00074C5B7101A82E00800000001").events[0];
+        // July 2027: +02:00, from a yearly rule that started in 1601.
+        assert_eq!(timed(summer).0, at("2027-07-15T08:00:00Z"));
+        assert!(
+            planning
+                .outside
+                .as_ref()
+                .expect("outside")
+                .extra
+                .iter()
+                .any(|(name, _)| name == "ORGANIZER;CN=\"Meyer, Anna\"")
+        );
+    }
+}
+
+#[test]
+fn a_weekly_meeting_from_outlook_is_at_the_same_hour_in_july() {
+    let all = read(OUTLOOK);
+    for (uid, zone, july) in [
+        ("outlook-weekly-0001", "Europe/Berlin", "2027-07-13T08:00:00Z"),
+        // A zone Outlook wrote out under no name of its own.
+        ("outlook-custom-0002", "America/New_York", "2027-07-14T13:00:00Z"),
+        // One in a path, as Evolution writes it.
+        ("evolution-path-0003", "Europe/Berlin", "2027-07-15T17:00:00Z"),
+    ] {
+        let events = &resource(&all, uid).events;
+        assert_eq!(timed(&events[0]).2, zone, "{uid}");
+        let seen = shown(events, "2027-07-12T00:00:00Z", "2027-07-18T00:00:00Z");
+        assert_eq!(
+            seen.iter().map(|shown| timed(&shown.event).0).collect::<Vec<_>>(),
+            [at(july)],
+            "{uid}"
+        );
+        assert!(
+            events[0]
+                .outside
+                .as_ref()
+                .is_some_and(|outside| outside.extra.iter().all(|(name, _)| name != "BEGIN:VTIMEZONE")),
+            "a zone the world has needs no rules kept"
+        );
+    }
+}
+
+#[test]
+fn a_zone_only_the_file_knows_goes_back_with_its_own_rules() {
+    let all = read(OUTLOOK);
+    let briefing = resource(&all, "outlook-station-0004");
+    assert_eq!(
+        timed(&briefing.events[0]),
+        (at("2026-12-18T09:45:00Z"), at("2026-12-18T10:15:00Z"), "Station Time")
+    );
+    let text = write_with(&briefing.events, &database());
+    assert!(
+        text.contains("TZID:Station Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T030000\r\nTZOFFSETFROM:+0115\r\nTZOFFSETTO:+0015\r\n"),
+        "{text}"
+    );
+    assert!(text.contains("BEGIN:DAYLIGHT\r\n"), "summer is an hour on there too: {text}");
+    assert_eq!(text.matches("BEGIN:VTIMEZONE").count(), 1);
+    assert!(
+        text.find("BEGIN:VTIMEZONE") < text.find("BEGIN:VEVENT"),
+        "beside the event, not inside it: {text}"
+    );
+}
+
+/// Counts how often it is asked, to see that a big file isn't slow.
+struct Counting {
+    zones: ZoneTable,
+    asked: Cell<usize>,
+}
+
+impl Zones for Counting {
+    fn offset_at(&self, zone: &Zone, at: Instant) -> Option<Offset> {
+        self.asked.set(self.asked.get() + 1);
+        self.zones.offset_at(zone, at)
+    }
+}
+
+#[test]
+fn a_zone_of_the_file_is_worked_out_once_however_often_it_is_named() {
+    let asked = |dates: usize| {
+        let left_out: Vec<String> = (0..dates)
+            .map(|_| "EXDATE;TZID=Customized Time Zone 1:20261230T090000\n".to_string())
+            .collect();
+        let text = OUTLOOK.replace(
+            "RRULE:FREQ=WEEKLY;INTERVAL=2;",
+            &format!("{}RRULE:FREQ=WEEKLY;INTERVAL=2;", left_out.concat()),
+        );
+        let zones = Counting {
+            zones: database(),
+            asked: Cell::new(0),
+        };
+        read_with(&text, &zones);
+        zones.asked.get()
+    };
+    assert!(
+        asked(101) - asked(1) <= 100 * 10,
+        "a few questions for each date, not the whole search"
+    );
+}
+
+#[test]
+fn a_zone_whose_name_holds_a_colon_can_leave_out_two_dates() {
+    let text = OUTLOOK
+        .replace("Station Time", "(UTC+00:15) Station")
+        .replace("TZID=(UTC+00:15) Station", "TZID=\"(UTC+00:15) Station\"")
+        .replace(
+            "RRULE:FREQ=WEEKLY;BYDAY=FR\n",
+            "RRULE:FREQ=WEEKLY;BYDAY=FR\nEXDATE;TZID=\"(UTC+00:15) Station\":20261225T100000,20270101T100000\n",
+        );
+    let all = read(&text);
+    let briefing = resource(&all, "outlook-station-0004");
+    let written = write_with(&briefing.events, &database()).replace("\r\n ", "");
+    assert!(
+        written.contains("EXDATE;TZID=\"(UTC+00:15) Station\":20261225T100000,20270101T100000\r\n"),
+        "{written}"
+    );
+}
+
+// ── Cancelled ───────────────────────────────────────────────────────────
+
+#[test]
+fn what_was_cancelled_does_not_show_as_a_meeting() {
+    let all = read(CANCELLED);
+    let events: Vec<Event> = all.iter().flat_map(|resource| resource.events.clone()).collect();
+    let titles: Vec<String> = shown(&events, "2026-12-01T00:00:00Z", "2027-02-01T00:00:00Z")
+        .into_iter()
+        .map(|shown| shown.event.title)
+        .collect();
+    assert_eq!(
+        titles,
+        ["Lunch"],
+        "not the one-off, nor the series, nor a meeting of it that had been moved"
+    );
+
+    let planning = &resource(&all, "cancelled-once-0001").events[0];
+    assert_eq!(planning.tombstone, Some(at("2026-12-10T12:00:00Z")));
+    assert!(is_cancelled(planning) && !is_cancelled(&resource(&all, "still-on-0003").events[0]));
+    let text = write_with(std::slice::from_ref(planning), &database());
+    assert!(text.contains("STATUS:CANCELLED\r\n"), "and it goes back as it was: {text}");
 }
 
 // ── What Task makes ─────────────────────────────────────────────────────
 
+/// An hour in New York, in winter, as Task makes one.
+fn in_new_york(id: &str, start: &str) -> Event {
+    let start = time::Zoned::new(at(start), Zone::new("America/New_York"), Offset::hours_minutes(-5, 0));
+    let end = start.plus(time::Duration::hours(1));
+    Event::new(id, "Made in Task", When::Timed { start, end })
+}
+
 #[test]
 fn an_event_made_in_task_is_written_with_its_id_as_uid_and_read_back() {
-    let mut event = Event::new(
-        "task-event-1",
-        "Dentist; 2nd visit, bring forms",
-        When::Timed {
-            start: time::Zoned::new(
-                at("2026-12-14T14:00:00Z"),
-                Zone::new("America/New_York"),
-                Offset::hours_minutes(-5, 0),
-            ),
-            end: time::Zoned::new(
-                at("2026-12-14T15:00:00Z"),
-                Zone::new("America/New_York"),
-                Offset::hours_minutes(-5, 0),
-            ),
-        },
-    );
+    let mut event = in_new_york("task-event-1", "2026-12-14T14:00:00Z");
+    event.title = "Dentist; 2nd visit, bring forms".into();
     event.place = "12 Main St".into();
     event.notes = "line one\nline two".into();
     let text = write_with(std::slice::from_ref(&event), &database());
@@ -495,6 +734,66 @@ fn an_event_made_in_task_is_written_with_its_id_as_uid_and_read_back() {
     );
     assert_eq!(back.when, event.when);
     assert_eq!(back.outside.as_ref().map(|outside| outside.uid.as_str()), Some("task-event-1"));
+}
+
+#[test]
+fn one_meeting_changed_in_task_keeps_its_series_guests_and_alarm() {
+    let all = read(GOOGLE);
+    let youth = &resource(&all, "7q1f0a4c2d@google.com").events;
+    let changed = after(
+        youth,
+        &EventAction::Edit {
+            id: EventId("7q1f0a4c2d@google.com".into()),
+            scope: Scope::This,
+            occurrence: Some(date("2027-01-04")),
+            change: Change {
+                when: Some(in_new_york("", "2027-01-05T01:00:00Z").when),
+                ..Change::default()
+            },
+            new_id: None,
+        },
+    );
+    let meeting = vevent_with(
+        &write_with(&changed, &database()),
+        "RECURRENCE-ID;TZID=America/New_York:20270104T190000",
+    );
+    for kept in [
+        "DTSTART;TZID=America/New_York:20270104T200000\r\n",
+        "ORGANIZER;CN=Pastor Sam:mailto:sam@example.org\r\n",
+        "mailto:john@example.org\r\n",
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\n",
+    ] {
+        assert!(meeting.contains(kept), "{kept:?} is missing from\n{meeting}");
+    }
+    assert!(!meeting.contains("RRULE") && !meeting.contains("EXDATE"), "{meeting}");
+}
+
+#[test]
+fn a_title_with_a_character_no_file_can_hold_is_written_without_it() {
+    let mut event = in_new_york("setlist", "2026-12-14T14:00:00Z");
+    event.title = "Set\u{b}list".into();
+    event.notes = "one\u{0}\ntwo".into();
+    let text = write_with(&[event], &database());
+    assert!(
+        text.contains("SUMMARY:Setlist\r\n") && text.contains("DESCRIPTION:one\\ntwo\r\n"),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn a_mistyped_year_is_written_like_any_other() {
+    for year in ["0001", "9999"] {
+        let text = format!(
+            "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:far\nDTSTART;TZID=America/New_York:{year}0102T090000\nDTEND;TZID=America/New_York:{year}0102T100000\nSUMMARY:Far away\nEND:VEVENT\nEND:VCALENDAR\n"
+        );
+        let all = read(&text);
+        let written = write_with(&all[0].events, &database());
+        assert!(
+            written.contains(&format!("DTSTART;TZID=America/New_York:{year}0102T090000\r\n")),
+            "{written}"
+        );
+        assert_eq!(read(&written), all);
+    }
 }
 
 #[test]
@@ -526,6 +825,47 @@ fn an_override_whose_series_is_not_in_the_file_is_kept_for_the_way_back() {
     assert_eq!(read(&written), all);
 }
 
+#[test]
+fn invitations_to_two_meetings_of_somebody_elses_series_are_both_kept() {
+    let all = read(INVITATIONS);
+    let theirs = resource(&all, "theirs-0001@google.com");
+    assert_eq!(
+        theirs.events.iter().map(|event| event.id.0.as_str()).collect::<Vec<_>>(),
+        ["theirs-0001@google.com@2026-12-14", "theirs-0001@google.com@2027-01-04"]
+    );
+    let mut calendar = Calendar::new();
+    for event in &theirs.events {
+        calendar = calendar
+            .apply(&database(), &EventAction::Add { event: event.clone() })
+            .expect("one doesn't stand in the other's way");
+    }
+    let kept: Vec<Event> = calendar.iter().cloned().collect();
+    let titles: Vec<String> = shown(&kept, "2026-12-01T00:00:00Z", "2027-02-01T00:00:00Z")
+        .into_iter()
+        .map(|shown| shown.event.title)
+        .collect();
+    assert_eq!(titles, ["Reading group: chapter one", "Reading group: chapter four"]);
+
+    let text = write_with(&kept, &database());
+    assert_eq!(text.matches("UID:theirs-0001@google.com\r\n").count(), 2, "{text}");
+    for (line, title) in [("20261214T190000", "chapter one"), ("20270104T190000", "chapter four")] {
+        let meeting = vevent_with(&text, &format!("RECURRENCE-ID;TZID=America/New_York:{line}"));
+        assert!(meeting.contains(title), "{text}");
+    }
+}
+
+#[test]
+fn a_change_for_every_later_meeting_says_so_on_the_way_back() {
+    let text = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:s\nDTSTAMP:20261201T000000Z\nDTSTART:20261207T090000Z\nDTEND:20261207T100000Z\nRRULE:FREQ=WEEKLY\nSUMMARY:Class\nEND:VEVENT\nBEGIN:VEVENT\nUID:s\nDTSTAMP:20261201T000000Z\nRECURRENCE-ID;RANGE=THISANDFUTURE:20270104T090000Z\nDTSTART:20270104T100000Z\nDTEND:20270104T110000Z\nSUMMARY:Class\nEND:VEVENT\nEND:VCALENDAR\n";
+    let all = read(text);
+    let written = write_with(&all[0].events, &database());
+    assert!(
+        written.contains("RECURRENCE-ID;RANGE=THISANDFUTURE:20270104T090000Z\r\n"),
+        "{written}"
+    );
+    assert_eq!(read(&written), all);
+}
+
 // ── What is refused ─────────────────────────────────────────────────────
 
 #[test]
@@ -544,10 +884,17 @@ fn text_that_is_not_a_calendar_and_events_that_cannot_be_read_are_errors() {
         parse(&wrap("UID:a\r\n"), &reading, &origin()),
         Err(IcalError::Missing { what: "DTSTART", .. })
     ));
-    assert!(matches!(
-        parse(&wrap("UID:a\r\nDTSTART:soon\r\n"), &reading, &origin()),
-        Err(IcalError::Bad { .. })
-    ));
+    for when in [
+        "DTSTART:soon\r\n",
+        // Longer than the calendar, and past its last day.
+        "DTSTART:20261211T100000Z\r\nDURATION:P99999999W\r\n",
+        "DTSTART:99991231T230000Z\r\nDURATION:PT5H\r\n",
+    ] {
+        assert!(matches!(
+            parse(&wrap(&format!("UID:a\r\n{when}")), &reading, &origin()),
+            Err(IcalError::Bad { .. })
+        ));
+    }
     let two = format!(
         "{}{}",
         wrap("UID:a\r\nDTSTART:20261211T100000Z\r\n").trim_end_matches("END:VCALENDAR\r\n"),
