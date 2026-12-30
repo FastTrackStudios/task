@@ -1351,7 +1351,7 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         // The first meeting is the first the rule has from this Tuesday on.
         let rule: time::Rule = time::Rule::parse(raw).unwrap();
         let tuesday = date("2026-01-06");
-        let first = rule.next_after(tuesday, tuesday.plus_days(-1).unwrap()).unwrap();
+        let first = rule.first_named(tuesday).unwrap();
         let mut series = Event::new("s", "Plain", hour(&first.to_string(), "10:00"));
         series.recurrence = Some(Recurrence::new(raw));
         let mut calendar = with([series]);
