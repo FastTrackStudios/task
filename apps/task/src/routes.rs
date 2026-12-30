@@ -15,10 +15,10 @@ use project::ProjectId;
 use project_view::{ProjectServices, ProjectsView};
 use reminder::{ReminderAction, ReminderId, ReminderList, Reminders as _};
 use shell::{Account, Place, Running, SettingsView, Shell, nudges::Nudges};
-use timer::{TimerAction, TimerLog, Timers as _};
+use timer::{For, TimerAction, TimerLog, Timers as _};
 use timer_view::{Mode, TimerServices, TimerView, plan};
 use today_view::{TodayServices, TodayView};
-use todo::TodoId;
+use todo::{TodoId, TodoList, Todos as _};
 use todo_view::{TodoDetail, TodoServices, TodoView};
 
 use crate::{
@@ -142,6 +142,14 @@ fn FrameFor(connected: Connected) -> Element {
             started: entry.start,
         })
     });
+    // What the clock runs on, when it is finished already (on another device).
+    let source = connected.services.todos.clone();
+    let mut todos = use_signal(TodoList::default);
+    use_feed(move || source.changes(), move |list: TodoList| todos.set(list));
+    let running_done = use_memo(move || match timers.read().running().map(|entry| entry.on) {
+        Some(For::Todo(id)) => todos.read().get(&TodoId(id)).is_some_and(|todo| !todo.is_open()),
+        _ => false,
+    });
     let clock = environment.clone();
     let logged = use_memo(move || {
         let _ = minute();
@@ -198,6 +206,7 @@ fn FrameFor(connected: Connected) -> Element {
             current: place_of(&route),
             inbox_waiting: waiting(),
             running: running(),
+            running_done: running_done(),
             logged_today: logged(),
             online,
             connecting,
