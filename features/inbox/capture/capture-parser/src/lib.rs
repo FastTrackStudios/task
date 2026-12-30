@@ -607,7 +607,7 @@ fn clock_at(words: &Words<'_>, index: usize, part: Option<Part>, today: Date) ->
         (None, Some(_)) => Setting::Introduced,
         (None, None) => Setting::Alone,
     };
-    let is_after = |connector: &str| connector.len() > 0 && words.connector_before(index, &[connector]).is_some();
+    let is_after = |connector: &str| words.connector_before(index, &[connector]).is_some();
     let follows_part = index.checked_sub(1).is_some_and(|before| words.is_read_as(before, PieceKind::Time));
     let last = |clock: &Clock| words.last_before(word.from + clock.bytes);
     let between = is_after("between").then(|| clock::between(text, setting)).flatten();
