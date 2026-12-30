@@ -8,12 +8,12 @@ use kit::{
     section_header::{SectionHeader, SectionMenuItem},
     sheet::{SheetGroup, SheetToggle},
 };
-use lucide_dioxus::{Check, Eye, EyeOff, Keyboard, List, ListFilter, SlidersHorizontal, SquareKanban, X};
+use lucide_dioxus::{Check, FolderKanban, Keyboard, List, ListFilter, Search, SlidersHorizontal, SquareKanban, X};
 use project::ProjectId;
 
 use crate::{
     Layout,
-    board::{Facet, Filters, LOCATIONS, Sort, pick_label},
+    board::{Facet, Filters, LOCATIONS, Sort, View, pick_label},
     panel::{Caption, Field, Panel, Pick, UNDER_HEADER, use_typing},
 };
 
@@ -34,6 +34,7 @@ pub(crate) fn Header(
     on_layout: EventHandler<Layout>,
     on_panel: EventHandler<HeaderPanel>,
     on_help: EventHandler<()>,
+    #[props(default)] on_projects: Option<EventHandler<()>>,
 ) -> Element {
     let on = filters.on();
     let board = layout == Layout::Board;
@@ -43,20 +44,22 @@ pub(crate) fn Header(
     } else {
         rsx! { SquareKanban { size: 18 } }
     };
-    let done_icon = if filters.active {
-        rsx! { Eye { size: 18 } }
-    } else {
-        rsx! { EyeOff { size: 18 } }
-    };
-    let (active, relevant, completed) = (filters.clone(), filters.clone(), filters.clone());
+    let (active, relevant, viewed) = (filters.clone(), filters.clone(), filters.clone());
     rsx! {
-        div { class: "-mx-4 -mt-5 pb-1 sm:-mx-8 md:hidden",
+        div { class: "md:hidden",
             SectionHeader {
                 title: "To-dos",
-                action: rsx! { ListFilter { size: 20 } },
-                action_label: "Filter",
+                action: rsx! { Search { size: 20 } },
+                action_label: "Search and filter",
                 action_text: (on > 0).then(|| on.to_string()),
                 on_action: move |()| on_panel.call(HeaderPanel::Filter),
+                if let Some(projects) = on_projects {
+                    SectionMenuItem {
+                        label: "Projects",
+                        icon: rsx! { FolderKanban { size: 18 } },
+                        on_click: move |()| projects.call(()),
+                    }
+                }
                 SectionMenuItem {
                     label: if board { "Show as a list" } else { "Show as a board" },
                     icon: other_icon,
@@ -67,19 +70,9 @@ pub(crate) fn Header(
                     icon: rsx! { SlidersHorizontal { size: 18 } },
                     on_click: move |()| on_panel.call(HeaderPanel::Display),
                 }
-                if !board {
-                    SectionMenuItem {
-                        label: if filters.active { "Show completed" } else { "Hide completed" },
-                        icon: done_icon,
-                        on_click: move |()| {
-                            on_change
-                                .call(Filters {
-                                    active: !completed.active,
-                                    ..completed.clone()
-                                });
-                        },
-                    }
-                }
+            }
+            if !board {
+                Views { on: filters.view, on_view: move |view| on_change.call(Filters { view, ..viewed.clone() }) }
             }
         }
         header { class: "hidden items-center gap-2 md:flex",
@@ -112,6 +105,25 @@ pub(crate) fn Header(
                     title: "Keyboard shortcuts",
                     onclick: move |_| on_help.call(()),
                     Keyboard { size: 16 }
+                }
+            }
+        }
+    }
+}
+
+/// Which to-dos, as words under a phone's title.
+#[component]
+fn Views(on: View, on_view: EventHandler<View>) -> Element {
+    rsx! {
+        div { class: "flex h-11 items-center gap-[22px] px-5", role: "group", aria_label: "Which to-dos",
+            for view in View::ALL {
+                button {
+                    key: "{view.word()}",
+                    r#type: "button",
+                    class: if view == on { "h-11 text-base font-semibold text-foreground active:opacity-60" } else { "h-11 text-base font-medium text-foreground/45 active:opacity-60" },
+                    aria_pressed: if view == on { "true" } else { "false" },
+                    onclick: move |_| on_view.call(view),
+                    "{view.label()}"
                 }
             }
         }
@@ -213,7 +225,7 @@ pub(crate) fn ActiveFilters(filters: Filters, names: Vec<(ProjectId, String)>, c
         format!("{count} to-dos")
     };
     rsx! {
-        div { class: "flex flex-wrap items-center gap-2 px-1",
+        div { class: "flex flex-wrap items-center gap-x-4 gap-y-1 px-5 md:gap-2 md:px-1",
             if searching {
                 FilterChip { label: quoted, on_remove: move |()| on_change.call(unsearched.clone()) }
             }
@@ -230,7 +242,7 @@ pub(crate) fn ActiveFilters(filters: Filters, names: Vec<(ProjectId, String)>, c
             span { class: "px-1 text-[13px] tabular-nums text-muted-foreground", "{left}" }
             button {
                 r#type: "button",
-                class: "tap rounded-md px-2 py-1 text-[13px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                class: "tap rounded-md py-1 text-[15px] font-medium text-foreground transition-colors md:px-2 md:text-[13px] md:hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 onclick: move |_| on_change.call(cleared.clone()),
                 "Clear"
             }
@@ -244,7 +256,7 @@ fn FilterChip(label: String, on_remove: EventHandler<()>) -> Element {
     rsx! {
         button {
             r#type: "button",
-            class: "tap inline-flex h-9 min-w-0 max-w-[16rem] items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 pl-3 pr-2.5 text-[13px] text-foreground transition-colors hover:bg-primary/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8",
+            class: "tap inline-flex h-9 min-w-0 max-w-[16rem] items-center gap-1.5 text-[15px] text-lilac transition-colors active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8 md:rounded-full md:border md:border-primary/40 md:bg-primary/15 md:pl-3 md:pr-2.5 md:text-[13px] md:text-foreground md:hover:bg-primary/25",
             aria_label: "Remove filter {label}",
             onclick: move |_| on_remove.call(()),
             span { class: "truncate", "{label}" }
@@ -345,7 +357,7 @@ fn Tick(label: String, on: bool, on_toggle: EventHandler<bool>) -> Element {
             r#type: "button",
             role: "checkbox",
             aria_checked: "{on}",
-            class: "flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[16px] text-foreground active:bg-foreground/[0.06] focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent",
+            class: "flex min-h-[54px] w-full items-center gap-3 rounded-lg px-2 text-left text-[17px] text-foreground active:bg-foreground/5 focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent",
             onclick: move |_| on_toggle.call(!on),
             span { class: "flex size-5 shrink-0 items-center justify-center rounded-md border md:size-4 md:rounded {look}",
                 if on {
@@ -368,7 +380,7 @@ pub(crate) fn DisplayPanel(filters: Filters, layout: Layout, on_change: EventHan
     rsx! {
         Panel { title: "Display", place: UNDER_HEADER, on_close,
             Caption { label: "Sort by" }
-            div { class: "flex flex-wrap gap-2 px-1",
+            div { class: "flex flex-wrap gap-x-[22px] px-2 md:gap-2 md:px-1",
                 for sort in Sort::ALL {
                     Pick {
                         key: "{sort.word()}",
@@ -382,7 +394,7 @@ pub(crate) fn DisplayPanel(filters: Filters, layout: Layout, on_change: EventHan
                 }
             }
             Caption { label: "I'm at" }
-            div { class: "flex flex-wrap gap-2 px-1",
+            div { class: "flex flex-wrap gap-x-[22px] px-2 md:gap-2 md:px-1",
                 for (place, label) in places {
                     Pick {
                         key: "{label}",

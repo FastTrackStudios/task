@@ -9,9 +9,10 @@ use kit::Device;
 
 use crate::{
     Layout,
-    board::{Filters, Sort},
+    board::{Filters, Sort, View},
 };
 
+const VIEW: &str = "todo.view";
 const ACTIVE: &str = "todo.filter.active";
 const RELEVANT: &str = "todo.filter.relevant";
 const PICKS: &str = "todo.filter.picks";
@@ -25,6 +26,7 @@ const WORDS: &str = "todo.add.words";
 /// The filters as they were left on this device.
 pub fn filters(device: &Device) -> Filters {
     Filters {
+        view: View::from_word(&device.get(VIEW).unwrap_or_default()),
         active: device.flag(ACTIVE, true),
         relevant: device.flag(RELEVANT, true),
         location: device.get(LOCATION).unwrap_or_default(),
@@ -42,6 +44,7 @@ pub fn filters(device: &Device) -> Filters {
 
 /// Keep the filters for the next visit.
 pub fn keep_filters(device: &Device, filters: &Filters) {
+    device.set(VIEW, filters.view.word());
     device.set_flag(ACTIVE, filters.active);
     device.set_flag(RELEVANT, filters.relevant);
     device.set(LOCATION, &filters.location);

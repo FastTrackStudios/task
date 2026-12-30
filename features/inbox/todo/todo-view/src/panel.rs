@@ -164,7 +164,7 @@ pub(crate) fn Field(
     });
     let entered = use_callback(move |()| on_enter.call(()));
     rsx! {
-        label { class: "mb-1 flex h-12 items-center gap-2.5 rounded-full bg-foreground/[0.07] px-4 text-muted-foreground md:h-9 md:rounded-lg md:px-3",
+        label { class: "mb-1 flex h-[54px] items-center gap-3 border-b border-foreground/7 px-2 text-foreground/45 md:h-9 md:gap-2.5 md:rounded-lg md:border-0 md:bg-foreground/[0.07] md:px-3 md:text-muted-foreground",
             Search { size: 16 }
             FieldWords { typing, placeholder, on_typed: typed, on_enter: entered }
         }
@@ -178,7 +178,7 @@ fn FieldWords(typing: Typing, placeholder: String, on_typed: Callback<String>, o
     let words = typing.written();
     rsx! {
         input {
-            class: "min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:text-[13px]",
+            class: "min-w-0 flex-1 bg-transparent text-[17px] text-foreground outline-none placeholder:text-foreground/35 md:text-[13px] md:placeholder:text-muted-foreground",
             r#type: "text",
             autocomplete: "off",
             aria_label: "{placeholder}",
@@ -204,14 +204,14 @@ fn FieldWords(typing: Typing, placeholder: String, on_typed: Callback<String>, o
 #[component]
 pub(crate) fn Pick(label: String, on: bool, on_pick: EventHandler<()>) -> Element {
     let look = if on {
-        "border-primary bg-primary/15 font-medium text-foreground"
+        "font-semibold text-foreground md:border-primary md:bg-primary/15 md:font-medium"
     } else {
-        "border-border text-muted-foreground active:bg-foreground/[0.06] md:hover:bg-accent md:hover:text-foreground"
+        "text-foreground/45 active:opacity-60 md:border-border md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground"
     };
     rsx! {
         button {
             r#type: "button",
-            class: "inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3.5 text-[15px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:px-3 md:text-[13px] {look}",
+            class: "inline-flex min-h-11 items-center justify-center text-[17px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-11 md:rounded-full md:border md:px-3 md:text-[13px] {look}",
             aria_pressed: "{on}",
             onclick: move |_| on_pick.call(()),
             "{label}"
@@ -237,7 +237,7 @@ pub(crate) fn Line(
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[16px] active:bg-foreground/[0.06] focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent {tone}",
+            class: "flex min-h-[54px] w-full items-center gap-3.5 rounded-lg px-2 text-left text-[17px] active:bg-foreground/5 focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent {tone}",
             onclick: move |_| on_pick.call(()),
             span { class: "flex w-5 shrink-0 justify-center {tint}", {icon} }
             span { class: "min-w-0 flex-1 truncate", "{label}" }

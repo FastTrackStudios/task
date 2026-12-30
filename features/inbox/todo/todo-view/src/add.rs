@@ -146,7 +146,8 @@ pub(crate) fn QuickAdd(names: Vec<(ProjectId, String)>, on_add: Callback<String,
         }
     });
     rsx! {
-        div { class: "flex flex-col gap-2",
+        // A phone writes a new one on the capture button.
+        div { class: "hidden flex-col gap-2 md:flex",
             div { class: "flex items-center gap-2 rounded-xl border border-border bg-card pl-3 pr-1 transition-colors focus-within:border-primary/50",
                 span { class: "shrink-0 text-muted-foreground", Plus { size: 18 } }
                 AddField { typing, on_typed: typed, on_enter: submit }

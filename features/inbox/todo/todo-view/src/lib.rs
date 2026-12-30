@@ -49,7 +49,7 @@ use todo::{TodoAction, TodoId, Todos as _, TodosRef};
 
 pub use add::preview_chips;
 use add::{QuickAdd, todo_of, unknown_project};
-use board::{Act, Filters, Here, Move, key_for, landing, moves, toast_for, way_back};
+use board::{Act, Filters, Here, Move, View, key_for, landing, left_running, moves, toast_for, way_back};
 pub use detail::TodoDetail;
 use header::{ActiveFilters, DisplayPanel, FilterPanel, Header, HeaderPanel};
 use kanban::Board;
@@ -87,7 +87,7 @@ pub enum Layout {
 
 /// Send an action, and say what it did with an Undo where something was
 /// taken away.
-fn send(services: &TodoServices, toasts: &mut Toasts, action: TodoAction) {
+fn send(services: &TodoServices, environment: &Environment, toasts: &mut Toasts, action: TodoAction) {
     let before = match &action {
         TodoAction::Complete { id, .. } | TodoAction::Cancel { id } | TodoAction::Delete { id } => {
             let list = services.todos.list();
@@ -102,6 +102,9 @@ fn send(services: &TodoServices, toasts: &mut Toasts, action: TodoAction) {
     let Some((todo, list)) = before else {
         return;
     };
+    if left_running(&list, &services.todos.list(), &services.timers.log()) {
+        let _ = services.timers.execute(TimerAction::Stop { at: environment.now() });
+    }
     let Some(title) = toast_for(&action, &todo) else {
         return;
     };
@@ -237,6 +240,15 @@ fn here(filters: &Filters, phone: bool, environment: &Environment) -> Here {
     }
 }
 
+/// The filters as this device can show them: the words that change the view
+/// are a phone's, so a desk is never left in one it has no way out of.
+fn in_reach(filters: &Filters, phone: bool) -> Filters {
+    Filters {
+        view: if phone { filters.view } else { View::Active },
+        ..filters.clone()
+    }
+}
+
 /// What the screen is looking through: enough to say where a new to-do goes.
 struct Look {
     names: Vec<(ProjectId, String)>,
@@ -271,6 +283,9 @@ pub fn TodoView(
     /// Opens a to-do in full. Without it, it opens here, over the list.
     #[props(default)]
     on_open: Option<EventHandler<TodoId>>,
+    /// Leads to the projects, which have no tab on a phone.
+    #[props(default)]
+    on_open_projects: Option<EventHandler<()>>,
 ) -> Element {
     let environment = use_environment();
     let device = use_device();
@@ -289,7 +304,7 @@ pub fn TodoView(
     let mut phone = use_signal(|| false);
     let mut names = use_signal(|| stores.borrow().names.clone());
     let mut drawn = use_signal(|| {
-        let filters = filters.peek();
+        let filters = in_reach(&filters.peek(), false);
         shown(
             &stores.borrow(),
             &filters,
@@ -307,7 +322,7 @@ pub fn TodoView(
         let (stores, environment) = (stores.clone(), environment.clone());
         move |()| {
             let next = {
-                let filters = filters.peek();
+                let filters = in_reach(&filters.peek(), *phone.peek());
                 shown(
                     &stores.borrow(),
                     &filters,
@@ -387,7 +402,7 @@ pub fn TodoView(
             let moving = services.timers.log().in_progress(&For::Todo(todo.id.0.clone()));
             for step in moves(&act, &todo, moving, environment.today()) {
                 match step {
-                    Move::Todo(action) => send(&services, &mut toasts, action),
+                    Move::Todo(action) => send(&services, &environment, &mut toasts, action),
                     Move::Start(id) => track(&services, &environment, &id, &todo.title, false),
                     Move::Stop => track(&services, &environment, &todo.id, &todo.title, true),
                     Move::NeedsPerson => menu.set(Some(MenuAt {
@@ -461,10 +476,14 @@ pub fn TodoView(
     let width = if laid_out == Layout::Board { "max-w-none" } else { "max-w-5xl" };
     let held = drawn.held.phrase();
     let relevant = current.clone();
-    let nothing = if narrowed { "Nothing matches" } else { "Nothing to do right now" };
+    let nothing = if narrowed {
+        "Nothing matches"
+    } else {
+        in_reach(&current, phone()).view.nothing()
+    };
     rsx! {
         div {
-            class: "relative mx-auto flex w-full flex-col gap-3 px-4 pt-5 pb-6 sm:px-8 {width}",
+            class: "relative mx-auto flex w-full flex-col pb-6 md:gap-3 md:px-8 md:pt-5 {width}",
             "data-todos": "true",
             Listen { on_key: press, on_phone: narrow }
             Header {
@@ -475,6 +494,7 @@ pub fn TodoView(
                 on_layout: relayout,
                 on_panel: move |which| panel.set(Some(which)),
                 on_help: move |()| help.toggle(),
+                on_projects: on_open_projects,
             }
             QuickAdd { names: names(), on_add: add }
             if narrowed {

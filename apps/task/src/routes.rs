@@ -283,6 +283,9 @@ fn TodosPage() -> Element {
             on_open: move |id: TodoId| {
                 navigator.push(Route::TodoPage { id: id.0 });
             },
+            on_open_projects: move |()| {
+                navigator.push(Route::ProjectsPage { id: Vec::new() });
+            },
         }
     }
 }

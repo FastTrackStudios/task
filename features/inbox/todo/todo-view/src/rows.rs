@@ -16,8 +16,8 @@ use todo::{Priority, Status, Todo, TodoId, TodoList};
 use crate::{
     Layout,
     board::{
-        COLUMNS, Column, Facet, Filters, Held, Here, column_of, context_name, days_late, due_pill, estimate_word, facets_of, filter,
-        late_label,
+        COLUMNS, Column, Facet, Filters, Held, Here, View, column_of, context_name, days_late, due_pill, estimate_word, facets_of, filter,
+        late_label, priority_word,
     },
     remember::Folds,
 };
@@ -71,6 +71,31 @@ pub enum Kind {
     Unsorted,
     Anytime,
     Done,
+}
+
+/// What a phone's row says under its title, in one line: the words, and
+/// whether they are a warning.
+pub fn facts(row: &RowData) -> Vec<(String, bool)> {
+    let urgent = matches!(row.priority, Priority::High | Priority::Critical) && !row.status.is_terminal();
+    let due = row.due.as_ref().filter(|_| row.late.is_none()).map(|(label, _)| label.clone());
+    let mut out: Vec<(String, bool)> = Vec::new();
+    out.extend(row.late.clone().map(|late| (late, true)));
+    out.extend(urgent.then(|| (priority_word(row.priority).to_string(), true)));
+    // Today says it already, by where the row stands.
+    out.extend(due.filter(|label| label != "Today").map(|label| (label, false)));
+    let quiet = [
+        (row.status == Status::Cancelled).then(|| "Won't do".to_string()),
+        row.waiting.clone(),
+        row.subtasks.map(|(done, all)| format!("{done} of {all}")),
+        row.estimate.clone(),
+        row.project.clone(),
+        row.parent.clone(),
+        row.repeats.then(|| "repeats".to_string()),
+    ];
+    out.extend(quiet.into_iter().flatten().map(|word| (word, false)));
+    out.extend(row.contexts.iter().map(|context| (format!("@{context}"), false)));
+    out.extend(row.tags.iter().map(|tag| (format!("#{tag}"), false)));
+    out
 }
 
 impl Kind {
@@ -218,6 +243,8 @@ pub fn shown(stores: &Stores, filters: &Filters, layout: Layout, today: Date, he
     let reader = Reader::new(stores, today);
     let filters = Filters {
         active: filters.active && layout == Layout::List,
+        // The board has a column for each.
+        view: if layout == Layout::Board { View::Active } else { filters.view },
         ..filters.clone()
     };
     let visible = filter(&stores.list, &reader.log, &stores.names, &filters, today, here);
@@ -232,6 +259,11 @@ pub fn shown(stores: &Stores, filters: &Filters, layout: Layout, today: Date, he
     match layout {
         Layout::List => {
             out.sections = sections(&reader, &visible.shown, &visible.triage, &filters);
+            if filters.view == View::Someday {
+                out.sections
+                    .retain(|section| matches!(section.kind, Kind::Unsorted | Kind::Anytime));
+                out.count = out.sections.iter().map(|section| section.count).sum();
+            }
             out.late = out
                 .sections
                 .iter()
@@ -308,8 +340,8 @@ fn sections(reader: &Reader, shown: &[&Todo], unsorted: &[&Todo], filters: &Filt
                 count: todos.len(),
                 // What was searched for is never behind a fold.
                 open_at_first: match kind {
-                    Kind::Unsorted => only_unsorted || narrowed,
-                    Kind::Done => narrowed,
+                    Kind::Unsorted => only_unsorted || narrowed || filters.view != View::Active,
+                    Kind::Done => narrowed || filters.view == View::Done,
                     _ => true,
                 },
                 groups: groups(reader, kind, todos),

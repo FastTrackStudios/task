@@ -18,7 +18,7 @@ use crate::{
     board::{Act, priority_pill, priority_word},
     menu::{MenuAt, Page},
     remember::Folds,
-    rows::{RowData, Section, cut, group_key, subtasks_key},
+    rows::{RowData, Section, cut, facts, group_key, subtasks_key},
 };
 
 /// What a row, a card or a heading can ask the screen for.
@@ -105,21 +105,25 @@ pub(crate) fn edge(priority: Priority) -> Edge {
 fn Heading(label: String, count: usize, open: bool, #[props(default)] small: bool, on_fold: EventHandler<()>) -> Element {
     let turn = if open { "rotate-90" } else { "" };
     let look = if small {
-        "min-h-11 pl-3 text-[13px] font-medium text-foreground/80 md:min-h-8"
+        "min-h-11 text-[15px] font-medium text-foreground/70 md:min-h-8 md:pl-3 md:text-[13px] md:text-foreground/80"
     } else {
-        "min-h-11 text-xs font-semibold uppercase tracking-wider text-muted-foreground md:min-h-9"
+        "min-h-11 text-[15px] font-semibold text-foreground/50 md:min-h-9 md:text-xs md:uppercase md:tracking-wider md:text-muted-foreground"
     };
     rsx! {
         h2 { class: "flex",
             button {
                 r#type: "button",
-                class: "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {look}",
+                class: "flex min-w-0 flex-1 items-center gap-2 px-5 text-left transition-colors active:opacity-60 md:gap-1.5 md:rounded-md md:px-2 md:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {look}",
                 aria_expanded: "{open}",
                 onclick: move |_| on_fold.call(()),
-                span { class: "flex w-[22px] shrink-0 justify-center transition-transform duration-150 {turn}", ChevronRight { size: 14 } }
+                span { class: "hidden w-[22px] shrink-0 justify-center transition-transform duration-150 md:flex {turn}", ChevronRight { size: 14 } }
                 span { class: "min-w-0 truncate", "{label}" }
-                span { class: "shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium normal-case leading-none tracking-normal tabular-nums text-muted-foreground",
+                span { class: "shrink-0 font-medium tabular-nums text-foreground/35 md:rounded-full md:bg-muted md:px-2 md:py-0.5 md:text-xs md:normal-case md:leading-none md:tracking-normal md:text-muted-foreground",
                     "{count}"
+                }
+                // Folded: a phone shows it only then.
+                if !open {
+                    span { class: "ml-auto text-foreground/35 md:hidden", ChevronRight { size: 18 } }
                 }
             }
         }
@@ -184,7 +188,7 @@ pub(crate) fn SectionView(section: Section, late: Vec<TodoId>) -> Element {
             if left > 0 {
                 button {
                     r#type: "button",
-                    class: "mt-1 flex min-h-11 items-center self-start rounded-lg px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
+                    class: "flex min-h-[54px] items-center self-start pl-14 pr-5 text-[15px] font-medium text-foreground/50 transition-colors active:opacity-60 md:mt-1 md:rounded-lg md:px-3 md:text-[13px] md:text-muted-foreground md:hover:bg-accent md:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
                     onclick: move |_| limit += page,
                     "Show {more} more"
                 }
@@ -201,13 +205,13 @@ fn LateBand(late: Vec<TodoId>) -> Element {
     let count = late.len();
     let days = [("All to today", 0), ("Tomorrow", 1)];
     rsx! {
-        div { class: "mx-2 mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-rose-500/10 py-1 pl-3 pr-1 text-[13px]",
+        div { class: "flex flex-wrap items-center gap-x-5 pl-5 pr-5 text-[15px] md:mx-2 md:mb-1 md:gap-x-2 md:gap-y-1 md:rounded-lg md:bg-rose-500/10 md:py-1 md:pl-3 md:pr-1 md:text-[13px]",
             span { class: "mr-auto font-medium tabular-nums text-rose-400", "{count} overdue" }
             for (word, ahead) in days {
                 button {
                     key: "{word}",
                     r#type: "button",
-                    class: "flex min-h-11 items-center rounded-md px-2.5 font-medium text-foreground transition-colors hover:bg-foreground/10 active:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
+                    class: "flex min-h-11 items-center font-medium text-foreground transition-colors active:opacity-60 md:rounded-md md:px-2.5 md:hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
                     onclick: {
                         let (late, environment) = (late.clone(), environment.clone());
                         move |_| hands.all_due.call((late.clone(), environment.today().plus_days(ahead)))
@@ -312,10 +316,11 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
     let hold = use_hold();
     let mut menu = hands.menu;
     let done = row.status.is_terminal();
+    let facts = facts(&row);
     let place = match row.depth {
-        0 => "pl-2",
-        1 => "ml-[19px] rounded-l-none border-l border-border/60 pl-3",
-        _ => "ml-[42px] rounded-l-none border-l border-border/60 pl-3",
+        0 => "pl-5 md:pl-2",
+        1 => "pl-[3.5rem] md:ml-[19px] md:rounded-l-none md:border-l md:border-border/60 md:pl-3",
+        _ => "pl-[5.75rem] md:ml-[42px] md:rounded-l-none md:border-l md:border-border/60 md:pl-3",
     };
     let strike = if done {
         "text-muted-foreground line-through"
@@ -334,7 +339,7 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
     });
     rsx! {
         div {
-            class: "group flex min-h-11 cursor-pointer select-none items-start gap-3 rounded-lg py-[11px] pr-2 transition-colors [-webkit-touch-callout:none] hover:bg-accent/30 active:bg-foreground/[0.04] has-[[data-row-focus]:focus-visible]:bg-accent/50 md:min-h-9 md:py-[7px] {place}",
+            class: "group flex min-h-[54px] cursor-pointer select-none items-center gap-3.5 transition-colors [-webkit-touch-callout:none] active:bg-foreground/5 md:items-start md:gap-3 md:rounded-lg md:pr-2 md:hover:bg-accent/30 md:active:bg-foreground/[0.04] has-[[data-row-focus]:focus-visible]:bg-accent/50 md:min-h-9 md:py-[7px] {place}",
             "data-todo-row": "{row.id}",
             onclick: {
                 let (hold, id) = (hold.clone(), id.clone());
@@ -386,14 +391,24 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
                     }
                 },
             }
-            div { class: "flex min-w-0 flex-1 flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-3",
+            div { class: "flex min-h-[54px] min-w-0 flex-1 flex-col justify-center border-b border-foreground/7 py-2 pr-5 md:min-h-0 md:justify-start md:gap-1.5 md:border-0 md:p-0 lg:flex-row lg:items-center lg:gap-3",
                 button {
                     r#type: "button",
                     "data-row-focus": "true",
                     class: "min-w-0 rounded-sm text-left focus-visible:outline-none",
-                    span { class: "line-clamp-2 break-words text-[16px] leading-[22px] md:text-[14px] {strike}", "{row.title}" }
+                    span { class: "line-clamp-1 break-words text-[17px] leading-[22px] md:line-clamp-2 md:text-[14px] {strike}", "{row.title}" }
                 }
-                div { class: "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden lg:ml-auto lg:max-w-[60%] lg:shrink-0 lg:justify-end",
+                if !facts.is_empty() {
+                    span { class: "truncate text-[14px] leading-5 tabular-nums text-foreground/45 md:hidden",
+                        for (at, (word, warns)) in facts.into_iter().enumerate() {
+                            if at > 0 {
+                                " · "
+                            }
+                            span { key: "{at}", class: if warns { "text-rose-400" } else { "" }, "{word}" }
+                        }
+                    }
+                }
+                div { class: "hidden min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 empty:hidden md:flex lg:ml-auto lg:max-w-[60%] lg:shrink-0 lg:justify-end",
                     Marks { row: row.clone(), folded }
                     if row.unsorted {
                         button {
@@ -408,6 +423,34 @@ pub(crate) fn TodoRow(row: RowData, folded: Option<bool>) -> Element {
                             "Project"
                         }
                     }
+                }
+            }
+            if let Some(folded) = folded {
+                button {
+                    r#type: "button",
+                    class: "-ml-3.5 flex size-11 shrink-0 items-center justify-center text-foreground/35 active:opacity-60 md:hidden",
+                    aria_expanded: "{!folded}",
+                    aria_label: "Subtasks",
+                    onclick: {
+                        let id = id.clone();
+                        move |event: MouseEvent| {
+                            event.stop_propagation();
+                            hands.fold.call((subtasks_key(&id), true));
+                        }
+                    },
+                    span { class: if folded { "transition-transform duration-150" } else { "rotate-90 transition-transform duration-150" }, ChevronRight { size: 18 } }
+                }
+            }
+            if row.unsorted {
+                button {
+                    r#type: "button",
+                    class: "-ml-3.5 flex size-11 shrink-0 items-center justify-center text-foreground/45 active:opacity-60 md:hidden",
+                    aria_label: "Choose a project",
+                    onclick: move |event| {
+                        event.stop_propagation();
+                        open_menu.call((Page::Projects, None));
+                    },
+                    Folder { size: 20 }
                 }
             }
             // A finger has the long press; nothing it can't see is under it.
@@ -470,7 +513,7 @@ pub(crate) fn Nothing(words: String) -> Element {
 #[component]
 pub(crate) fn HeldBack(words: String, on_show: EventHandler<()>) -> Element {
     rsx! {
-        div { class: "flex flex-wrap items-center gap-x-1 px-2 text-[13px] text-muted-foreground",
+        div { class: "flex flex-wrap items-center gap-x-1 px-5 text-[14px] text-foreground/45 md:px-2 md:text-[13px] md:text-muted-foreground",
             span { "{words}" }
             button {
                 r#type: "button",

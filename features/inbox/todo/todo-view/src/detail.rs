@@ -870,8 +870,8 @@ fn OneTodo(services: TodoServices, id: TodoId, on_close: EventHandler<()>, on_op
     });
     // A field of it.
     let on_act = use_callback({
-        let services = services.clone();
-        move |action: TodoAction| send(&services, &mut toasts, action)
+        let (services, environment) = (services.clone(), environment.clone());
+        move |action: TodoAction| send(&services, &environment, &mut toasts, action)
     });
     let on_add = use_callback({
         let (services, environment, id) = (services.clone(), environment.clone(), id.clone());
