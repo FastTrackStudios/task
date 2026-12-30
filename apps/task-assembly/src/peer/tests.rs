@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use caldav::{Account, AccountId, Accounts, CalendarState};
 use caldav_fake::{MemoryAccounts, MemoryServer};
-use event::{EventId, Events};
+use document_items::Document;
+use event::{EventAction, EventId, Events, EventsRef, Scope};
+use event_document::EventDocument;
 use event_fake::MemoryEvents;
 use futures_executor::block_on;
 use peer_config::{Secret, Secrets};
 use peer_server::{files::SharedSecrets, sync::Syncer};
-use time::{FixedZones, Instant};
+use time::{FixedZones, Instant, Zone};
 
-use super::CaldavSyncer;
+use super::{CaldavSyncer, Held};
 
 const SERVER: &str = "https://fake.test/";
 
@@ -54,7 +56,24 @@ fn world() -> World {
     }
 }
 
+fn held(events: Document, loaded: bool) -> Held {
+    Held {
+        events,
+        loaded: Box::new(move || loaded),
+    }
+}
+
 fn syncer(world: &World, kept: bool) -> CaldavSyncer<impl Fn() -> Result<caldav_fake::Http, String> + Send + Sync + 'static, FixedZones> {
+    syncer_over(world, world.events.clone(), held(Document::local(), true), kept)
+}
+
+/// The syncer over other events than the world's own.
+fn syncer_over(
+    world: &World,
+    events: EventsRef,
+    held: Held,
+    kept: bool,
+) -> CaldavSyncer<impl Fn() -> Result<caldav_fake::Http, String> + Send + Sync + 'static, FixedZones> {
     let mut secrets = Secrets::default();
     if kept {
         secrets.set_account(
@@ -68,11 +87,50 @@ fn syncer(world: &World, kept: bool) -> CaldavSyncer<impl Fn() -> Result<caldav_
     let server = world.server.clone();
     CaldavSyncer::new(
         world.accounts.clone(),
-        world.events.clone(),
+        events,
         Arc::new(SharedSecrets::fixed(secrets)),
         move || Ok(server.http()),
         FixedZones,
+        Zone::utc(),
+        held,
     )
+}
+
+#[test]
+fn an_event_deleted_here_is_removed_there_and_one_a_new_computer_has_not_got_is_not() {
+    let world = world();
+    world.server.put_raw("work", "u1.ics", &ics("u1", "Council"));
+    world.server.put_raw("work", "u2.ics", &ics("u2", "Rehearsal"));
+    let document = Document::local();
+    let events = Arc::new(EventDocument::new(document.clone()));
+    let here = syncer_over(&world, events.clone(), held(document, true), true);
+    assert_eq!(block_on(here.sync(&world.id, Instant(1_797_100_000))).expect("synced").created, 2);
+    events
+        .execute(EventAction::Delete {
+            id: EventId("u1".into()),
+            scope: Scope::All,
+            occurrence: None,
+        })
+        .expect("deleted");
+    assert_eq!(block_on(here.sync(&world.id, Instant(1_797_100_300))).expect("synced").deleted, 1);
+    assert_eq!(world.server.names("work"), ["u2.ics"]);
+
+    // The same account, over events that lost u2 without anyone deleting it.
+    let empty = Document::local();
+    let events = Arc::new(EventDocument::new(empty.clone()));
+    let new = syncer_over(&world, events, held(empty, true), true);
+    let summary = block_on(new.sync(&world.id, Instant(1_797_100_600))).expect("synced");
+    assert_eq!((summary.deleted, summary.said.len()), (0, 1), "{summary:?}");
+    assert_eq!(world.server.names("work"), ["u2.ics"]);
+}
+
+#[test]
+fn nothing_is_asked_of_the_server_until_tasks_documents_are_loaded() {
+    let world = world();
+    let loading = syncer_over(&world, world.events.clone(), held(Document::local(), false), true);
+    let why = block_on(loading.sync(&world.id, Instant(1_797_100_000))).expect_err("not yet");
+    assert!(why.contains("loaded"), "{why}");
+    assert!(world.server.requests().is_empty());
 }
 
 #[test]

@@ -10,7 +10,7 @@
 //! does is in `peer-server`.
 
 mod sync;
-use sync::CaldavSyncer;
+use sync::{CaldavSyncer, Held};
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -153,6 +153,12 @@ pub fn needs_documents(command: &Command) -> bool {
 }
 
 fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer, StartError> {
+    let live = connection.live.clone();
+    let held = Held {
+        events: live.source().open(event_document::NAME),
+        // Asked, not waited for: the round after finds them loaded.
+        loaded: Box::new(move || live.wait_synced(Duration::ZERO)),
+    };
     Ok(CaldavSyncer::new(
         connection.accounts.clone(),
         connection.services.events.clone(),
@@ -160,6 +166,8 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
         || caldav_client::ReqwestTransport::new().map_err(|why| why.to_string()),
         // A file's `local` is what the file says it is, not where the owner is.
         ZoneDatabase,
+        Zone::new(config.zone.clone()),
+        held,
     ))
 }
 

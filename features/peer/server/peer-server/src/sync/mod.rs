@@ -14,8 +14,8 @@ use time::Instant;
 
 use crate::clock::Clock;
 
-/// What one account's sync came to, in numbers a log can hold. No event's
-/// words, no address.
+/// What one account's sync came to, in numbers a log can hold: no event's
+/// words, no address. `said` alone isn't for the log.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Summary {
     /// Calendars synced.
@@ -28,6 +28,9 @@ pub struct Summary {
     pub conflicts: usize,
     /// Things that couldn't be done.
     pub problems: usize,
+    /// The same, in words, for the person who asks for a sync in a terminal.
+    /// They name paths and ids.
+    pub said: Vec<String>,
     /// Why it stopped early (sign-in refused, unreachable), if it did.
     pub stopped: Option<String>,
 }
@@ -86,6 +89,9 @@ pub fn describe(done: &[(AccountId, Result<Summary, String>)]) -> String {
                     done.problems,
                     done.stopped.as_ref().map_or(String::new(), |why| format!("; stopped: {why}")),
                 ));
+                for problem in &done.said {
+                    out.push_str(&format!("  {problem}\n"));
+                }
             }
             Err(why) => out.push_str(&format!("{id}: not synced: {why}\n")),
         }

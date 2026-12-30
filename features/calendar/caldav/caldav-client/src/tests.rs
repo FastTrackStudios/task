@@ -6,15 +6,18 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use caldav::{Account, AccountId, Accounts, CalendarState, Credentials, Outgoing, Remote, RemoteError, Since, sync::resource_href};
+use caldav::{
+    Account, AccountId, Accounts, CalendarState, Credentials, Outgoing, Remote, RemoteError, Since,
+    sync::{Absent, Report, resource_href},
+};
 use caldav_fake::{MemoryAccounts, MemoryServer};
 use caldav_wire::http::{Request, Response, Transport, TransportError};
 use event::{Change, Event, EventAction, EventId, Events, Outside, Scope};
 use event_fake::MemoryEvents;
 use futures_executor::block_on;
-use time::{Instant, When, Zoned};
+use time::{Date, FixedZones, Instant, When, Zone, Zoned};
 
-use crate::{HttpRemote, SyncError, sync_account};
+use crate::{AccountReport, HttpRemote, Kept, SyncError};
 
 // ── a tape: answers recorded in the shape a provider gives ──────────────
 
@@ -396,6 +399,28 @@ fn a_server_that_cannot_list_changes_is_asked_for_its_ctag_then_its_etags() {
 }
 
 #[test]
+fn a_path_the_server_spells_another_way_is_not_an_event_gone_and_another_come() {
+    let tape = Tape::new(vec![
+        ("PROPFIND", "https://caldav.example.test/dav/c/", ctag_answer("c2")),
+        (
+            "REPORT",
+            "https://caldav.example.test/dav/c/",
+            multistatus(&format!(
+                "{}<D:sync-token>t2</D:sync-token>",
+                found("/dav/c/u1%40example.test.ics", "<D:getetag>\"1\"</D:getetag>")
+            )),
+        ),
+    ]);
+    let since = Since {
+        sync_token: None,
+        ctag: None,
+        known: [("/dav/c/u1@example.test.ics".to_string(), "\"1\"".to_string())].into(),
+    };
+    let pulled = block_on(remote(&tape, "https://caldav.example.test/").pull(CAL.into(), since)).expect("pulled");
+    assert!(pulled.changed.is_empty() && pulled.removed.is_empty(), "{pulled:?}");
+}
+
+#[test]
 fn what_is_not_an_event_is_left_alone_and_named() {
     let tape = Tape::new(vec![
         ("PROPFIND", "https://caldav.example.test/dav/c/", ctag_answer("c1")),
@@ -455,17 +480,23 @@ fn outgoing(etag: Option<&str>, href: Option<&str>) -> Outgoing {
 }
 
 #[test]
-fn a_new_resource_is_put_where_it_must_not_exist_and_its_etag_asked_for_if_not_given() {
+fn a_new_resource_is_put_where_it_must_not_exist_and_read_back_if_no_etag_is_given() {
     let tape = Tape::new(vec![
         ("PUT", "https://caldav.example.test/dav/c/u1.ics", Response::new(201)),
         (
-            "PROPFIND",
+            "GET",
             "https://caldav.example.test/dav/c/u1.ics",
-            multistatus(&found("/dav/c/u1.ics", "<D:getetag>\"abc\"</D:getetag>")),
+            Response::new(200)
+                .with_header("ETag", "\"abc\"")
+                .with_body("text/calendar", ics("u1", "Council")),
         ),
     ]);
     let stored = block_on(remote(&tape, "https://caldav.example.test/").push(CAL.into(), outgoing(None, None))).expect("stored");
     assert_eq!((stored.href.as_str(), stored.etag.as_str()), ("/dav/c/u1.ics", "\"abc\""));
+    assert!(
+        stored.kept.is_some_and(|kept| kept.events[0].title == "Council"),
+        "what the server made of it is told"
+    );
     let put = &tape.seen()[0];
     assert_eq!(put.header("If-None-Match"), Some("*"));
     assert_eq!(put.header("If-Match"), None);
@@ -489,6 +520,34 @@ fn a_changed_resource_is_put_at_the_version_held_and_a_412_is_the_servers_no() {
         .expect_err("refused");
     assert_eq!(why, RemoteError::PreconditionFailed);
     assert_eq!(tape.seen()[0].header("If-Match"), Some("\"1\""));
+}
+
+#[test]
+fn a_weak_version_is_checked_first_and_sent_as_the_strong_one_it_was_made_of() {
+    let tape = Tape::new(vec![
+        (
+            "PROPFIND",
+            "https://caldav.example.test/dav/c/u1.ics",
+            multistatus(&found("/dav/c/u1.ics", "<D:getetag>W/\"5\"</D:getetag>")),
+        ),
+        (
+            "PUT",
+            "https://caldav.example.test/dav/c/u1.ics",
+            Response::new(204).with_header("ETag", "W/\"6\""),
+        ),
+        (
+            "PROPFIND",
+            "https://caldav.example.test/dav/c/u1.ics",
+            multistatus(&found("/dav/c/u1.ics", "<D:getetag>W/\"7\"</D:getetag>")),
+        ),
+    ]);
+    let remote = remote(&tape, "https://caldav.example.test/");
+    let push = |etag: &str| block_on(remote.push(CAL.into(), outgoing(Some(etag), Some("/dav/c/u1.ics"))));
+    assert_eq!(push("W/\"5\"").map(|stored| stored.etag), Ok("W/\"6\"".to_string()));
+    assert_eq!(tape.seen()[1].header("If-Match"), Some("\"5\""));
+    // Someone else wrote since: nothing is sent.
+    assert_eq!(push("W/\"6\""), Err(RemoteError::PreconditionFailed));
+    assert_eq!(tape.left(), 0);
 }
 
 #[test]
@@ -560,6 +619,28 @@ fn setup() -> (MemoryServer, HttpRemote<caldav_fake::Http>, MemoryEvents, Memory
 
 fn now() -> Instant {
     Instant(1_797_100_000)
+}
+
+/// A sync with all of Task's events loaded, where one that isn't there was
+/// deleted by someone.
+async fn sync_account(
+    remote: &impl Remote,
+    events: &MemoryEvents,
+    accounts: &MemoryAccounts,
+    id: &AccountId,
+    now: Instant,
+) -> Result<AccountReport, SyncError> {
+    let kept = Kept {
+        loaded: true,
+        absent: &|_: &EventId| Absent::Deleted,
+    };
+    crate::sync_account(remote, events, accounts, id, now, kept).await
+}
+
+/// The same, of an account with one calendar: what it did.
+fn synced(remote: &impl Remote, events: &MemoryEvents, accounts: &MemoryAccounts, id: &AccountId) -> Report {
+    let report = block_on(sync_account(remote, events, accounts, id, now())).expect("synced");
+    report.calendars.into_values().next().expect("one calendar")
 }
 
 fn edit_title(events: &MemoryEvents, id: &str, title: &str) {
@@ -793,4 +874,368 @@ fn an_account_that_is_not_kept_is_not_synced() {
     let (_, remote, events, accounts, _) = setup();
     let why = block_on(sync_account(&remote, &events, &accounts, &AccountId("nobody".into()), now())).expect_err("no such");
     assert_eq!(why, SyncError::NoSuchAccount(AccountId("nobody".into())));
+}
+
+// ── nothing is lost, and nothing is removed that shouldn't be ───────────
+
+/// How many events are here, the hidden ones not counted.
+fn shown(events: &MemoryEvents) -> usize {
+    events.calendar().iter().filter(|event| event.tombstone.is_none()).count()
+}
+
+fn remove_here(events: &MemoryEvents, id: &str) {
+    events
+        .execute(EventAction::Delete {
+            id: EventId(id.into()),
+            scope: Scope::All,
+            occurrence: None,
+        })
+        .expect("removed");
+}
+
+#[test]
+fn nothing_is_synced_while_tasks_own_events_are_still_loading() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+    let asked = server.requests().len();
+
+    // Started again: the account's record is here, the events aren't yet.
+    let kept = Kept {
+        loaded: false,
+        absent: &|_: &EventId| Absent::Unknown,
+    };
+    let result = block_on(crate::sync_account(&remote, &MemoryEvents::new(), &accounts, &id, now(), kept));
+    assert_eq!(result, Err(SyncError::NotLoaded));
+    assert_eq!(server.requests().len(), asked, "the server isn't even asked");
+    assert_eq!(server.names("work"), ["u1.ics"]);
+}
+
+#[test]
+fn events_that_are_only_missing_here_stay_on_the_server_and_come_back() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    on_server(&server, "u2", "Rehearsal");
+    synced(&remote, &events, &accounts, &id);
+
+    // The events here are gone, and nothing says anyone deleted them.
+    let events = MemoryEvents::new();
+    let kept = Kept {
+        loaded: true,
+        absent: &|_: &EventId| Absent::Unknown,
+    };
+    let report = block_on(crate::sync_account(&remote, &events, &accounts, &id, now(), kept)).expect("synced");
+    let report = report.calendars.into_values().next().expect("one calendar");
+    assert_eq!((report.deleted, report.problems.len()), (0, 2), "{report:?}");
+    assert_eq!(server.names("work"), ["u1.ics", "u2.ics"]);
+
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.created, report.deleted, shown(&events)), (2, 0, 2), "{report:?}");
+}
+
+#[test]
+fn a_calendar_emptied_here_all_at_once_is_not_emptied_on_the_server() {
+    let (server, remote, events, accounts, id) = setup();
+    for n in 0..8 {
+        on_server(&server, &format!("u{n}"), "Rehearsal");
+    }
+    synced(&remote, &events, &accounts, &id);
+    for n in 0..6 {
+        remove_here(&events, &format!("u{n}"));
+    }
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!(report.deleted, 0, "{report:?}");
+    assert!(report.problems.iter().any(|why| why.contains("6 of 8")), "{report:?}");
+    assert_eq!(server.names("work").len(), 8);
+}
+
+#[test]
+fn of_two_files_that_are_one_event_neither_is_ever_changed_or_removed() {
+    let (server, remote, events, accounts, id) = setup();
+    server.put_raw("work", "copy.ics", &ics("u1", "Council, copied"));
+    server.put_raw("work", "u1.ics", &ics("u1", "Council"));
+    for _ in 0..3 {
+        let report = synced(&remote, &events, &accounts, &id);
+        assert_eq!((report.pushed, report.deleted), (0, 0), "{report:?}");
+        assert_eq!(report.problems.len(), 1, "it is told each time: {report:?}");
+        assert_eq!(shown(&events), 1);
+    }
+    let text = |name: &str| server.ics("work", name).expect("still there");
+    assert!(text("copy.ics").contains("SUMMARY:Council, copied"));
+    assert!(text("u1.ics").contains("SUMMARY:Council\r\n"));
+}
+
+#[test]
+fn an_event_whose_file_was_renamed_on_the_server_stays_shown_and_is_written_where_it_is_now() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+
+    block_on(Remote::remove(
+        &server,
+        server.calendar_href("work"),
+        server.item_href("work", "u1.ics"),
+        None,
+    ))
+    .expect("moved away");
+    server.put_raw("work", "renamed.ics", &ics("u1", "Council"));
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.tombstoned, report.deleted, shown(&events)), (0, 0, 1), "{report:?}");
+
+    edit_title(&events, "u1", "Council at eight");
+    assert_eq!(synced(&remote, &events, &accounts, &id).pushed, 1);
+    assert_eq!(server.names("work"), ["renamed.ics"]);
+    assert!(
+        server
+            .ics("work", "renamed.ics")
+            .expect("there")
+            .contains("SUMMARY:Council at eight")
+    );
+}
+
+/// What happens here while something else is on its way.
+type Meanwhile = Box<dyn FnOnce() + Send>;
+
+/// The server on a bad day: `lists` is whether it lists its calendars, and
+/// `meanwhile` happens while the next write is on its way to it.
+struct Door<R> {
+    remote: R,
+    lists: bool,
+    meanwhile: Mutex<Option<Meanwhile>>,
+}
+
+impl<R: Remote + Sync> Remote for Door<R> {
+    async fn calendars(&self) -> Result<Vec<caldav::RemoteCalendar>, RemoteError> {
+        if self.lists {
+            self.remote.calendars().await
+        } else {
+            Ok(Vec::new())
+        }
+    }
+    async fn pull(&self, calendar: String, since: Since) -> Result<caldav::Pulled, RemoteError> {
+        self.remote.pull(calendar, since).await
+    }
+    async fn fetch(&self, calendar: String, href: String) -> Result<Option<caldav::Resource>, RemoteError> {
+        self.remote.fetch(calendar, href).await
+    }
+    async fn push(&self, calendar: String, outgoing: Outgoing) -> Result<caldav::Stored, RemoteError> {
+        let meanwhile = self.meanwhile.lock().expect("held briefly").take();
+        if let Some(happens) = meanwhile {
+            happens();
+        }
+        self.remote.push(calendar, outgoing).await
+    }
+    async fn remove(&self, calendar: String, href: String, etag: Option<String>) -> Result<(), RemoteError> {
+        self.remote.remove(calendar, href, etag).await
+    }
+}
+
+#[test]
+fn an_edit_made_while_the_last_one_is_being_sent_goes_out_with_the_next_sync() {
+    let (server, remote, events, accounts, id) = setup();
+    let events = Arc::new(events);
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+    edit_title(&events, "u1", "Council at eight");
+    let here = Arc::clone(&events);
+    let remote = Door {
+        remote,
+        lists: true,
+        meanwhile: Mutex::new(Some(Box::new(move || edit_title(&here, "u1", "Council at nine")))),
+    };
+    assert_eq!(synced(&remote, &events, &accounts, &id).pushed, 1);
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.pushed, report.conflicts.len()), (1, 0), "{report:?}");
+    assert!(server.ics("work", "u1.ics").expect("there").contains("SUMMARY:Council at nine"));
+}
+
+#[test]
+fn a_calendar_the_server_leaves_out_of_its_list_once_goes_on_syncing_after() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+    let mut remote = Door {
+        remote,
+        lists: false,
+        meanwhile: Mutex::default(),
+    };
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.problems.len(), shown(&events)), (1, 1), "it is told: {report:?}");
+    remote.lists = true;
+    on_server(&server, "u2", "Rehearsal");
+    assert_eq!(synced(&remote, &events, &accounts, &id).created, 1);
+}
+
+#[test]
+fn one_event_the_server_cannot_give_does_not_keep_the_others_out_and_is_asked_for_again() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    on_server(&server, "u2", "Rehearsal");
+    server.break_item("work", "u2.ics", true);
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.created, shown(&events)), (1, 1), "{report:?}");
+    assert!(report.problems.iter().any(|why| why.contains("u2.ics")), "{report:?}");
+
+    server.break_item("work", "u2.ics", false);
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.created, shown(&events), report.problems.len()), (1, 2, 0), "{report:?}");
+}
+
+/// The Council, with a guest who has answered `answer`.
+fn with_a_guest(answer: &str) -> String {
+    let guest = format!("ATTENDEE;PARTSTAT={answer}:mailto:guest@example.test\r\nSUMMARY:");
+    ics("u1", "Council").replace("SUMMARY:", &guest)
+}
+
+#[test]
+fn a_guests_answer_there_does_not_undo_the_new_time_given_here() {
+    let (server, remote, events, accounts, id) = setup();
+    server.put_raw("work", "u1.ics", &with_a_guest("NEEDS-ACTION"));
+    synced(&remote, &events, &accounts, &id);
+    let eight = Instant(1_797_278_400); // 2026-12-14 20:00 UTC
+    let change = Change {
+        when: Some(When::Timed {
+            start: Zoned::utc(eight),
+            end: Zoned::utc(Instant(eight.0 + 3600)),
+        }),
+        ..Change::default()
+    };
+    events
+        .execute(EventAction::Edit {
+            id: EventId("u1".into()),
+            scope: Scope::All,
+            occurrence: None,
+            change,
+            new_id: None,
+        })
+        .expect("moved");
+    server.put_raw("work", "u1.ics", &with_a_guest("ACCEPTED"));
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.pushed, report.conflicts.len()), (1, 0), "{report:?}");
+    let text = server.ics("work", "u1.ics").expect("there");
+    assert!(
+        text.contains("DTSTART:20261214T200000Z") && text.contains("PARTSTAT=ACCEPTED"),
+        "{text}"
+    );
+}
+
+#[test]
+fn what_the_server_makes_of_an_event_is_what_is_shown_and_is_not_sent_back() {
+    let (server, remote, events, accounts, id) = setup();
+    let server = server.rewriting("SUMMARY:Council at eight", "SUMMARY:Council at 8");
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+    edit_title(&events, "u1", "Council at eight");
+    assert_eq!(synced(&remote, &events, &accounts, &id).pushed, 1);
+    assert_eq!(events.get(EventId("u1".into())).expect("there").title, "Council at 8");
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.pushed, report.updated, report.conflicts.len()), (0, 0, 0), "{report:?}");
+}
+
+#[test]
+fn a_server_whose_versions_are_weak_still_takes_edits_and_removals_and_never_loses_its_own() {
+    let (server, remote, events, accounts, id) = setup();
+    let server = server.with_weak_etags();
+    on_server(&server, "u1", "Council");
+    on_server(&server, "u2", "Rehearsal");
+    on_server(&server, "u3", "Service");
+    synced(&remote, &events, &accounts, &id);
+    edit_title(&events, "u1", "Council at eight");
+    remove_here(&events, "u2");
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.pushed, report.deleted, report.problems.len()), (1, 1, 0), "{report:?}");
+    assert!(server.ics("work", "u1.ics").expect("there").contains("SUMMARY:Council at eight"));
+    assert_eq!(server.names("work"), ["u1.ics", "u3.ics"]);
+
+    // Changed there after the pull: what is there isn't written over.
+    edit_title(&events, "u3", "Mine");
+    on_server(&server, "u3", "Theirs");
+    let report = synced(&Stale(remote), &events, &accounts, &id);
+    assert_eq!((report.pushed, report.conflicts.len()), (0, 1), "{report:?}");
+    assert!(server.ics("work", "u3.ics").expect("there").contains("SUMMARY:Theirs"));
+}
+
+#[test]
+fn a_time_without_a_zone_is_the_owners_own() {
+    let (server, _, events, accounts, id) = setup();
+    let remote = HttpRemote::with_zones(server.http(), SERVER, &basic(), "caldav", FixedZones, Zone::new("+02:00"));
+    server.put_raw(
+        "work",
+        "u1.ics",
+        &ics("u1", "Council").replace("T150000Z", "T150000").replace("T160000Z", "T160000"),
+    );
+    synced(&remote, &events, &accounts, &id);
+    let When::Timed { start, .. } = events.get(EventId("u1".into())).expect("it came in").when else {
+        panic!("it has a time");
+    };
+    assert_eq!(start.instant, Instant(1_797_253_200), "15:00 at +02:00 is 13:00 UTC");
+}
+
+#[test]
+fn two_accounts_with_a_calendar_at_the_same_path_do_not_touch_each_others_events() {
+    let (server, remote, events, accounts, id) = setup();
+    on_server(&server, "u1", "Council");
+    synced(&remote, &events, &accounts, &id);
+    let first = accounts.get(id.clone()).expect("kept");
+    let second = AccountId("a2".into());
+    accounts
+        .put(Account {
+            id: second.clone(),
+            ..first
+        })
+        .expect("a good record");
+
+    // Another server, with nothing in its calendar.
+    let elsewhere = HttpRemote::new(MemoryServer::new().http(), SERVER, &basic(), "caldav");
+    let report = synced(&elsewhere, &events, &accounts, &second);
+    assert_eq!((report.tombstoned, shown(&events)), (0, 1), "{report:?}");
+    assert!(report.problems[0].contains("a1"), "it says which one is in the way: {report:?}");
+}
+
+#[test]
+fn the_later_half_of_a_split_series_reaches_the_calendar_the_series_is_on() {
+    let (server, remote, events, accounts, id) = setup();
+    server.put_raw(
+        "work",
+        "u1.ics",
+        &ics("u1", "Rehearsal").replace("SUMMARY:", "RRULE:FREQ=WEEKLY\r\nSUMMARY:"),
+    );
+    synced(&remote, &events, &accounts, &id);
+    let later_id = EventId("u1-later".into());
+    events
+        .execute(EventAction::Edit {
+            id: EventId("u1".into()),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some("2026-12-28".parse::<Date>().expect("a date")),
+            change: Change {
+                title: Some("Rehearsal upstairs".into()),
+                ..Change::default()
+            },
+            new_id: Some(later_id.clone()),
+        })
+        .expect("split");
+    let later = events.get(later_id.clone()).expect("the later half");
+    if later.outside.is_none() {
+        // What a split has to give it: the series' calendar, a UID of its
+        // own, and no path yet.
+        let series = events.get(EventId("u1".into())).expect("the earlier half").outside.expect("synced");
+        let outside = Outside {
+            href: String::new(),
+            etag: None,
+            uid: later_id.0.clone(),
+            ..series
+        };
+        events
+            .execute(EventAction::SetOutside {
+                id: later_id,
+                outside: Some(outside),
+            })
+            .expect("placed");
+    }
+    let report = synced(&remote, &events, &accounts, &id);
+    assert_eq!((report.pushed, report.problems.len()), (2, 0), "{report:?}");
+    let text = |name: &str| server.ics("work", name).expect("there");
+    assert!(text("u1-later.ics").contains("SUMMARY:Rehearsal upstairs"));
+    assert!(text("u1-later.ics").contains("DTSTART:20261228T150000Z"));
+    assert!(text("u1.ics").contains("UNTIL="), "the earlier half stops: {}", text("u1.ics"));
 }

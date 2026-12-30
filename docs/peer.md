@@ -130,9 +130,20 @@ task-peer caldav sync                   # every account, now
 
 The password is read from standard input (`--bearer` for an OAuth token),
 never from an argument. Adding an account again changes its credential and
-keeps the calendars chosen. `caldav remove` forgets the account and its
-credential; the events it brought in stay. The peer syncs every enabled
-calendar every `sync.every_seconds`.
+keeps its name, its `--integration` and the calendars chosen. `caldav remove`
+forgets the account and its credential; the events it brought in stay. The
+peer syncs every enabled calendar every `sync.every_seconds`.
+
+An event is removed from an outside calendar only when it was deleted in Task:
+one that is merely missing here stays there. Nothing is synced until Task's
+documents have loaded. More than five deletions at once (or more than half of a
+calendar) are not sent at all. `task-peer caldav sync` says in words what it
+left alone and why.
+
+An event edited in both places keeps both edits when they are of different
+parts of it (a new time here, a guest's answer there). When both changed the
+same part, the outside calendar's stays, and what was dropped is written in the
+event's history.
 
 ## Routes
 

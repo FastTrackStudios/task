@@ -23,6 +23,9 @@ const REDIRECTS: usize = 5;
 const MULTIGET: usize = 40;
 /// Pages of a `sync-collection` answer that was cut short (507).
 const PAGES: usize = 50;
+/// Resources a server may fail to give, with none given yet, before it is
+/// taken for a server that gives nothing now.
+const FAILURES: usize = 5;
 
 /// Where requests go: the origin paths are joined to, and the origins that
 /// get the credentials.
@@ -38,21 +41,32 @@ pub struct HttpRemote<T, Z = FixedZones> {
     authorization: String,
     integration: String,
     zones: Z,
+    floating: Zone,
     clock: fn() -> Instant,
     place: Mutex<Place>,
 }
 
 impl<T> HttpRemote<T, FixedZones> {
     /// An account at `server` (where discovery starts: `https://caldav.fastmail.com/`).
-    /// `integration` is what its events say in `Outside::integration`.
+    /// `integration` is what its events say in `Outside::integration`. Only
+    /// UTC and fixed offsets are known, and a time without a zone is UTC.
     pub fn new(transport: T, server: &str, credentials: &Credentials, integration: &str) -> HttpRemote<T, FixedZones> {
-        HttpRemote::with_zones(transport, server, credentials, integration, FixedZones)
+        HttpRemote::with_zones(transport, server, credentials, integration, FixedZones, Zone::utc())
     }
 }
 
 impl<T, Z> HttpRemote<T, Z> {
-    /// With a tz database, so a `TZID` the file doesn't define still means something.
-    pub fn with_zones(transport: T, server: &str, credentials: &Credentials, integration: &str, zones: Z) -> HttpRemote<T, Z> {
+    /// With a tz database, so a `TZID` the file doesn't define still means
+    /// something, and `floating`, the zone of a time that names none (9:00 on
+    /// a calendar's own wall): the account's owner's.
+    pub fn with_zones(
+        transport: T,
+        server: &str,
+        credentials: &Credentials,
+        integration: &str,
+        zones: Z,
+        floating: Zone,
+    ) -> HttpRemote<T, Z> {
         let server = if is_absolute(server) {
             server.to_string()
         } else {
@@ -73,6 +87,7 @@ impl<T, Z> HttpRemote<T, Z> {
             authorization,
             integration: integration.to_string(),
             zones,
+            floating,
             clock: system_now,
         }
     }
@@ -330,17 +345,51 @@ impl<T: Transport, Z: Zones + Send + Sync> HttpRemote<T, Z> {
     }
 
     /// The resources at these paths (with their versions), whole: by
-    /// `calendar-multiget`, and by `GET` for any it leaves out.
-    async fn load(&self, calendar: &str, wanted: &BTreeMap<String, String>) -> Result<(Vec<Resource>, Vec<(String, String)>), RemoteError> {
+    /// `calendar-multiget`, and by `GET` for any it leaves out. One the
+    /// server fails to give doesn't keep the others from coming in.
+    async fn load(&self, calendar: &str, wanted: &BTreeMap<String, String>) -> Result<Loaded, RemoteError> {
+        let mut have = self.multiget(calendar, wanted).await?;
+        let mut loaded = Loaded::default();
+        for (href, listed) in wanted {
+            let (etag, text) = match have.remove(&decode(href)) {
+                Some(found) => found,
+                None => match self.get(href).await {
+                    Ok(Some(found)) => found,
+                    // Removed between the listing and now.
+                    Ok(None) => continue,
+                    Err(why) if stops(&why) || loaded.failed_at_the_start() => return Err(why),
+                    Err(why) => {
+                        loaded.failed.push((href.clone(), why.to_string()));
+                        continue;
+                    }
+                },
+            };
+            let etag = etag.unwrap_or_else(|| listed.clone());
+            match self.read(calendar, href, &etag, &text) {
+                Ok(resource) => loaded.resources.push(resource),
+                Err(why) => loaded.unreadable.push((href.clone(), why)),
+            }
+        }
+        Ok(loaded)
+    }
+
+    /// What `calendar-multiget` gives of these paths, by path as it reads
+    /// decoded: each one's version and text. A batch the server won't answer
+    /// (one bad event in it can do that) is left for asking one by one.
+    async fn multiget(&self, calendar: &str, wanted: &BTreeMap<String, String>) -> Result<BTreeMap<String, Held>, RemoteError> {
         let data = caldav_name("calendar-data");
-        let mut have: BTreeMap<String, (Option<String>, String)> = BTreeMap::new();
+        let mut have = BTreeMap::new();
         let hrefs: Vec<&String> = wanted.keys().collect();
         for chunk in hrefs.chunks(MULTIGET) {
             let asked = Report::Multiget {
                 hrefs: chunk.iter().map(|href| (*href).clone()).collect(),
                 props: vec![dav_name("getetag"), data.clone()],
             };
-            let found = multistatus(&self.report(&self.url_of(calendar), "1", &asked).await?)?;
+            let found = match multistatus(&self.report(&self.url_of(calendar), "1", &asked).await?) {
+                Ok(found) => found,
+                Err(why) if stops(&why) => return Err(why),
+                Err(_) => continue,
+            };
             for entry in &found.entries {
                 if let Some(text) = entry.text(&data) {
                     let etag = entry.text(&dav_name("getetag")).map(str::to_string);
@@ -348,26 +397,11 @@ impl<T: Transport, Z: Zones + Send + Sync> HttpRemote<T, Z> {
                 }
             }
         }
-        let mut resources = Vec::new();
-        let mut unreadable = Vec::new();
-        for (href, listed) in wanted {
-            let (etag, text) = match have.remove(&decode(href)) {
-                Some((etag, text)) => (etag.unwrap_or_else(|| listed.clone()), text),
-                None => match self.get(href).await? {
-                    Some((etag, text)) => (etag.unwrap_or_else(|| listed.clone()), text),
-                    None => continue,
-                },
-            };
-            match self.read(calendar, href, &etag, &text) {
-                Ok(resource) => resources.push(resource),
-                Err(why) => unreadable.push((href.clone(), why)),
-            }
-        }
-        Ok((resources, unreadable))
+        Ok(have)
     }
 
     /// A resource's version and text; none if it isn't there.
-    async fn get(&self, href: &str) -> Result<Option<(Option<String>, String)>, RemoteError> {
+    async fn get(&self, href: &str) -> Result<Option<Held>, RemoteError> {
         let response = self.send(Request::new("GET", &self.url_of(href))).await?;
         match response.status {
             200 => Ok(Some((response.header("ETag").map(str::to_string), response.text()))),
@@ -386,6 +420,52 @@ impl<T: Transport, Z: Zones + Send + Sync> HttpRemote<T, Z> {
             .ok_or_else(|| RemoteError::BadResponse("the server gave no ETag".into()))
     }
 
+    /// Send a write, only if the resource is still at version `etag`.
+    ///
+    /// A weak one (`W/"5"`) never matches in `If-Match` (RFC 9110, 13.1.1).
+    /// The part in quotes does, on a server behind something that weakens
+    /// its ETags; on one whose own are weak nothing can, so there the
+    /// version is asked for and the write follows at once.
+    async fn at_version(&self, href: &str, etag: &str, request: Request) -> Result<Response, RemoteError> {
+        let strong = opaque(etag);
+        if strong == etag {
+            return self.send(request.with_header("If-Match", etag)).await;
+        }
+        self.check_version(href, etag).await?;
+        let response = self.send(request.clone().with_header("If-Match", strong)).await?;
+        if response.status != 412 {
+            return Ok(response);
+        }
+        self.check_version(href, etag).await?;
+        self.send(request).await
+    }
+
+    /// Whether the resource is still at version `etag`, compared weakly.
+    async fn check_version(&self, href: &str, etag: &str) -> Result<(), RemoteError> {
+        match self.etag_of(href).await {
+            Ok(now) if opaque(&now) == opaque(etag) => Ok(()),
+            Ok(_) | Err(RemoteError::NotFound) => Err(RemoteError::PreconditionFailed),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// What the server keeps of a write it answered with no ETag: it may have
+    /// changed what it was sent.
+    async fn kept(&self, calendar: &str, href: &str) -> Result<Stored, RemoteError> {
+        let found = self.get(href).await?;
+        let (etag, text) = match found {
+            Some((Some(etag), text)) => (etag, Some(text)),
+            Some((None, text)) => (self.etag_of(href).await?, Some(text)),
+            None => (self.etag_of(href).await?, None),
+        };
+        Ok(Stored {
+            href: href.to_string(),
+            // What can't be read back as events is what we sent, as far as we know.
+            kept: text.and_then(|text| self.read(calendar, href, &etag, &text).ok()),
+            etag,
+        })
+    }
+
     /// A calendar file as one resource's events.
     fn read(&self, calendar: &str, href: &str, etag: &str, text: &str) -> Result<Resource, String> {
         let origin = ical::Origin {
@@ -396,7 +476,7 @@ impl<T: Transport, Z: Zones + Send + Sync> HttpRemote<T, Z> {
         };
         let reading = ical::Reading {
             zones: &self.zones,
-            floating: Zone::utc(),
+            floating: self.floating.clone(),
         };
         let mut found = ical::parse(text, &reading, &origin).map_err(|why| why.to_string())?;
         match (found.pop(), found.is_empty()) {
@@ -411,12 +491,66 @@ impl<T: Transport, Z: Zones + Send + Sync> HttpRemote<T, Z> {
     }
 }
 
+/// A resource as the server gives it: its version, if it says, and its text.
+type Held = (Option<String>, String);
+
+/// The part of an ETag in quotes, without the `W/` of a weak one.
+fn opaque(etag: &str) -> &str {
+    etag.strip_prefix("W/").unwrap_or(etag)
+}
+
+/// Whether there is no use in asking the server for anything more now.
+fn stops(why: &RemoteError) -> bool {
+    matches!(why, RemoteError::Unauthorized | RemoteError::Unreachable(_))
+}
+
+/// The resources a pull asked for.
+#[derive(Default)]
+struct Loaded {
+    resources: Vec<Resource>,
+    /// Read, and not events: they are left until they change.
+    unreadable: Vec<(String, String)>,
+    /// Not given, this time: they are asked for again.
+    failed: Vec<(String, String)>,
+}
+
+impl Loaded {
+    fn failed_at_the_start(&self) -> bool {
+        self.resources.is_empty() && self.unreadable.is_empty() && self.failed.len() >= FAILURES
+    }
+}
+
 /// What a listing found: the paths with versions, and the ones that are gone.
 #[derive(Default)]
 struct Listing {
     changed: BTreeMap<String, String>,
     removed: Vec<String>,
     token: Option<String>,
+}
+
+impl Listing {
+    /// The same, with each path written the way it is in `known`: a server may
+    /// list as `a%40b.ics` what was put at `a@b.ics`, and it is one resource.
+    fn spelled_as(self, known: &BTreeMap<String, String>) -> Listing {
+        let spelled: BTreeMap<String, &String> = known.keys().map(|href| (decode(href), href)).collect();
+        let spell = |href: String| match spelled.get(&decode(&href)) {
+            Some(known) => (*known).clone(),
+            None => href,
+        };
+        Listing {
+            changed: self.changed.into_iter().map(|(href, etag)| (spell(href), etag)).collect(),
+            removed: self.removed.into_iter().map(spell).collect(),
+            token: self.token,
+        }
+    }
+
+    /// What changed to another version than the one in `known`.
+    fn news(self, known: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        self.changed
+            .into_iter()
+            .filter(|(href, etag)| known.get(href).is_none_or(|have| opaque(have) != opaque(etag)))
+            .collect()
+    }
 }
 
 fn title_of(href: &str) -> String {
@@ -480,12 +614,9 @@ impl<T: Transport + 'static, Z: Zones + Send + Sync + 'static> Remote for HttpRe
             None => None,
         };
         let (changed, removed, token) = if let Some(listing) = incremental {
-            let changed = listing
-                .changed
-                .into_iter()
-                .filter(|(href, etag)| since.known.get(href) != Some(etag))
-                .collect();
-            (changed, listing.removed, listing.token)
+            let mut listing = listing.spelled_as(&since.known);
+            let (removed, token) = (std::mem::take(&mut listing.removed), listing.token.take());
+            (listing.news(&since.known), removed, token)
         } else {
             // No token, or one the server has forgotten: if it has no way to
             // list changes and the calendar's version is the one we saw,
@@ -497,26 +628,29 @@ impl<T: Transport + 'static, Z: Zones + Send + Sync + 'static> Remote for HttpRe
                 Some(all) => all,
                 None => self.listing(&calendar).await?,
             };
+            let mut all = all.spelled_as(&since.known);
             let removed = since
                 .known
                 .keys()
                 .filter(|href| !all.changed.contains_key(*href))
                 .cloned()
                 .collect();
-            let changed = all
-                .changed
-                .into_iter()
-                .filter(|(href, etag)| since.known.get(href) != Some(etag))
-                .collect();
-            (changed, removed, all.token)
+            let token = all.token.take();
+            (all.news(&since.known), removed, token)
         };
-        let (changed, unreadable) = self.load(&calendar, &changed).await?;
+        let loaded = self.load(&calendar, &changed).await?;
+        // With something still to get, the next pull asks from the same point.
+        let (sync_token, ctag) = if loaded.failed.is_empty() {
+            (token, ctag)
+        } else {
+            (since.sync_token, None)
+        };
         Ok(Pulled {
-            changed,
+            changed: loaded.resources,
             removed,
-            sync_token: token,
+            sync_token,
             ctag,
-            unreadable,
+            unreadable: loaded.unreadable.into_iter().chain(loaded.failed).collect(),
         })
     }
 
@@ -558,29 +692,30 @@ impl<T: Transport + 'static, Z: Zones + Send + Sync + 'static> Remote for HttpRe
             message: why.to_string(),
         })?;
         let request = Request::new("PUT", &self.url_of(&href)).with_body(ICS, text);
-        let request = match &outgoing.etag {
-            Some(etag) => request.with_header("If-Match", etag),
-            None => request.with_header("If-None-Match", "*"),
+        let response = match &outgoing.etag {
+            Some(etag) => self.at_version(&href, etag, request).await?,
+            None => self.send(request.with_header("If-None-Match", "*")).await?,
         };
-        let response = self.send(request).await?;
         if !matches!(response.status, 200 | 201 | 204) {
             return Err(refused(&response));
         }
-        // A server that changed what it stored gives no ETag: ask for it.
-        let etag = match response.header("ETag") {
-            Some(etag) => etag.to_string(),
-            None => self.etag_of(&href).await?,
-        };
-        Ok(Stored { href, etag })
+        match response.header("ETag") {
+            Some(etag) => Ok(Stored {
+                href,
+                etag: etag.to_string(),
+                kept: None,
+            }),
+            None => self.kept(&calendar, &href).await,
+        }
     }
 
     async fn remove(&self, _calendar: String, href: String, etag: Option<String>) -> Result<(), RemoteError> {
-        let request = Request::new("DELETE", &self.url_of(&Self::path_of(&href)));
-        let request = match etag {
-            Some(etag) => request.with_header("If-Match", &etag),
-            None => request,
+        let href = Self::path_of(&href);
+        let request = Request::new("DELETE", &self.url_of(&href));
+        let response = match etag {
+            Some(etag) => self.at_version(&href, &etag, request).await?,
+            None => self.send(request).await?,
         };
-        let response = self.send(request).await?;
         if matches!(response.status, 200 | 202 | 204) {
             Ok(())
         } else {

@@ -12,8 +12,8 @@ use link::Link;
 use time::{Date, FixedZones, Instant, When, Zoned};
 
 use crate::{
-    CalendarState, Credentials, Outgoing, Pulled, RemoteCalendar, Resource, Since, Stored,
-    sync::{self, Step, fingerprint, plan_pull, plan_push, plan_refused},
+    CalendarState, Credentials, Outgoing, Pulled, RemoteCalendar, Resource, Since, Stored, Synced,
+    sync::{self, Absent, Planned, Sending, Step, fingerprint, plan_pull, plan_refused, settle},
 };
 
 const CAL: &str = "/cal/";
@@ -97,13 +97,68 @@ fn synced_with(events: Vec<Event>) -> (Calendar, CalendarState) {
             .collect();
         state.synced.insert(
             outside.href.clone(),
-            crate::Synced {
-                etag: outside.etag.clone().expect("held"),
-                fingerprint: fingerprint(same),
-            },
+            Synced::new(outside.etag.as_deref().expect("held"), &event.id, same),
         );
     }
     (Calendar::from_events(events), state)
+}
+
+/// What is sent, when what isn't here is known to have been deleted.
+fn push(calendar: &Calendar, state: &CalendarState) -> Sending {
+    sync::plan_push(calendar, "caldav", state, |_| Absent::Deleted).0
+}
+
+fn to_send(calendar: &Calendar, state: &CalendarState) -> Vec<Step> {
+    push(calendar, state).steps
+}
+
+/// The calendar and the record once a plan is done, as the driver does it.
+fn done(calendar: &Calendar, plan: &Planned) -> (Calendar, CalendarState) {
+    let after = applied(calendar, &plan.actions);
+    let (state, problems) = settle(&after, "caldav", &plan.state, &plan.whole);
+    assert!(problems.is_empty(), "{problems:?}");
+    (after, state)
+}
+
+fn removed_here(calendar: &Calendar, id: &str) -> Calendar {
+    applied(
+        calendar,
+        &[EventAction::Delete {
+            id: EventId(id.into()),
+            scope: event::Scope::All,
+            occurrence: None,
+        }],
+    )
+}
+
+fn changed_here(calendar: &Calendar, id: &str, change: event::Change) -> Calendar {
+    applied(
+        calendar,
+        &[EventAction::Edit {
+            id: EventId(id.into()),
+            scope: event::Scope::All,
+            occurrence: None,
+            change,
+            new_id: None,
+        }],
+    )
+}
+
+fn title_of(calendar: &Calendar, id: &str) -> String {
+    calendar.get(&EventId(id.into())).expect("there").title.clone()
+}
+
+/// A weekly series, with the meeting of 20 December at another time.
+fn service_and_carols(etag: &str) -> Vec<Event> {
+    let mut series = held("u1", "Service", "2026-12-06T10:00:00Z", etag);
+    series.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
+    let mut moved = held("u1", "Carols", "2026-12-20T18:00:00Z", etag);
+    moved.id = EventId("u1@2026-12-20".into());
+    moved.of = Some(Replaces {
+        series: EventId("u1".into()),
+        occurrence: date("2026-12-20"),
+    });
+    vec![series, moved]
 }
 
 // ── pulling ─────────────────────────────────────────────────────────────
@@ -197,7 +252,7 @@ fn a_change_on_the_server_replaces_the_copy_and_keeps_what_is_only_tasks() {
 }
 
 #[test]
-fn stale_etag_takes_outside_change_and_records_it() {
+fn of_a_title_changed_on_both_sides_the_outsides_stays_and_mine_is_written_down() {
     // Edited here since the last sync, and changed on the server too.
     let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
     let calendar = applied(
@@ -218,16 +273,20 @@ fn stale_etag_takes_outside_change_and_records_it() {
     let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![outside_version]), now());
     let after = applied(&calendar, &plan.actions);
     let event = after.get(&EventId("u1".into())).expect("there");
-    assert_eq!(event.title, "Council: their agenda", "the outside version wins");
-    assert_eq!(event.place, "", "and so does everything else of it");
+    assert_eq!(
+        event.title, "Council: their agenda",
+        "of a title changed on both sides the outside's wins"
+    );
+    assert_eq!(event.place, "Room 9", "a place given only here stays");
     let note = event.history.last().expect("and the loser is written down");
     assert_eq!(note.at, now());
     assert!(note.text.contains("outside calendar's version was kept"), "{}", note.text);
     assert!(
-        note.text.contains("\"Council: my agenda\"") && note.text.contains("\"Room 9\""),
-        "the lost values are in it: {}",
+        note.text.contains("\"Council: my agenda\""),
+        "the lost title is in it: {}",
         note.text
     );
+    assert!(!note.text.contains("Room 9"), "and only what was lost: {}", note.text);
     assert_eq!(plan.report.conflicts.len(), 1);
     assert_eq!(plan.report.conflicts[0].uid, "u1");
     assert_eq!(
@@ -349,7 +408,7 @@ fn a_new_event_made_here_is_sent_as_one_that_must_not_exist() {
     let mut mine = Event::new("mine", "Dentist", hour("2026-12-14T09:00:00Z"));
     mine.outside = Some(outside("mine", None));
     let calendar = Calendar::from_events([mine]);
-    let steps = plan_push(&calendar, "caldav", &state());
+    let steps = to_send(&calendar, &state());
     let [Step::Put(out)] = steps.as_slice() else { panic!("{steps:?}") };
     assert_eq!((out.href.as_deref(), out.etag.as_deref(), out.events.len()), (None, None, 1));
 }
@@ -360,9 +419,9 @@ fn an_event_edited_here_is_sent_with_the_version_it_replaces_and_one_left_alone_
         held("u1", "Council", "2026-12-14T15:00:00Z", "e1"),
         held("u2", "Lunch", "2026-12-15T12:00:00Z", "e7"),
     ]);
-    assert!(plan_push(&calendar, "caldav", &state).is_empty(), "nothing edited: nothing to send");
+    assert!(to_send(&calendar, &state).is_empty(), "nothing edited: nothing to send");
     let calendar = edited(&calendar, "u1", "Council v2");
-    let steps = plan_push(&calendar, "caldav", &state);
+    let steps = to_send(&calendar, &state);
     let [Step::Put(out)] = steps.as_slice() else { panic!("{steps:?}") };
     assert_eq!((out.href.as_deref(), out.etag.as_deref()), (Some("/cal/u1.ics"), Some("e1")));
     assert_eq!(out.events[0].title, "Council v2");
@@ -379,7 +438,7 @@ fn what_is_only_tasks_is_not_a_change_to_send() {
             on: true,
         }],
     );
-    assert!(plan_push(&calendar, "caldav", &state).is_empty());
+    assert!(to_send(&calendar, &state).is_empty());
 }
 
 #[test]
@@ -394,7 +453,7 @@ fn an_event_removed_here_is_removed_there_at_the_version_it_was_at() {
         }],
     );
     assert_eq!(
-        plan_push(&calendar, "caldav", &state),
+        to_send(&calendar, &state),
         [Step::Delete {
             href: "/cal/u1.ics".into(),
             etag: Some("e1".into())
@@ -412,7 +471,7 @@ fn what_the_server_removed_is_not_sent_back() {
             at: Some(now()),
         }],
     );
-    assert!(plan_push(&calendar, "caldav", &state).is_empty());
+    assert!(to_send(&calendar, &state).is_empty());
 }
 
 #[test]
@@ -427,15 +486,16 @@ fn after_a_push_each_event_says_where_it_is_and_the_record_matches() {
     });
     let (calendar, state) = synced_with(vec![series]);
     let calendar = applied(&calendar, &[EventAction::Add { event: moved }]);
-    let steps = plan_push(&calendar, "caldav", &state);
+    let steps = to_send(&calendar, &state);
     let [Step::Put(out)] = steps.as_slice() else { panic!("{steps:?}") };
     assert_eq!(out.events.len(), 2, "the changed meeting goes with its series");
 
     let stored = Stored {
         href: "/cal/u1.ics".into(),
         etag: "e2".into(),
+        kept: None,
     };
-    let (actions, state) = sync::after_push(&calendar, "caldav", &state, "u1", &stored);
+    let (actions, state) = sync::after_push(&calendar, &state, &out.events, &stored);
     let after = applied(&calendar, &actions);
     for id in ["u1", "u1@2026-12-20"] {
         let outside = after
@@ -448,10 +508,7 @@ fn after_a_push_each_event_says_where_it_is_and_the_record_matches() {
             "{id}"
         );
     }
-    assert!(
-        plan_push(&after, "caldav", &state).is_empty(),
-        "what was just sent is not sent again"
-    );
+    assert!(to_send(&after, &state).is_empty(), "what was just sent is not sent again");
 }
 
 // ── a write the server refused ──────────────────────────────────────────
@@ -467,10 +524,7 @@ fn a_refused_write_takes_what_is_on_the_server_and_notes_what_was_dropped() {
     assert_eq!(event.title, "Council (theirs)");
     assert!(event.history.last().expect("noted").text.contains("Council v2"));
     assert_eq!(plan.state.synced["/cal/u1.ics"].etag, "e5");
-    assert!(
-        plan_push(&after, "caldav", &plan.state).is_empty(),
-        "the next push has nothing to say"
-    );
+    assert!(to_send(&after, &plan.state).is_empty(), "the next push has nothing to say");
 }
 
 #[test]
@@ -505,10 +559,538 @@ fn an_event_removed_here_but_changed_on_the_server_comes_back() {
     );
 }
 
+// ── two edits of one event ──────────────────────────────────────────────
+
+/// `event` as the server has it after a guest answered.
+fn answered(mut event: Event, etag: &str) -> Event {
+    let outside = event.outside.as_mut().expect("outside");
+    outside.etag = Some(etag.into());
+    outside.extra = vec![("ATTENDEE;PARTSTAT=ACCEPTED".into(), "mailto:guest@example.org".into())];
+    event
+}
+
+#[test]
+fn a_new_time_given_here_stands_and_goes_out_when_a_guest_only_answered_there() {
+    let council = held("u1", "Council", "2026-12-14T15:00:00Z", "e1");
+    let (calendar, state) = synced_with(vec![council.clone()]);
+    let calendar = changed_here(
+        &calendar,
+        "u1",
+        event::Change {
+            when: Some(hour("2026-12-14T16:00:00Z")),
+            ..event::Change::default()
+        },
+    );
+    let plan = plan_pull(
+        &calendar,
+        "caldav",
+        &state,
+        &pulled(vec![resource("u1", "e2", vec![answered(council, "e2")])]),
+        now(),
+    );
+    let (after, state) = done(&calendar, &plan);
+    let event = after.get(&EventId("u1".into())).expect("there");
+    assert_eq!(event.when, hour("2026-12-14T16:00:00Z"), "my new time stands");
+    assert!(plan.report.conflicts.is_empty() && event.history.is_empty(), "nothing was lost");
+    let sent = to_send(&after, &state);
+    let [Step::Put(out)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(out.etag.as_deref(), Some("e2"), "sent over the version the guest answered on");
+    assert_eq!(out.events[0].when, hour("2026-12-14T16:00:00Z"));
+    assert_eq!(
+        out.events[0].outside.as_ref().expect("outside").extra.len(),
+        1,
+        "with the guest's answer in it"
+    );
+}
+
+#[test]
+fn a_title_changed_there_and_a_place_changed_here_are_both_kept() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let calendar = changed_here(
+        &calendar,
+        "u1",
+        event::Change {
+            place: Some("Room 9".into()),
+            ..event::Change::default()
+        },
+    );
+    let theirs = resource("u1", "e2", vec![held("u1", "Council meeting", "2026-12-14T15:00:00Z", "e2")]);
+    let plan = plan_refused(&calendar, "caldav", &state, "u1", Some(&theirs), now());
+    let (after, state) = done(&calendar, &plan);
+    let event = after.get(&EventId("u1".into())).expect("there");
+    assert_eq!((event.title.as_str(), event.place.as_str()), ("Council meeting", "Room 9"));
+    assert!(plan.report.conflicts.is_empty());
+    assert_eq!(to_send(&after, &state).len(), 1, "and mine goes out");
+}
+
+#[test]
+fn a_meeting_moved_here_stays_when_the_series_was_renamed_there() {
+    let mut series = held("u1", "Service", "2026-12-06T10:00:00Z", "e1");
+    series.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
+    let (calendar, state) = synced_with(vec![series.clone()]);
+    let calendar = applied(
+        &calendar,
+        &[EventAction::Edit {
+            id: EventId("u1".into()),
+            scope: event::Scope::This,
+            occurrence: Some(date("2026-12-20")),
+            change: event::Change {
+                when: Some(hour("2026-12-20T18:00:00Z")),
+                ..event::Change::default()
+            },
+            new_id: None,
+        }],
+    );
+    series.title = "Worship".into();
+    series.outside.as_mut().expect("outside").etag = Some("e2".into());
+    let plan = plan_pull(
+        &calendar,
+        "caldav",
+        &state,
+        &pulled(vec![resource("u1", "e2", vec![series])]),
+        now(),
+    );
+    let (after, state) = done(&calendar, &plan);
+    let moved = after
+        .get(&EventId("u1@2026-12-20".into()))
+        .expect("my change of that meeting is here still");
+    assert_eq!(moved.when, hour("2026-12-20T18:00:00Z"));
+    assert_eq!(moved.title, "Worship", "and it is called what its series is called now");
+    assert!(plan.report.conflicts.is_empty(), "{:?}", plan.report.conflicts);
+    let sent = to_send(&after, &state);
+    let [Step::Put(out)] = sent.as_slice() else { panic!("{sent:?}") };
+    assert_eq!(out.events.len(), 2);
+}
+
+#[test]
+fn a_meeting_taken_out_here_stays_out_when_a_guest_only_answered_there() {
+    let both = service_and_carols("e1");
+    let (calendar, state) = synced_with(both.clone());
+    let calendar = applied(
+        &calendar,
+        &[EventAction::Delete {
+            id: EventId("u1@2026-12-20".into()),
+            scope: event::Scope::This,
+            occurrence: None,
+        }],
+    );
+    let there: Vec<Event> = both.into_iter().map(|event| answered(event, "e2")).collect();
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![resource("u1", "e2", there)]), now());
+    let (after, state) = done(&calendar, &plan);
+    assert_eq!(after.len(), 1, "the meeting isn't back");
+    assert!(
+        after
+            .get(&EventId("u1".into()))
+            .expect("series")
+            .except
+            .contains(&date("2026-12-20"))
+    );
+    assert!(plan.report.conflicts.is_empty());
+    assert_eq!(to_send(&after, &state).len(), 1);
+}
+
+#[test]
+fn a_date_left_out_here_and_another_left_out_there_are_both_left_out() {
+    let mut series = held("u1", "Service", "2026-12-06T10:00:00Z", "e1");
+    series.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
+    series.except = [date("2026-12-13")].into();
+    let (calendar, state) = synced_with(vec![series.clone()]);
+    let calendar = applied(
+        &calendar,
+        &[EventAction::Skip {
+            id: EventId("u1".into()),
+            date: date("2026-12-20"),
+            on: true,
+        }],
+    );
+    // There, 27 December is left out and 13 December is back.
+    series.except = [date("2026-12-27")].into();
+    series.outside.as_mut().expect("outside").etag = Some("e2".into());
+    let plan = plan_pull(
+        &calendar,
+        "caldav",
+        &state,
+        &pulled(vec![resource("u1", "e2", vec![series])]),
+        now(),
+    );
+    let (after, _) = done(&calendar, &plan);
+    assert_eq!(
+        after.get(&EventId("u1".into())).expect("there").except,
+        [date("2026-12-20"), date("2026-12-27")].into()
+    );
+    assert!(plan.report.conflicts.is_empty());
+}
+
+#[test]
+fn a_meeting_changed_on_both_sides_is_the_outsides_and_what_mine_said_can_be_read() {
+    let (calendar, state) = synced_with(service_and_carols("e1"));
+    let calendar = applied(
+        &calendar,
+        &[EventAction::Edit {
+            id: EventId("u1@2026-12-20".into()),
+            scope: event::Scope::This,
+            occurrence: None,
+            change: event::Change {
+                when: Some(hour("2026-12-20T17:00:00Z")),
+                ..event::Change::default()
+            },
+            new_id: None,
+        }],
+    );
+    let mut there = service_and_carols("e2");
+    there[1].when = hour("2026-12-20T20:00:00Z");
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![resource("u1", "e2", there)]), now());
+    let (after, state) = done(&calendar, &plan);
+    assert_eq!(
+        after.get(&EventId("u1@2026-12-20".into())).expect("there").when,
+        hour("2026-12-20T20:00:00Z")
+    );
+    let note = &after.get(&EventId("u1".into())).expect("series").history[0].text;
+    assert!(
+        note.contains("the meeting of 2026-12-20: when 2026-12-20 17:00"),
+        "which meeting, and the time it had: {note}"
+    );
+    assert!(to_send(&after, &state).is_empty());
+}
+
+#[test]
+fn a_change_there_after_a_removal_here_brings_it_back_only_when_something_task_shows_changed() {
+    let council = held("u1", "Council", "2026-12-14T15:00:00Z", "e1");
+    let (calendar, state) = synced_with(vec![council.clone()]);
+    let calendar = removed_here(&calendar, "u1");
+    let guest = resource("u1", "e2", vec![answered(council, "e2")]);
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![guest]), now());
+    let (after, state) = done(&calendar, &plan);
+    assert!(after.is_empty(), "a guest's answer doesn't undo my removal");
+    assert_eq!(
+        to_send(&after, &state),
+        [Step::Delete {
+            href: "/cal/u1.ics".into(),
+            etag: Some("e2".into())
+        }]
+    );
+
+    let renamed = resource("u1", "e3", vec![held("u1", "Council, urgent", "2026-12-14T15:00:00Z", "e3")]);
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![renamed]), now());
+    let (after, state) = done(&calendar, &plan);
+    let event = after.get(&EventId("u1".into())).expect("back");
+    assert!(event.history[0].text.contains("outside version is back"));
+    assert!(to_send(&after, &state).is_empty());
+}
+
+// ── which resource is which event ───────────────────────────────────────
+
+#[test]
+fn an_event_whose_file_moved_on_the_server_is_the_same_event_and_not_hidden() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let mut event = held("u1", "Council", "2026-12-14T16:00:00Z", "e2");
+    event.outside.as_mut().expect("outside").href = "/cal/new.ics".into();
+    let moved = Pulled {
+        removed: vec!["/cal/u1.ics".into()],
+        ..pulled(vec![Resource {
+            href: "/cal/new.ics".into(),
+            etag: "e2".into(),
+            events: vec![event],
+        }])
+    };
+    let plan = plan_pull(&calendar, "caldav", &state, &moved, now());
+    let (after, state) = done(&calendar, &plan);
+    let event = after.get(&EventId("u1".into())).expect("the same event");
+    assert_eq!((event.tombstone, after.len()), (None, 1));
+    assert_eq!(event.when, hour("2026-12-14T16:00:00Z"));
+    assert_eq!(state.synced.keys().collect::<Vec<_>>(), ["/cal/new.ics"]);
+    assert!(to_send(&after, &state).is_empty());
+}
+
+/// `u1` in another file of the same calendar.
+fn twin(etag: &str) -> Resource {
+    let mut event = held("u1", "Council (copy)", "2026-12-14T15:00:00Z", etag);
+    event.outside.as_mut().expect("outside").href = "/cal/copy.ics".into();
+    Resource {
+        href: "/cal/copy.ics".into(),
+        etag: etag.into(),
+        events: vec![event],
+    }
+}
+
+#[test]
+fn of_two_files_with_one_uid_one_is_shown_and_neither_is_changed_or_removed() {
+    let first = resource("u1", "e1", vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let plan = plan_pull(&Calendar::new(), "caldav", &state(), &pulled(vec![first, twin("e9")]), now());
+    let (calendar, state) = done(&Calendar::new(), &plan);
+    assert_eq!(calendar.len(), 1);
+    assert!(plan.report.problems[0].contains("/cal/copy.ics"), "{:?}", plan.report.problems);
+    assert!(to_send(&calendar, &state).is_empty(), "nothing is sent or removed");
+
+    // The second one listed by itself, later: the same.
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![twin("e10")]), now());
+    let (calendar, state) = done(&calendar, &plan);
+    assert_eq!(title_of(&calendar, "u1"), "Council");
+    assert!(to_send(&calendar, &state).is_empty());
+    assert_eq!((&state.sync_token, &state.ctag), (&None, &None), "it is looked for again");
+
+    // And once the first is gone, the second is the event.
+    let gone = Pulled {
+        removed: vec!["/cal/u1.ics".into()],
+        ..pulled(vec![twin("e10")])
+    };
+    let plan = plan_pull(&calendar, "caldav", &state, &gone, now());
+    let (calendar, _) = done(&calendar, &plan);
+    let event = calendar.get(&EventId("u1".into())).expect("there");
+    assert_eq!((event.title.as_str(), event.tombstone), ("Council (copy)", None));
+}
+
+/// An invitation to single meetings of a series that isn't in the file.
+fn invited(starts: &[(&str, &str)], etag: &str) -> Vec<Event> {
+    starts
+        .iter()
+        .map(|(id, start)| {
+            let mut event = held("theirs", "Rehearsal", start, etag);
+            event.id = EventId(format!("theirs@{id}"));
+            event.outside.as_mut().expect("outside").extra = vec![("RECURRENCE-ID".into(), (*start).to_string())];
+            event
+        })
+        .collect()
+}
+
+#[test]
+fn two_single_meetings_of_someone_elses_series_are_both_here_and_nothing_is_sent_back() {
+    let meetings = [
+        ("2026-12-14", "2026-12-14T19:00:00Z"),
+        ("2026-12-21", "2026-12-21T19:00:00Z"),
+        // Two on one day.
+        ("2026-12-21", "2026-12-21T09:00:00Z"),
+    ];
+    let remote = resource("theirs", "e1", invited(&meetings, "e1"));
+    let plan = plan_pull(&Calendar::new(), "caldav", &state(), &pulled(vec![remote]), now());
+    let (calendar, state) = done(&Calendar::new(), &plan);
+    assert_eq!(calendar.len(), 3, "each meeting is an event");
+    assert!(to_send(&calendar, &state).is_empty());
+
+    // One is renamed there: the other two stay as they are.
+    let mut there = invited(&meetings, "e2");
+    there[1].title = "Dress rehearsal".into();
+    let plan = plan_pull(&calendar, "caldav", &state, &pulled(vec![resource("theirs", "e2", there)]), now());
+    let (calendar, state) = done(&calendar, &plan);
+    let mut titles: Vec<&str> = calendar.iter().map(|event| event.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["Dress rehearsal", "Rehearsal", "Rehearsal"]);
+    assert!(to_send(&calendar, &state).is_empty());
+}
+
+// ── never a deletion by guess ───────────────────────────────────────────
+
+#[test]
+fn an_event_that_is_only_missing_here_is_never_removed_there() {
+    let (_, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let empty = Calendar::new();
+    let (sending, kept) = sync::plan_push(&empty, "caldav", &state, |_| Absent::Unreadable);
+    assert!(sending.steps.is_empty() && sending.problems.len() == 1, "{sending:?}");
+    assert_eq!(kept, state, "it is known still, and nothing more is asked");
+
+    let (sending, kept) = sync::plan_push(&empty, "caldav", &state, |_| Absent::Unknown);
+    assert!(sending.steps.is_empty() && sending.problems.len() == 1, "{sending:?}");
+    assert!(
+        kept.synced.is_empty() && kept.sync_token.is_none() && kept.ctag.is_none(),
+        "the server is asked for it again"
+    );
+}
+
+#[test]
+fn an_account_known_by_another_name_removes_nothing() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let (sending, _) = sync::plan_push(&calendar, "google", &state, |_| Absent::Deleted);
+    assert!(sending.steps.is_empty(), "the event is here: {sending:?}");
+    assert_eq!(sending.problems.len(), 1);
+}
+
+#[test]
+fn many_removals_at_once_are_not_sent_and_are_reported() {
+    let names: Vec<String> = (0..20).map(|n| format!("u{n}")).collect();
+    let events = names.iter().map(|uid| held(uid, "Council", "2026-12-14T15:00:00Z", "e1")).collect();
+    let (mut calendar, state) = synced_with(events);
+    for uid in &names[..sync::HANDFUL] {
+        calendar = removed_here(&calendar, uid);
+    }
+    assert_eq!(
+        push(&calendar, &state).steps.len(),
+        sync::HANDFUL,
+        "a handful is a person tidying up"
+    );
+    let calendar = removed_here(&calendar, "u19");
+    let sending = push(&calendar, &state);
+    assert!(sending.steps.is_empty(), "{:?}", sending.steps);
+    assert!(sending.problems[0].contains("6 of 20"), "{:?}", sending.problems);
+
+    // Most of a small calendar is as much.
+    let (small, state) = synced_with(vec![
+        held("a", "A", "2026-12-14T15:00:00Z", "e1"),
+        held("b", "B", "2026-12-14T15:00:00Z", "e1"),
+        held("c", "C", "2026-12-14T15:00:00Z", "e1"),
+    ]);
+    let small = removed_here(&removed_here(&small, "a"), "b");
+    assert!(push(&small, &state).steps.is_empty());
+}
+
+/// The record as the version before this one wrote it.
+fn before_parts(mut state: CalendarState) -> CalendarState {
+    for synced in state.synced.values_mut() {
+        *synced = Synced {
+            etag: synced.etag.clone(),
+            fingerprint: synced.fingerprint.clone(),
+            ..Synced::default()
+        };
+    }
+    state
+}
+
+#[test]
+fn a_record_from_an_earlier_version_is_read_and_completed_and_removes_nothing() {
+    let (calendar, state) = synced_with(vec![
+        held("u1", "Council", "2026-12-14T15:00:00Z", "e1"),
+        held("u2", "Lunch", "2026-12-15T12:00:00Z", "e1"),
+    ]);
+    let old = before_parts(state.clone());
+    let read: Synced = serde_json::from_str(r#"{"etag":"e1","fingerprint":"00ff"}"#).expect("an earlier version's");
+    assert_eq!((read.id, read.parts.len()), (None, 0));
+
+    let calendar = removed_here(&calendar, "u2");
+    let plan = plan_pull(&calendar, "caldav", &old, &pulled(vec![]), now());
+    let (after, now_kept) = done(&calendar, &plan);
+    assert_eq!(now_kept.synced["/cal/u1.ics"], state.synced["/cal/u1.ics"], "completed");
+    assert!(!now_kept.synced.contains_key("/cal/u2.ics"), "nothing says why it isn't here");
+    assert_eq!(now_kept.sync_token, None, "so the server is asked for it again");
+    assert!(to_send(&after, &now_kept).is_empty());
+}
+
+#[test]
+fn a_resource_of_which_an_event_could_not_be_kept_is_not_sent_in_its_place() {
+    let both = service_and_carols("e1");
+    let plan = plan_pull(
+        &Calendar::new(),
+        "caldav",
+        &state(),
+        &pulled(vec![resource("u1", "e1", both.clone())]),
+        now(),
+    );
+    // The changed meeting is refused, say.
+    let half = Calendar::from_events([both[0].clone()]);
+    let (state, problems) = settle(&half, "caldav", &plan.state, &plan.whole);
+    assert_eq!(problems.len(), 1);
+    assert!(
+        to_send(&half, &state).is_empty(),
+        "the series alone would take that meeting off the server"
+    );
+
+    // The next time it is listed, the rest of it comes in.
+    let plan = plan_pull(&half, "caldav", &state, &pulled(vec![resource("u1", "e1", both)]), now());
+    let (after, state) = done(&half, &plan);
+    assert_eq!(after.len(), 2);
+    assert!(to_send(&after, &state).is_empty());
+}
+
+// ── what goes out ───────────────────────────────────────────────────────
+
+#[test]
+fn an_edit_made_while_a_push_is_under_way_goes_out_next_time() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let calendar = edited(&calendar, "u1", "Council, 15:00");
+    let sent = to_send(&calendar, &state);
+    let [Step::Put(out)] = sent.as_slice() else { panic!("{sent:?}") };
+    // Dragged once more before the server has answered.
+    let calendar = edited(&calendar, "u1", "Council, 16:00");
+    let stored = Stored {
+        href: "/cal/u1.ics".into(),
+        etag: "e2".into(),
+        kept: None,
+    };
+    let (actions, state) = sync::after_push(&calendar, &state, &out.events, &stored);
+    let calendar = applied(&calendar, &actions);
+    let again = to_send(&calendar, &state);
+    let [Step::Put(out)] = again.as_slice() else { panic!("{again:?}") };
+    assert_eq!((out.events[0].title.as_str(), out.etag.as_deref()), ("Council, 16:00", Some("e2")));
+}
+
+#[test]
+fn a_meeting_changed_here_goes_out_with_its_series_guests_and_only_once() {
+    let mut series = held("u1", "Service", "2026-12-06T10:00:00Z", "e1");
+    series.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
+    series.outside.as_mut().expect("outside").extra = vec![
+        ("ATTENDEE;PARTSTAT=ACCEPTED".into(), "mailto:guest@example.org".into()),
+        ("RDATE;VALUE=DATE".into(), "20261224".into()),
+    ];
+    let (calendar, state) = synced_with(vec![series]);
+    let calendar = applied(
+        &calendar,
+        &[EventAction::Edit {
+            id: EventId("u1".into()),
+            scope: event::Scope::This,
+            occurrence: Some(date("2026-12-20")),
+            change: event::Change {
+                when: Some(hour("2026-12-20T18:00:00Z")),
+                ..event::Change::default()
+            },
+            new_id: None,
+        }],
+    );
+    let sent = to_send(&calendar, &state);
+    let [Step::Put(out)] = sent.as_slice() else { panic!("{sent:?}") };
+    let names: Vec<&str> = out.events[1]
+        .outside
+        .as_ref()
+        .expect("outside")
+        .extra
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, ["ATTENDEE;PARTSTAT=ACCEPTED"], "the guests, and not the series' own dates");
+    let stored = Stored {
+        href: "/cal/u1.ics".into(),
+        etag: "e2".into(),
+        kept: None,
+    };
+    let (actions, state) = sync::after_push(&calendar, &state, &out.events, &stored);
+    assert!(to_send(&applied(&calendar, &actions), &state).is_empty());
+}
+
+#[test]
+fn what_the_server_made_of_what_it_was_sent_is_taken_in() {
+    let (calendar, state) = synced_with(vec![held("u1", "Council", "2026-12-14T15:00:00Z", "e1")]);
+    let calendar = edited(&calendar, "u1", "Council v2");
+    let sent = to_send(&calendar, &state);
+    let [Step::Put(out)] = sent.as_slice() else { panic!("{sent:?}") };
+    let mut theirs = held("u1", "Council v2", "2026-12-14T15:00:00Z", "e2");
+    theirs.place = "https://meet.example.org/abc".into();
+    let kept = resource("u1", "e2", vec![theirs]);
+    let stored = Stored {
+        href: "/cal/u1.ics".into(),
+        etag: "e2".into(),
+        kept: Some(kept.clone()),
+    };
+    let (actions, state) = sync::after_push(&calendar, &state, &out.events, &stored);
+    let calendar = applied(&calendar, &actions);
+    let plan = sync::plan_kept(&calendar, "caldav", &state, "u1", &kept, now());
+    let (after, state) = done(&calendar, &plan);
+    let event = after.get(&EventId("u1".into())).expect("there");
+    assert_eq!(event.place, "https://meet.example.org/abc");
+    assert!(event.history.is_empty() && plan.report.conflicts.is_empty());
+    assert!(to_send(&after, &state).is_empty());
+}
+
+#[test]
+fn a_new_event_the_server_would_not_take_is_kept_here() {
+    let mut mine = Event::new("mine", "Dentist", hour("2026-12-14T09:00:00Z"));
+    mine.outside = Some(outside("mine", None));
+    let calendar = Calendar::from_events([mine]);
+    let plan = plan_refused(&calendar, "caldav", &state(), "mine", None, now());
+    assert!(plan.actions.is_empty(), "nothing hides it: {:?}", plan.actions);
+    assert_eq!(plan.report.problems.len(), 1);
+}
+
 // ── accounts ────────────────────────────────────────────────────────────
 
 #[test]
-fn calendars_a_server_lists_are_added_off_and_one_it_dropped_is_turned_off() {
+fn calendars_a_server_lists_are_added_off_and_one_missing_from_a_listing_stays_chosen() {
     let mut have = alloc::collections::BTreeMap::new();
     let mut work = CalendarState::new("/cal/work/", "Work");
     work.enabled = true;
@@ -538,8 +1120,8 @@ fn calendars_a_server_lists_are_added_off_and_one_it_dropped_is_turned_off() {
     assert!(merged["/cal/work/"].enabled && merged["/cal/work/"].name == "Work (renamed)");
     assert!(!merged["/cal/home/"].enabled, "a calendar a person hasn't picked is not synced");
     assert!(
-        !merged["/cal/old/"].enabled,
-        "and one the server dropped is turned off, not forgotten"
+        merged["/cal/old/"].enabled,
+        "one listing without it doesn't undo what a person chose"
     );
 }
 
