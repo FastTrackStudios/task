@@ -489,7 +489,7 @@ fn a_split_takes_later_skips_and_overrides_with_it() {
     );
     assert_eq!(calendar.get(&id("s")).unwrap().except, [date("2026-11-08")].into());
     assert_eq!(calendar.get(&id("s2")).unwrap().except, [date("2026-11-22")].into());
-    assert_eq!(calendar.get(&id("s@2026-11-29")).unwrap().of.as_ref().unwrap().series, id("s2"));
+    assert_eq!(calendar.get(&id("s2@2026-11-29")).unwrap().of.as_ref().unwrap().series, id("s2"));
     let shown = calendar.range(&FixedZones, &day("2026-11-01", "2026-12-07"), &[]);
     assert_eq!(titles(&shown), vec!["Service", "Later", "Special", "Later"]);
 }
@@ -629,7 +629,7 @@ fn dragging_every_tuesday_to_wednesday_makes_it_every_wednesday() {
     );
     assert_eq!(
         starts(&moved, "2026-12-01", "2026-12-20"),
-        ["2026-12-02T18:30:00", "2026-12-09T18:30:00", "2026-12-16T18:30:00"]
+        ["2026-12-02T18:30", "2026-12-09T18:30", "2026-12-16T18:30"]
     );
 }
 
@@ -657,7 +657,7 @@ fn a_skipped_meeting_stays_skipped_when_the_series_moves() {
     assert_eq!(moved.get(&id("s")).unwrap().except, [date("2026-11-14")].into());
     assert_eq!(
         starts(&moved, "2026-10-30", "2026-11-25"),
-        ["2026-10-31T17:00:00", "2026-11-07T17:00:00", "2026-11-21T17:00:00"]
+        ["2026-10-31T17:00", "2026-11-07T17:00", "2026-11-21T17:00"]
     );
 }
 
@@ -674,7 +674,7 @@ fn a_meeting_changed_on_its_own_shows_once_when_the_series_moves() {
     assert_eq!(titles(&shown), ["Service", "Harvest service", "Service"]);
     assert_eq!(
         starts(&moved, "2026-11-01", "2026-11-25"),
-        ["2026-11-07T17:00:00", "2026-11-14T17:00:00", "2026-11-21T17:00:00"]
+        ["2026-11-07T17:00", "2026-11-14T17:00", "2026-11-21T17:00"]
     );
     assert!(moved.get(&id("s@2026-11-15")).is_none());
     assert_eq!(
@@ -692,7 +692,7 @@ fn a_meeting_moved_on_its_own_stays_where_it_was_put() {
     );
     assert_eq!(
         starts(&moved, "2026-11-01", "2026-11-20"),
-        ["2026-11-08T16:00:00", "2026-11-14T10:00:00"],
+        ["2026-11-08T16:00", "2026-11-14T10:00"],
         "the evening one is where the person put it, and the 7th doesn't come back"
     );
 }
@@ -715,7 +715,7 @@ fn renaming_all_reaches_the_moved_meetings_and_spares_the_renamed_ones() {
     assert!(shown.iter().all(|shown| shown.event.place == "The hall"));
     assert_eq!(
         starts(&calendar, "2026-11-08", "2026-11-09"),
-        ["2026-11-08T16:00:00"],
+        ["2026-11-08T16:00"],
         "its own time stays"
     );
 }
@@ -730,7 +730,7 @@ fn editing_all_from_a_changed_meeting_makes_them_all_like_it() {
     );
     assert_eq!(
         starts(&from_series, "2026-11-01", "2026-11-16"),
-        ["2026-11-01T17:00:00", "2026-11-08T17:00:00", "2026-11-15T17:00:00"]
+        ["2026-11-01T17:00", "2026-11-08T17:00", "2026-11-15T17:00"]
     );
     // …and by the changed meeting's own id, it is the same edit.
     let from_meeting = run(
@@ -764,11 +764,11 @@ fn moving_this_and_following_to_another_day_leaves_the_earlier_ones() {
     assert_eq!(
         starts(&calendar, "2026-11-01", "2027-01-01"),
         [
-            "2026-11-03T10:00:00",
-            "2026-11-10T10:00:00",
-            "2026-11-19T11:00:00",
-            "2026-12-03T11:00:00",
-            "2026-12-10T11:00:00"
+            "2026-11-03T10:00",
+            "2026-11-10T10:00",
+            "2026-11-19T11:00",
+            "2026-12-03T11:00",
+            "2026-12-10T11:00"
         ]
     );
     let shown = calendar.range(&FixedZones, &everything(), &[]);
@@ -815,8 +815,13 @@ fn a_changed_meeting_carried_to_a_new_series_is_a_new_one_outside_too() {
         },
     );
     assert!(calendar.get(&id("s")).unwrap().outside.is_some());
-    assert!(calendar.get(&id("s2")).unwrap().outside.is_none());
-    assert!(calendar.get(&id("s@2026-11-29")).unwrap().outside.is_none());
+    // A new event there, with the guests this one had; the changed meeting is
+    // one of it.
+    for later in ["s2", "s2@2026-11-29"] {
+        let there = calendar.get(&id(later)).unwrap().outside.clone().unwrap();
+        assert_eq!((there.uid.as_str(), there.etag), ("s2", None), "{later}");
+        assert_eq!(there.extra, outside("s").extra, "{later}");
+    }
 }
 
 #[test]
@@ -861,7 +866,7 @@ fn a_series_that_stops_repeating_is_the_meeting_it_was_asked_on() {
     let calendar = run(&series_with_override(), edit("s", Scope::All, "2026-11-08", change));
     let shown = calendar.range(&FixedZones, &everything(), &[]);
     assert_eq!(titles(&shown), ["Service (evening)"]);
-    assert_eq!(starts(&calendar, "2026-11-01", "2026-12-01"), ["2026-11-08T16:00:00"]);
+    assert_eq!(starts(&calendar, "2026-11-01", "2026-12-01"), ["2026-11-08T16:00"]);
     assert_eq!(calendar.len(), 1);
 }
 
@@ -884,7 +889,7 @@ fn a_series_made_all_day_and_back_keeps_its_days() {
     );
     assert_eq!(
         starts(&calendar, "2026-11-01", "2026-11-25"),
-        ["2026-11-03T09:00:00", "2026-11-17T09:00:00", "2026-11-24T09:00:00"]
+        ["2026-11-03T09:00", "2026-11-17T09:00", "2026-11-24T09:00"]
     );
 }
 
@@ -905,7 +910,9 @@ fn a_series_ends_on_its_own_wall_not_in_utc() {
     // 19:00 on Tuesdays in New York, through Tuesday 17 November: that last
     // meeting starts on the 18th in UTC.
     let zones = new_york();
-    let start = zones.at_local(&ny(), "2026-11-03T19:00:00".parse().unwrap()).unwrap();
+    let start = zones
+        .at_local(&ny(), DateTime::new(date("2026-11-03"), "19:00".parse().unwrap()))
+        .unwrap();
     let mut class = Event::new(
         "s",
         "Class",
@@ -955,7 +962,7 @@ fn removing_only_the_change_gives_the_meeting_back_to_its_series() {
     );
     assert_eq!(
         starts(&calendar, "2026-11-01", "2026-11-16"),
-        ["2026-11-01T10:00:00", "2026-11-08T10:00:00", "2026-11-15T10:00:00"]
+        ["2026-11-01T10:00", "2026-11-08T10:00", "2026-11-15T10:00"]
     );
 }
 
@@ -982,6 +989,331 @@ fn a_changed_meeting_outlives_its_series_as_an_event_of_its_own() {
     };
     let renamed = run(&calendar, renamed);
     assert_eq!(titles(&renamed.range(&FixedZones, &everything(), &[])), ["Evening"]);
+}
+
+#[test]
+fn dragging_the_first_sunday_leaves_the_third_and_its_notes() {
+    let noted = |calendar: &Calendar, on: &str, notes: &str| {
+        let change = Change {
+            notes: Some(notes.to_string()),
+            ..Change::default()
+        };
+        run(calendar, edit("s", Scope::This, on, change))
+    };
+    let calendar = with([weekly("s", "Communion", "2026-11-01", "10:00", "FREQ=MONTHLY;BYDAY=1SU,3SU")]);
+    let calendar = noted(&calendar, "2027-01-03", "Bring bread");
+    let calendar = noted(&calendar, "2027-01-17", "Youth Sunday");
+    let moved = run(
+        &calendar,
+        edit("s", Scope::All, "2026-12-06", moved_to(hour("2026-12-05", "10:00"))),
+    );
+    assert_eq!(
+        dates(&moved.range(&FixedZones, &day("2026-11-01", "2027-01-01"), &[])),
+        [date("2026-11-07"), date("2026-11-15"), date("2026-12-05"), date("2026-12-20")]
+    );
+    for notes in ["Bring bread", "Youth Sunday"] {
+        assert!(
+            moved.overrides_of(&id("s")).iter().any(|event| event.notes == notes),
+            "{notes} is gone"
+        );
+    }
+}
+
+#[test]
+fn two_days_of_the_week_made_one_lose_no_notes_and_show_where_dropped() {
+    let calendar = with([weekly("s", "Class", "2026-11-02", "10:00", "FREQ=WEEKLY;BYDAY=MO,WE,FR")]);
+    let mut calendar = skipped(&calendar, "s", "2026-11-11");
+    for (on, notes) in [("2026-11-16", "Slides"), ("2026-11-18", "Guest")] {
+        let change = Change {
+            notes: Some(notes.to_string()),
+            ..Change::default()
+        };
+        calendar = run(&calendar, edit("s", Scope::This, on, change));
+    }
+    let moved = run(
+        &calendar,
+        edit("s", Scope::All, "2026-11-09", moved_to(hour("2026-11-11", "10:00"))),
+    );
+    assert_eq!(
+        dates(&moved.range(&FixedZones, &day("2026-11-09", "2026-11-15"), &[])),
+        [date("2026-11-11"), date("2026-11-13")],
+        "it is where it was dropped"
+    );
+    let shown = moved.range(&FixedZones, &everything(), &[]);
+    for notes in ["Slides", "Guest"] {
+        assert!(shown.iter().any(|shown| shown.event.notes == notes), "{notes} is gone");
+    }
+}
+
+#[test]
+fn notes_on_a_meeting_whose_month_lacks_the_new_day_are_kept() {
+    let calendar = with([weekly("s", "Rent", "2026-11-28", "10:00", "FREQ=MONTHLY;BYMONTHDAY=28")]);
+    let change = Change {
+        notes: Some("Ask about the leak".to_string()),
+        ..Change::default()
+    };
+    let calendar = run(&calendar, edit("s", Scope::This, "2027-02-28", change));
+    let moved = run(
+        &calendar,
+        edit("s", Scope::All, "2026-12-28", moved_to(hour("2026-12-29", "10:00"))),
+    );
+    let february = moved.range(&FixedZones, &day("2027-02-01", "2027-03-01"), &[]);
+    assert_eq!(february.len(), 1);
+    assert_eq!(february[0].event.notes, "Ask about the leak");
+}
+
+#[test]
+fn from_this_thursday_on_a_monday_leaves_the_tuesday_between_alone() {
+    let calendar = with([weekly("s", "Class", "2026-11-03", "10:00", "FREQ=WEEKLY;BYDAY=TU,TH")]);
+    let calendar = run(
+        &calendar,
+        EventAction::Edit {
+            id: id("s"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some(date("2026-11-12")),
+            change: moved_to(hour("2026-11-09", "10:00")),
+            new_id: Some(id("s2")),
+        },
+    );
+    assert_eq!(
+        dates(&calendar.range(&FixedZones, &day("2026-11-01", "2026-11-19"), &[])),
+        ["2026-11-03", "2026-11-05", "2026-11-09", "2026-11-10", "2026-11-16", "2026-11-17"].map(date)
+    );
+}
+
+#[test]
+fn a_counted_series_keeps_its_meetings_when_one_day_passes_another() {
+    let calendar = with([weekly("s", "Class", "2026-11-02", "10:00", "FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=5")]);
+    let calendar = run(
+        &calendar,
+        edit("s", Scope::All, "2026-11-09", moved_to(hour("2026-11-14", "10:00"))),
+    );
+    assert_eq!(
+        dates(&calendar.range(&FixedZones, &everything(), &[])),
+        ["2026-11-04", "2026-11-06", "2026-11-07", "2026-11-11", "2026-11-14"].map(date)
+    );
+}
+
+#[test]
+fn a_series_is_on_its_first_day_also_when_its_rule_names_another() {
+    let calendar = with([weekly("s", "Course", "2026-11-04", "10:00", "FREQ=WEEKLY;BYDAY=MO;COUNT=3")]);
+    assert_eq!(
+        dates(&calendar.range(&FixedZones, &everything(), &[])),
+        [date("2026-11-04"), date("2026-11-09"), date("2026-11-16")]
+    );
+    let ended = run(
+        &calendar,
+        EventAction::Delete {
+            id: id("s"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some(date("2026-11-09")),
+        },
+    );
+    assert_eq!(dates(&ended.range(&FixedZones, &everything(), &[])), [date("2026-11-04")]);
+}
+
+#[test]
+fn a_meeting_changed_on_its_own_keeps_what_the_phone_wrote_on_the_series() {
+    let mut service = weekly("s", "Service", "2026-11-01", "10:00", "FREQ=WEEKLY");
+    service.outside = Some(outside("s"));
+    let calendar = run(&with([service]), edit("s", Scope::This, "2026-11-08", retitle("Harvest")));
+    let harvest = calendar.get(&id("s@2026-11-08")).unwrap();
+    assert_eq!(
+        harvest.outside.as_ref().map(|outside| outside.extra.clone()),
+        Some(vec![("ORGANIZER".to_string(), "mailto:a@b.c".to_string())])
+    );
+}
+
+#[test]
+fn moving_the_earlier_half_leaves_the_later_halfs_changed_meetings() {
+    let calendar = with([weekly("s", "Walk", "2026-11-01", "10:00", "FREQ=DAILY")]);
+    let calendar = run(&calendar, edit("s", Scope::This, "2026-11-07", retitle("Seven")));
+    let calendar = run(&calendar, edit("s", Scope::This, "2026-11-08", retitle("Eight")));
+    let calendar = run(
+        &calendar,
+        EventAction::Edit {
+            id: id("s"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some(date("2026-11-08")),
+            change: Change {
+                place: Some("The park".into()),
+                ..Change::default()
+            },
+            new_id: Some(id("s2")),
+        },
+    );
+    let calendar = run(
+        &calendar,
+        edit("s", Scope::All, "2026-11-03", moved_to(hour("2026-11-04", "10:00"))),
+    );
+    let shown = calendar.range(&FixedZones, &day("2026-11-08", "2026-11-09"), &[]);
+    assert_eq!(titles(&shown), ["Eight", "Seven"]);
+}
+
+#[test]
+fn two_days_that_become_one_lose_no_meeting_and_no_change() {
+    let standup = with([weekly("s", "Standup", "2026-12-07", "09:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")]);
+    let standup = skipped(&standup, "s", "2026-12-25");
+    let standup = run(&standup, edit("s", Scope::All, "2026-12-18", moved_to(hour("2026-12-17", "09:00"))));
+    assert_eq!(
+        dates(&standup.range(&FixedZones, &day("2026-12-21", "2026-12-28"), &[])),
+        [date("2026-12-21"), date("2026-12-22"), date("2026-12-23"), date("2026-12-24")]
+    );
+
+    let practice = with([weekly("p", "Practice", "2026-12-07", "09:00", "FREQ=WEEKLY;BYDAY=MO,WE")]);
+    let practice = run(&practice, edit("p", Scope::This, "2026-12-07", retitle("Kickoff")));
+    let practice = run(&practice, edit("p", Scope::This, "2026-12-09", retitle("Review")));
+    let practice = run(
+        &practice,
+        edit("p", Scope::All, "2026-12-14", moved_to(hour("2026-12-16", "09:00"))),
+    );
+    for title in ["Kickoff", "Review"] {
+        assert!(practice.iter().any(|event| event.title == title), "{title} was lost");
+    }
+}
+
+#[test]
+fn a_new_day_sent_with_the_repeat_that_says_it_keeps_the_skips_and_changes() {
+    let calendar = with([weekly("s", "Service", "2026-11-01", "10:00", "FREQ=WEEKLY;BYDAY=SU")]);
+    let calendar = skipped(&calendar, "s", "2026-11-15");
+    let calendar = run(&calendar, edit("s", Scope::This, "2026-11-22", retitle("Harvest")));
+    let change = Change {
+        recurrence: Some(Some("FREQ=WEEKLY;BYDAY=WE".into())),
+        ..moved_to(hour("2026-11-11", "10:00"))
+    };
+    let calendar = run(&calendar, edit("s", Scope::All, "2026-11-08", change));
+    let shown = calendar.range(&FixedZones, &day("2026-11-01", "2026-12-01"), &[]);
+    assert_eq!(dates(&shown), [date("2026-11-04"), date("2026-11-11"), date("2026-11-25")]);
+    assert_eq!(titles(&shown), ["Service", "Service", "Harvest"]);
+}
+
+#[test]
+fn deleting_what_is_left_past_the_end_of_a_series_brings_no_meeting_back() {
+    let delete_from = |on: &str| EventAction::Delete {
+        id: id("s"),
+        scope: Scope::ThisAndFollowing,
+        occurrence: Some(date(on)),
+    };
+    let calendar = with([weekly("s", "Class", "2026-11-03", "10:00", "FREQ=WEEKLY")]);
+    // One device ended it while another renamed a later meeting.
+    let mut both = run(&calendar, delete_from("2026-12-01"));
+    let renamed = run(&calendar, edit("s", Scope::This, "2026-12-22", retitle("Party")));
+    let party = renamed.get(&id("s@2026-12-22")).unwrap().clone();
+    both.events.insert(party.id.clone(), party);
+    let calendar = run(&both, delete_from("2026-12-22"));
+    assert_eq!(
+        dates(&calendar.range(&FixedZones, &everything(), &[])),
+        [date("2026-11-03"), date("2026-11-10"), date("2026-11-17"), date("2026-11-24")]
+    );
+}
+
+#[test]
+fn the_meeting_that_was_dragged_is_never_the_one_that_goes() {
+    let calendar = with([weekly("s", "Class", "2026-11-03", "10:00", "FREQ=WEEKLY")]);
+    let renamed = run(&calendar, edit("s", Scope::This, "2026-12-22", retitle("Party")));
+    let mut both = run(
+        &calendar,
+        EventAction::Delete {
+            id: id("s"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some(date("2026-12-01")),
+        },
+    );
+    let party = renamed.get(&id("s@2026-12-22")).unwrap().clone();
+    both.events.insert(party.id.clone(), party);
+    let moved = run(&both, edit("s", Scope::All, "2026-12-22", moved_to(hour("2026-12-23", "10:00"))));
+    let shown = moved.range(&FixedZones, &day("2026-12-01", "2027-01-01"), &[]);
+    assert_eq!((titles(&shown), dates(&shown)), (vec!["Party"], vec![date("2026-12-23")]));
+}
+
+#[test]
+fn deleting_what_stopped_repeating_spares_a_meeting_changed_elsewhere() {
+    // One device stopped the repeat while another changed a later meeting.
+    let mut calendar = series_with_override();
+    calendar.events.get_mut(&id("s")).unwrap().recurrence = None;
+    assert_eq!(
+        titles(&calendar.range(&FixedZones, &everything(), &[])),
+        ["Service", "Service (evening)"]
+    );
+    let calendar = run(
+        &calendar,
+        EventAction::Delete {
+            id: id("s"),
+            scope: Scope::All,
+            occurrence: None,
+        },
+    );
+    assert_eq!(titles(&calendar.range(&FixedZones, &everything(), &[])), ["Service (evening)"]);
+}
+
+#[test]
+fn deleting_from_a_changed_meeting_on_ends_its_series_before_it() {
+    let calendar = run(
+        &series_with_override(),
+        EventAction::Delete {
+            id: id("s@2026-11-08"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: None,
+        },
+    );
+    assert_eq!(dates(&calendar.range(&FixedZones, &everything(), &[])), [date("2026-11-01")]);
+}
+
+#[test]
+fn a_series_split_where_the_clocks_jump_keeps_its_own_time() {
+    let zones = new_york();
+    let start = zones
+        .at_local(&ny(), DateTime::new(date("2026-03-01"), "02:30".parse().unwrap()))
+        .unwrap();
+    let mut rounds = Event::new(
+        "s",
+        "Rounds",
+        When::Timed {
+            end: start.plus(Duration::hours(1)),
+            start,
+        },
+    );
+    rounds.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+    let split = with([rounds])
+        .apply(
+            &zones,
+            &EventAction::Edit {
+                id: id("s"),
+                scope: Scope::ThisAndFollowing,
+                occurrence: Some(date("2026-03-08")),
+                change: retitle("Night rounds"),
+                new_id: Some(id("s2")),
+            },
+        )
+        .unwrap();
+    let shown = split.range(&zones, &day("2026-03-14", "2026-03-17"), &[]);
+    let When::Timed { start, .. } = &shown[0].event.when else {
+        panic!("timed")
+    };
+    assert_eq!(start.local().time.to_string(), "02:30");
+}
+
+#[test]
+fn a_repeat_set_on_another_day_starts_on_the_first_one_it_names() {
+    // Made on a Sunday, then set to repeat on Wednesdays, five times.
+    let calendar = with([Event::new("s", "Class", hour("2026-11-01", "10:00"))]);
+    let repeat = Change {
+        recurrence: Some(Some("FREQ=WEEKLY;BYDAY=WE;COUNT=5".into())),
+        ..Change::default()
+    };
+    let calendar = run(&calendar, edit("s", Scope::All, "2026-11-01", repeat));
+    let shown = dates(&calendar.range(&FixedZones, &everything(), &[]));
+    assert_eq!((shown.len(), shown[0]), (5, date("2026-11-04")));
+    // From the first of them on is all of it.
+    let gone = run(
+        &calendar,
+        EventAction::Delete {
+            id: id("s"),
+            scope: Scope::ThisAndFollowing,
+            occurrence: Some(date("2026-11-04")),
+        },
+    );
+    assert!(gone.is_empty());
 }
 
 /// The same numbers every time, so a failure can be run again.

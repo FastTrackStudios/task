@@ -343,8 +343,10 @@ impl DocumentSource for DriveDocuments {
             }
             let id = self.id(name);
             let doc = self.shared.drive.open(&id);
-            let drive = self.shared.drive.clone();
-            let document = Document::new(doc, Arc::new(move || drive.commit(&id)));
+            let (drive, taking) = (self.shared.drive.clone(), self.shared.drive.clone());
+            let taking_id = id.clone();
+            let document = Document::new(doc, Arc::new(move || drive.commit(&id)))
+                .with_merge(Arc::new(move |change| taking.import_local(&taking_id, change)));
             kept.opened.insert(name.to_string(), document.clone());
             kept.listings
                 .iter()

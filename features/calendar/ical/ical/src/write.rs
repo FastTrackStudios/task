@@ -89,7 +89,15 @@ fn vevent<Z: Zones>(
         }
     }
     if let Some(recurrence) = &event.recurrence {
-        line(format!("RRULE:{}", recurrence.raw()));
+        // As it was written, unless its end isn't one other calendars can
+        // read: a phone takes a bare date for that day's midnight, and leaves
+        // out the last meeting.
+        let ended = recurrence
+            .rule()
+            .map(|rule| (rule, rule.written_for(&event.when, writing.zones)))
+            .filter(|(rule, written)| written != *rule);
+        let rule = ended.map_or_else(|| recurrence.raw().to_string(), |(_, written)| written.to_string());
+        line(format!("RRULE:{rule}"));
     }
     if event.is_recurring() && !event.except.is_empty() {
         match &event.when {

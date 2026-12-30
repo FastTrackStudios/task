@@ -24,10 +24,17 @@
 //!   they wrote ([`Items::with_texts`]). It reads as the string it is, so a
 //!   version of Task that keeps notes as one value still reads them, and the
 //!   string such a version writes is read here and is a text again after the
-//!   next edit.
+//!   next edit. The words a text begins with are one change, the same on
+//!   every device that begins it with them, so an import run on two devices
+//!   writes them once. Within a line words are merged as long as they were
+//!   only added or only taken out; a line somebody rewrote is kept whole, so
+//!   two people who each correct "10:00" get both times, never a mix of the
+//!   two.
 //! - **Mergeable maps.** An item is created with `ensure_mergeable_map`, so
 //!   two devices that create the same id offline meet in one item instead of
-//!   one hiding the other.
+//!   one hiding the other. One that starts as a copy both devices have (a
+//!   meeting of a series, changed on its own) is begun as that copy
+//!   ([`Items::begin`]), so only what each person changed competes.
 //! - **Written by diffing** ([`Items::write`]): a document crate asks the
 //!   contract's `apply` what the list becomes, then writes only what differs
 //!   between the list before and after. Storage names no action; a new
@@ -55,7 +62,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use loro::{LoroDoc, LoroMap, LoroValue, UpdateOptions};
+use loro::{Container, ExportMode, LoroDoc, LoroMap, LoroText, LoroValue, UpdateOptions, ValueOrContainer};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -66,18 +73,35 @@ use tokio_stream::wrappers::WatchStream;
 /// copy. Drive commits through its own call, so it can stamp the change.
 pub type Commit = Arc<dyn Fn() + Send + Sync>;
 
+/// How a document takes a change that was made beside it, as Loro bytes: it
+/// imports them, and tells wherever it is carried to send them, as it would
+/// an edit made here (an import alone is taken for news from elsewhere).
+pub type Merge = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// A Loro document, and how to flush it. Cheap to clone: every clone is the
 /// same document.
 #[derive(Clone)]
 pub struct Document {
     pub doc: LoroDoc,
     commit: Commit,
+    merge: Merge,
 }
 
 impl Document {
     /// `doc`, committed by `commit` each time something was written to it.
     pub fn new(doc: LoroDoc, commit: Commit) -> Document {
-        Document { doc, commit }
+        let taking = doc.clone();
+        let merge: Merge = Arc::new(move |change| {
+            taking.import(change).expect("a change this crate made is one, new here or not");
+        });
+        Document { doc, commit, merge }
+    }
+
+    /// The same document, carried somewhere that must be told of the changes
+    /// made beside it.
+    #[must_use]
+    pub fn with_merge(self, merge: Merge) -> Document {
+        Document { merge, ..self }
     }
 
     /// A document kept here and nowhere else.
@@ -185,6 +209,7 @@ pub struct Items {
     root: &'static str,
     sets: &'static [&'static str],
     texts: &'static [&'static str],
+    together: &'static [&'static str],
 }
 
 impl Items {
@@ -196,6 +221,7 @@ impl Items {
             root,
             sets,
             texts: &[],
+            together: &[],
         }
     }
 
@@ -205,6 +231,15 @@ impl Items {
     #[must_use]
     pub fn with_texts(self, texts: &'static [&'static str]) -> Items {
         Items { texts, ..self }
+    }
+
+    /// The same items, with `together` the fields that mean something only
+    /// with each other, the leading one first (a series' rule, and its start
+    /// that the rule counts from): when the leading one of an item changes,
+    /// all of them are written, so of two devices changing it one wins both.
+    #[must_use]
+    pub fn with_together(self, together: &'static [&'static str]) -> Items {
+        Items { together, ..self }
     }
 
     /// Every item that is one of `T`.
@@ -249,6 +284,8 @@ impl Items {
         };
         let before = keyed(&mut before.into_iter());
         let after = keyed(&mut after.into_iter());
+        // Before anything else is written: taking a change ends the open one.
+        self.begin_texts(&before, &after);
         let root = self.document.doc.get_map(self.root);
         let mut wrote = false;
         for gone in before.keys().filter(|key| !after.contains_key(*key)) {
@@ -272,21 +309,101 @@ impl Items {
         wrote
     }
 
+    /// Begin the item `id` as `agreed`, a copy of something every device has,
+    /// unless there is or ever was such an item here. Devices that each begin
+    /// it have made one change, older than any edit: what a person then
+    /// writes in a field is kept over the copy another device began with.
+    /// Returns whether it was begun; the first [`Items::write`] then goes from
+    /// `agreed`.
+    pub fn begin<T: Serialize>(&self, id: &str, agreed: &T) -> bool {
+        let agreed = serde_json::to_value(agreed).expect("a contract value is JSON");
+        let Value::Object(fields) = &agreed else { return false };
+        let there = ensure_map(&self.document.doc.get_map(self.root), id);
+        if !there.is_empty() {
+            return false;
+        }
+        let copy = written_by(&[self.root, id, &agreed.to_string()]);
+        let item = ensure_map(&copy.get_map(self.root), id);
+        for (name, value) in fields.iter().filter(|(name, _)| !self.sets.contains(&name.as_str())) {
+            item.insert(name, LoroValue::from(value.clone()))
+                .expect("a map of a new document takes a value");
+        }
+        self.take(&copy);
+        true
+    }
+
+    /// Begin the texts that `after` has and the document doesn't yet, each
+    /// with a change that is the same on every device that begins it so. A
+    /// plain string an older version wrote becomes the text's beginning.
+    fn begin_texts(&self, before: &BTreeMap<String, Value>, after: &BTreeMap<String, Value>) {
+        let root = self.document.doc.get_map(self.root);
+        let mut begun: Option<LoroDoc> = None;
+        for (id, item) in after.iter().filter(|(id, item)| before.get(*id) != Some(*item)) {
+            for name in self.texts {
+                let field = |of: Option<&Value>| of.and_then(|item| item.get(name)).cloned();
+                let now = field(Some(item));
+                let Some(Value::String(words)) = &now else { continue };
+                if field(before.get(id)) == now {
+                    continue;
+                }
+                let begins = match map_at(&root, id).and_then(|item| item.get(name)) {
+                    Some(ValueOrContainer::Container(_)) => continue,
+                    Some(ValueOrContainer::Value(LoroValue::String(held))) => held.to_string(),
+                    _ => words.clone(),
+                };
+                if begins.is_empty() {
+                    continue;
+                }
+                let alike = written_by(&[self.root, id, name, &begins]);
+                ensure_map(&alike.get_map(self.root), id)
+                    .ensure_mergeable_text(name)
+                    .expect("a new map takes a text")
+                    .insert(0, &begins)
+                    .expect("an empty text takes words");
+                begun
+                    .get_or_insert_with(LoroDoc::new)
+                    .import(&whole(&alike))
+                    .expect("a change this crate made is one");
+            }
+        }
+        if let Some(begun) = begun {
+            self.take(&begun);
+        }
+    }
+
+    /// Take what was written in `other` as written here.
+    fn take(&self, other: &LoroDoc) {
+        (self.document.merge)(&whole(other));
+    }
+
     fn write_item(&self, root: &LoroMap, id: &str, was: Option<&serde_json::Map<String, Value>>, fields: &serde_json::Map<String, Value>) {
         let item = ensure_map(root, id);
+        let written = |name: &str, value: &Value| {
+            item.insert(name, LoroValue::from(value.clone()))
+                .expect("a map of an open document takes a value");
+        };
+        let as_one = self.together.first().is_some_and(|leading| {
+            let had = was.and_then(|was| was.get(*leading)).filter(|had| !had.is_null());
+            had.is_some_and(|had| fields.get(*leading) != Some(had))
+        });
         for (name, value) in fields {
             let was = was.and_then(|was| was.get(name));
+            if as_one && self.together.contains(&name.as_str()) {
+                // Out and in again, also when it stays as it was: writing the
+                // same value again is no change to Loro, and wins nothing.
+                item.delete(name).expect("a map of an open document takes a delete");
+                written(name, value);
+                continue;
+            }
             if was == Some(value) {
                 continue;
             }
             match value {
                 _ if self.sets.contains(&name.as_str()) => write_set(&item, name, was, value),
-                Value::String(words) if self.texts.contains(&name.as_str()) && !(was.is_none() && words.is_empty()) => {
-                    write_text(&item, name, words);
+                Value::String(words) if self.texts.contains(&name.as_str()) => {
+                    write_text(&item, name, was.and_then(Value::as_str), words);
                 }
-                _ => item
-                    .insert(name, LoroValue::from(value.clone()))
-                    .expect("a map of an open document takes a value"),
+                _ => written(name, value),
             }
         }
     }
@@ -294,6 +411,35 @@ impl Items {
     /// A feed of this document's changes.
     pub fn feed(&self) -> Feed {
         Feed::new(&self.document.doc)
+    }
+}
+
+/// An empty document written by whoever `parts` make: the same writer on every
+/// device and in every version, so the same words written in one are the same
+/// change.
+fn written_by(parts: &[&str]) -> LoroDoc {
+    // FNV-1a.
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in parts.iter().flat_map(|part| part.bytes().chain([0])) {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let doc = LoroDoc::new();
+    // The one number that is no peer is the largest.
+    doc.set_peer_id(hash >> 1).expect("a new document takes any peer id");
+    doc
+}
+
+/// Everything written in `doc`, as bytes another document takes.
+fn whole(doc: &LoroDoc) -> Vec<u8> {
+    doc.commit();
+    doc.export(ExportMode::all_updates()).expect("a document exports its own history")
+}
+
+/// The map at `key`, if there is one.
+fn map_at(parent: &LoroMap, key: &str) -> Option<LoroMap> {
+    match parent.get(key)? {
+        ValueOrContainer::Container(Container::Map(map)) => Some(map),
+        _ => None,
     }
 }
 
@@ -320,7 +466,10 @@ fn write_set(item: &LoroMap, name: &str, was: Option<&Value>, now: &Value) {
             .map(|element| element.to_string())
             .collect()
     };
-    let (was, now) = (elements(was), elements(Some(now)));
+    // An item added again after it was deleted still has the set it had.
+    let held = || map_at(item, name).map_or_else(BTreeSet::new, |set| set.keys().map(|element| element.to_string()).collect());
+    let was = was.map_or_else(held, |was| elements(Some(was)));
+    let now = elements(Some(now));
     if was == now {
         return;
     }
@@ -333,17 +482,52 @@ fn write_set(item: &LoroMap, name: &str, was: Option<&Value>, now: &Value) {
     }
 }
 
-/// Make the text at `name` say `now`, writing only where it differs, so what
-/// another device writes in the same text at the same time stays.
-fn write_text(item: &LoroMap, name: &str, now: &str) {
+/// Make the text at `name` say `now`, an edit of what it said when it was
+/// `was`: what arrived meanwhile stays, and so does what another device
+/// writes in it at the same time.
+fn write_text(item: &LoroMap, name: &str, was: Option<&str>, now: &str) {
     let text = item.ensure_mergeable_text(name).unwrap_or_else(|_| {
-        // A plain string: nobody wrote in it yet, or an older version did.
+        // A plain string, as an older version writes it.
         item.delete(name).expect("a map of an open document takes a delete");
         item.ensure_mergeable_text(name)
             .expect("a key with nothing at it takes a mergeable text")
     });
-    text.update(now, UpdateOptions::default())
-        .expect("a text of an open document takes an edit, however long that takes");
+    let here = text.to_string();
+    match was.filter(|was| *was != here) {
+        Some(was) => reworded(&text, &here, &merged(was, &here, now)),
+        None => reworded(&text, &here, now),
+    }
+}
+
+/// What `was` says once both edits of it are made: `one` and `other`.
+fn merged(was: &str, one: &str, other: &str) -> String {
+    let base = LoroDoc::new();
+    base.get_text("text").insert(0, was).expect("an empty text takes words");
+    base.commit();
+    let edited = |words: &str| {
+        let doc = base.fork();
+        reworded(&doc.get_text("text"), was, words);
+        doc
+    };
+    let (first, second) = (edited(one), edited(other));
+    first.import(&whole(&second)).expect("both are edits of one document");
+    first.get_text("text").to_string()
+}
+
+/// Bring `text` from `here` to `now`. Word by word when words were only added
+/// or only taken out; else a line that changed is replaced as a whole, so
+/// that two corrections of one line never mix letter by letter.
+fn reworded(text: &LoroText, here: &str, now: &str) {
+    let within = |part: &str, whole: &str| {
+        let mut words = whole.split_whitespace();
+        part.split_whitespace().all(|word| words.any(|other| other == word))
+    };
+    if within(here, now) || within(now, here) {
+        text.update(now, UpdateOptions::default())
+    } else {
+        text.update_by_line(now, UpdateOptions::default())
+    }
+    .expect("a text of an open document takes an edit, however long that takes");
 }
 
 /// Told of every change to a document, whoever made it.

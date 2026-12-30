@@ -578,3 +578,47 @@ fn a_file_with_other_objects_gives_only_its_events_and_a_byte_order_mark_is_igno
         "no end: no length"
     );
 }
+
+#[test]
+fn a_timed_series_ends_at_a_moment_so_a_phone_keeps_its_last_meeting() {
+    let start = time::Zoned::utc(at("2026-11-03T15:00:00Z"));
+    let when = When::timed(start.clone(), start.plus(time::Duration::hours(1))).expect("a span");
+    let mut class = Event::new("class", "Class", when);
+    // What Task's own edits leave: the last day.
+    class.recurrence = Some(Recurrence::new("FREQ=WEEKLY;UNTIL=20261117"));
+    let text = write_with(&[class], &FixedZones);
+    assert!(text.contains("RRULE:FREQ=WEEKLY;UNTIL=20261117T150000Z\r\n"), "{text}");
+}
+
+#[test]
+fn a_series_cut_short_ends_at_a_moment_in_utc() {
+    let zones = database();
+    // 19:00 on the wall in New York.
+    let start = time::Zoned::new(
+        at("2026-11-04T00:00:00Z"),
+        Zone::new("America/New_York"),
+        Offset::hours_minutes(-5, 0),
+    );
+    let mut class = Event::new(
+        "class",
+        "Class",
+        When::Timed {
+            end: start.plus(time::Duration::hours(1)),
+            start,
+        },
+    );
+    class.recurrence = Some(Recurrence::new("FREQ=DAILY"));
+    let id = event::EventId("class".into());
+    let cut = event::Calendar::from_events([class])
+        .apply(
+            &zones,
+            &event::EventAction::Delete {
+                id: id.clone(),
+                scope: event::Scope::ThisAndFollowing,
+                occurrence: Some(date("2026-11-18")),
+            },
+        )
+        .expect("it can be cut short");
+    let text = write_with(&[cut.get(&id).expect("the earlier half").clone()], &zones);
+    assert!(text.contains("RRULE:FREQ=DAILY;UNTIL=20261118T000000Z\r\n"), "{text}");
+}

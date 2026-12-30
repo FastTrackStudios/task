@@ -22,7 +22,9 @@
 //! new one is a new map, in one commit.
 //!
 //! **Two devices.** Different fields of one event: both kept. The same field:
-//! the later write wins, the same on both. A line appended to an event's
+//! the later write wins, the same on both. A series' rule and its start are
+//! one field when the rule changes: a start one device moved means nothing
+//! under a rule another gave. A line appended to an event's
 //! history on two devices at once keeps one of the two lists (the history is
 //! one value); only the always-on peer writes it.
 //!
@@ -44,6 +46,9 @@ const ROOT: &str = "events";
 /// The fields that are sets.
 const SETS: &[&str] = &["except"];
 
+/// A series' rule counts from its start: the two are written as one.
+const TOGETHER: &[&str] = &["recurrence", "when"];
+
 /// The events, kept in one Loro document. `Z` says what a wall-clock time
 /// means on a given day; with none given, only UTC and fixed offsets.
 pub struct EventDocument<Z = FixedZones> {
@@ -63,7 +68,7 @@ impl EventDocument<FixedZones> {
 impl<Z: Zones> EventDocument<Z> {
     /// The events in `document`, with `zones` to say what the clock means.
     pub fn with_zones(document: Document, zones: Z) -> EventDocument<Z> {
-        let items = Items::new(document, ROOT, SETS).with_texts(&["notes"]);
+        let items = Items::new(document, ROOT, SETS).with_texts(&["notes"]).with_together(TOGETHER);
         EventDocument {
             feed: items.feed(),
             items,
@@ -83,7 +88,25 @@ impl<Z: Zones + Send + Sync + 'static> Events for EventDocument<Z> {
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let before = read(&self.items);
         let after = before.apply(&self.zones, &action)?;
-        self.items.write(before.iter(), after.iter(), |event| event.id.0.clone());
+        // A meeting changed on its own for the first time begins as its series
+        // has it, the same on every device, so one device's new time and
+        // another's new name both stay.
+        let begun: Vec<Event> = after
+            .iter()
+            .filter(|event| before.get(&event.id).is_none())
+            .filter_map(|event| {
+                let of = event.of.as_ref()?;
+                let series = after.get(&of.series).or_else(|| before.get(&of.series))?;
+                let shown = Calendar::from_events([series.clone()]).meeting(&self.zones, &of.series, of.occurrence)?;
+                let meeting = Event {
+                    id: event.id.clone(),
+                    ..shown
+                };
+                self.items.begin(&event.id.0, &meeting).then_some(meeting)
+            })
+            .collect();
+        self.items
+            .write(before.iter().chain(&begun), after.iter(), |event| event.id.0.clone());
         Ok(())
     }
 

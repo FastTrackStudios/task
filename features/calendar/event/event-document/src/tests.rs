@@ -331,3 +331,146 @@ fn notes_written_on_two_devices_are_both_there() {
     assert!(notes.contains("Bring the setlist") && notes.contains("Doors at seven"), "{notes}");
     assert_eq!(devices[1].get(id("service")).unwrap().notes, notes);
 }
+
+#[test]
+fn notes_a_meeting_has_from_its_series_are_there_once_when_two_devices_change_it() {
+    let (devices, mut network) = devices(2);
+    let mut service = weekly("service");
+    service.notes = "Bring the setlist".into();
+    devices[0].execute(EventAction::Add { event: service }).unwrap();
+    network.send();
+    meet(&mut network);
+    for (device, title) in devices.iter().zip(["Carols", "Carol service"]) {
+        device
+            .execute(EventAction::Edit {
+                id: id("service"),
+                scope: Scope::This,
+                occurrence: Some(day("2026-12-20")),
+                change: retitle(title),
+                new_id: None,
+            })
+            .unwrap();
+    }
+    network.send();
+    meet(&mut network);
+    for device in &devices {
+        assert_eq!(device.get(id("service@2026-12-20")).unwrap().notes, "Bring the setlist");
+    }
+}
+
+#[test]
+fn a_note_for_one_meeting_stays_when_the_other_device_moves_that_meeting() {
+    let (devices, mut network) = with_service();
+    let changes = [
+        Change {
+            notes: Some("Bring candles".into()),
+            ..Change::default()
+        },
+        Change {
+            when: Some(hour("2026-12-20", "18:00")),
+            ..Change::default()
+        },
+    ];
+    for (device, change) in devices.iter().zip(changes) {
+        device
+            .execute(EventAction::Edit {
+                id: id("service"),
+                scope: Scope::This,
+                occurrence: Some(day("2026-12-20")),
+                change,
+                new_id: None,
+            })
+            .unwrap();
+    }
+    network.send();
+    meet(&mut network);
+    for device in &devices {
+        assert_eq!(device.get(id("service@2026-12-20")).unwrap().notes, "Bring candles");
+    }
+}
+
+#[test]
+fn one_meeting_renamed_on_one_device_and_moved_on_the_other_is_renamed_and_moved() {
+    let (devices, mut network) = with_service();
+    let moved = Change {
+        when: Some(hour("2026-12-20", "18:00")),
+        ..Change::default()
+    };
+    for (device, change) in devices.iter().zip([retitle("Carols"), moved]) {
+        device
+            .execute(EventAction::Edit {
+                id: id("service"),
+                scope: Scope::This,
+                occurrence: Some(day("2026-12-20")),
+                change,
+                new_id: None,
+            })
+            .unwrap();
+    }
+    network.send();
+    meet(&mut network);
+    for device in &devices {
+        let meeting = device.get(id("service@2026-12-20")).unwrap();
+        assert_eq!((meeting.title.as_str(), meeting.when), ("Carols", hour("2026-12-20", "18:00")));
+    }
+}
+
+#[test]
+fn a_series_moved_on_one_device_and_given_another_rule_on_the_other_is_one_of_the_two() {
+    let (devices, mut network) = devices(2);
+    let mut sundays = weekly("service");
+    sundays.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY;BYDAY=SU"));
+    devices[0].execute(EventAction::Add { event: sundays }).unwrap();
+    network.send();
+    meet(&mut network);
+    let all = |occurrence, change| EventAction::Edit {
+        id: id("service"),
+        scope: Scope::All,
+        occurrence,
+        change,
+        new_id: None,
+    };
+    let monday = Change {
+        when: Some(hour("2026-12-07", "10:00")),
+        ..Change::default()
+    };
+    let fortnight = Change {
+        recurrence: Some(Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=SU".into())),
+        ..Change::default()
+    };
+    devices[0].execute(all(Some(day("2026-12-06")), monday)).unwrap();
+    devices[1].execute(all(None, fortnight)).unwrap();
+    let dates = |device: &EventDocument| -> Vec<Date> { device.range(window()).iter().filter_map(|meeting| meeting.occurrence).collect() };
+    let (mondays, fortnights) = (dates(&devices[0]), dates(&devices[1]));
+    network.send();
+    meet(&mut network);
+    let merged = dates(&devices[0]);
+    assert_eq!(merged, dates(&devices[1]));
+    assert!(merged == mondays || merged == fortnights, "{merged:?}");
+}
+
+#[test]
+fn whatever_three_devices_do_to_a_series_offline_its_notes_are_there_once() {
+    for seed in 1..=60 {
+        let mut dice = Dice(seed);
+        let (devices, mut network) = devices(3);
+        let mut service = weekly("service");
+        service.notes = "Bring the setlist".into();
+        devices[0].execute(EventAction::Add { event: service }).unwrap();
+        network.send();
+        meet(&mut network);
+        for round in 0..3 {
+            for (who, device) in devices.iter().enumerate() {
+                for step in 0..=dice.roll(3) {
+                    anything(device, &mut dice, &format!("{round}-{who}-{step}"));
+                }
+            }
+            network.send();
+            network.deliver(Weather::STORMY);
+        }
+        meet(&mut network);
+        for meeting in devices[0].range(window()) {
+            assert_eq!(meeting.event.notes, "Bring the setlist", "seed {seed}: {}", meeting.id);
+        }
+    }
+}
