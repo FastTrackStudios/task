@@ -523,8 +523,12 @@ fn stamped_local(start: &str, offset: i32) -> When {
 /// A weekly rehearsal, Tuesdays at 19:00 in New York from 15 December, as an
 /// older app stored it; and the document it is in.
 fn an_older_apps_rehearsal(offset: i32) -> Document {
+    an_older_apps_series("2026-12-16T00:00:00Z", offset)
+}
+
+fn an_older_apps_series(start: &str, offset: i32) -> Document {
     let document = Document::local();
-    let mut event = Event::new("rehearsal", "Rehearsal", stamped_local("2026-12-16T00:00:00Z", offset));
+    let mut event = Event::new("rehearsal", "Rehearsal", stamped_local(start, offset));
     event.recurrence = Some(event::Recurrence::new("FREQ=WEEKLY"));
     // That app's document knew only fixed offsets.
     EventDocument::with_zones(document.clone(), FixedZones)
@@ -616,4 +620,62 @@ fn a_local_time_from_somewhere_else_keeps_its_own_hour() {
         shown.iter().map(|shown| start_of(&shown.event).instant).collect::<Vec<_>>(),
         [at("2027-01-13T00:00:00Z")]
     );
+}
+
+fn starts(events: &EventDocument<AtHome>, from: &str, to: &str) -> Vec<Instant> {
+    let window = Window::new(at(from), at(to), Zone::utc());
+    events.range(window).iter().map(|shown| start_of(&shown.event).instant).collect()
+}
+
+#[test]
+fn a_series_begun_in_summer_and_moved_in_winter_keeps_its_hour() {
+    // Moved in December, "All events": winter's five hours, on a first
+    // meeting on Tuesday 6 October, when New York was four behind.
+    let events = EventDocument::with_zones(an_older_apps_series("2026-10-07T00:00:00Z", -5), at_home());
+    let read = events.get(id("rehearsal")).expect("it is there");
+    let When::Timed { start, end } = &read.when else {
+        panic!("it has an hour")
+    };
+    let four_behind = |instant: &str| Zoned::new(at(instant), Zone::new("America/New_York"), Offset::hours_minutes(-4, 0));
+    assert_eq!(start, &four_behind("2026-10-06T23:00:00Z"), "19:00 on Tuesday, as it was shown");
+    assert_eq!(end, &four_behind("2026-10-07T00:00:00Z"), "still an hour");
+
+    // The winter meetings are when they were, and 19:00 stays 19:00 in March.
+    assert_eq!(
+        starts(&events, "2026-12-15T00:00:00Z", "2026-12-17T00:00:00Z"),
+        [at("2026-12-16T00:00:00Z")]
+    );
+    assert_eq!(
+        starts(&events, "2027-03-16T00:00:00Z", "2027-03-18T00:00:00Z"),
+        [at("2027-03-16T23:00:00Z")]
+    );
+}
+
+#[test]
+fn a_series_from_a_city_with_the_persons_summer_offset_is_not_taken_for_theirs() {
+    // 20:00 in Halifax on Tuesday 15 December: four hours behind UTC, as New
+    // York is in summer. Read as New York's 20:00 it would be an hour late.
+    let events = EventDocument::with_zones(an_older_apps_rehearsal(-4), at_home());
+    let read = events.get(id("rehearsal")).expect("it is there");
+    assert_eq!(start_of(&read).zone.name(), "Etc/GMT+4");
+    assert_eq!(start_of(&read).instant, at("2026-12-16T00:00:00Z"));
+    assert_eq!(
+        starts(&events, "2027-01-12T00:00:00Z", "2027-01-14T00:00:00Z"),
+        [at("2027-01-13T00:00:00Z")]
+    );
+}
+
+#[test]
+fn a_meeting_of_its_own_is_never_moved_for_being_named() {
+    // One event, no series: its offset was its own day's, wherever that was.
+    let document = Document::local();
+    let event = Event::new("rehearsal", "Rehearsal", stamped_local("2026-10-07T00:00:00Z", -5));
+    EventDocument::with_zones(document.clone(), FixedZones)
+        .execute(EventAction::Add { event })
+        .unwrap();
+    let read = EventDocument::with_zones(document, at_home())
+        .get(id("rehearsal"))
+        .expect("it is there");
+    assert_eq!(start_of(&read).zone.name(), "Etc/GMT+5");
+    assert_eq!(start_of(&read).instant, at("2026-10-07T00:00:00Z"));
 }

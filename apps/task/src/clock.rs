@@ -17,13 +17,10 @@
 use std::{cell::RefCell, future::Future, pin::Pin, sync::OnceLock, time::Duration};
 
 use kit::environment::{Clock, Environment};
-use task_assembly::PersonZones;
+use task_assembly::{LOCAL, PersonZones};
 use time::{Instant, Offset, Zone, Zoned, Zones};
 
 use crate::platform;
-
-/// The name of the device's zone, when it has no better one.
-pub use task_assembly::LOCAL;
 
 /// How long, in seconds, the device is taken to be in the zone it last said:
 /// a phone that lands in another city follows within a minute, and a screen of

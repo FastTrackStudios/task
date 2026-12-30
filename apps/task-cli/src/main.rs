@@ -141,7 +141,9 @@ fn import(live: &task_assembly::Live, folder: &str, dry_run: bool, zone: Option<
 }
 
 fn serve(services: &Services, place: Place) -> ExitCode {
-    let surface = Commands::new(services.clone(), Arc::new(move || environment(&place)));
+    // Where the computer is at each call: a laptop travels while this runs.
+    let here = move || Place::read(&said()).unwrap_or_else(|_| place.clone());
+    let surface = Commands::new(services.clone(), Arc::new(move || environment(&here())));
     let server = Server::new("task", env!("CARGO_PKG_VERSION"), Arc::new(surface));
     let stdin = io::stdin();
     let mut stdout = io::stdout();

@@ -58,7 +58,9 @@ use todo::TodosRef;
 use todo_document::TodoDocument;
 
 #[cfg(not(target_arch = "wasm32"))]
+// layout:allow(re-export) an app may not depend on an implementation, and needs the person's zones to hand to live()
 pub use zone_database::computer_zone;
+// layout:allow(re-export) an app may not depend on an implementation, and needs the person's zones to hand to live()
 pub use zone_database::{LOCAL, PersonZones};
 
 /// The five services, and what other apps have scheduled. Cheap to clone:

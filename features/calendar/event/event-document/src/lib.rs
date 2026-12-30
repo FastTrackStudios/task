@@ -37,14 +37,16 @@
 //! here, where every event is read and written, so nobody else ever sees
 //! `local`: the calendar on screen, the phone over CalDAV and the reminder
 //! clock all get `America/New_York`. Nothing is rewritten for being read;
-//! the real name is stored the next time the event's time is.
+//! the real name is stored the next time the event's time is. A series that
+//! app moved as a whole may say winter's offset on a start in summer: its hour
+//! on the wall is what counts then (`keep_the_hour`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use architect::Subscription;
 use document_items::{Document, Feed, Items};
 use event::{Calendar, Event, EventAction, EventError, EventId, Events, Shown, Window};
-use time::{FixedZones, Offset, When, Zone, Zoned, Zones};
+use time::{FixedZones, Instant, Offset, When, Zone, Zoned, Zones};
 
 /// The document's name within its org.
 pub const NAME: &str = "task:event";
@@ -56,6 +58,11 @@ const SETS: &[&str] = &["except"];
 
 /// A series' rule counts from its start: the two are written as one.
 const TOGETHER: &[&str] = &["recurrence", "when"];
+
+/// 2026-12-11T00:00:00Z: the day the app that stamped `local` came out. The
+/// offset a person's own zone had then is the one it wrote that winter,
+/// whatever the date it wrote it on.
+const LOCAL_SINCE: Instant = Instant(1_796_947_200);
 
 /// The events, kept in one Loro document. `Z` says what a wall-clock time
 /// means on a given day; with none given, only UTC and fixed offsets.
@@ -93,12 +100,43 @@ fn read(items: &Items, zones: &impl Zones) -> Calendar {
 
 fn in_named_zones(events: impl IntoIterator<Item = Event>, zones: &impl Zones) -> Calendar {
     Calendar::from_events(events.into_iter().map(|mut event| {
+        let repeats = event.is_recurring();
         if let When::Timed { start, end } = &mut event.when {
+            if repeats {
+                keep_the_hour(start, end, zones);
+            }
             name_zone(start, zones);
             name_zone(end, zones);
         }
         event
     }))
+}
+
+/// Read a series an older app moved as a whole by its hour on the wall. That
+/// app had no rules for `local`, so on the first meeting it wrote the offset
+/// of the day the series was moved: winter's, on a start in October. The hour
+/// is what the person chose and saw, so the hour stays and the first meeting
+/// is when their own zone has it.
+///
+/// Only the offset their zone had when that app came out ([`LOCAL_SINCE`]) is
+/// taken for theirs. One it has in another season is as likely a neighbour's:
+/// a choir in Berlin, shared with somebody in London, must not move an hour.
+fn keep_the_hour(start: &mut Zoned, end: &mut Zoned, zones: &impl Zones) {
+    let Some(known) = zones.zoned(&start.zone, start.instant) else {
+        return;
+    };
+    let theirs = known.zone != start.zone && zones.offset_at(&known.zone, LOCAL_SINCE) == Some(start.offset);
+    if !theirs || known.offset == start.offset {
+        return;
+    }
+    let Some(first) = zones.at_local(&known.zone, start.local()) else {
+        return;
+    };
+    let ends = first.instant.plus(start.instant.until(end.instant));
+    *end = zones
+        .zoned(&end.zone, ends)
+        .unwrap_or_else(|| Zoned::new(ends, end.zone.clone(), end.offset));
+    *start = first;
 }
 
 /// Give `at` the real name of its zone, when `zones` say its zone stands for

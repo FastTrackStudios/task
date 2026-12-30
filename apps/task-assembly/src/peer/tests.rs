@@ -272,6 +272,52 @@ mod routes {
     }
 
     #[test]
+    fn a_file_whose_local_is_another_citys_is_read_by_the_file() {
+        let config = settings("America/New_York");
+        let services = build_with_zones(Arc::new(MemoryDocuments::new()), zones_of(&config));
+        // Nine hours ahead of UTC, says the file.
+        let file = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//FastTrackStudios//Task//EN",
+            "BEGIN:VTIMEZONE",
+            "TZID:local",
+            "BEGIN:STANDARD",
+            "DTSTART:19700101T000000",
+            "TZOFFSETFROM:+0900",
+            "TZOFFSETTO:+0900",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "UID:rehearsal",
+            "DTSTAMP:20261201T000000Z",
+            "DTSTART;TZID=local:20261216T090000",
+            "DTEND;TZID=local:20261216T100000",
+            "SUMMARY:Rehearsal",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+        .join("\r\n");
+        runtime().block_on(async {
+            let put = Request::builder()
+                .method("PUT")
+                .uri("/dav/calendars/me/task/rehearsal.ics")
+                .header("Authorization", basic(PASSWORD))
+                .header("Content-Type", "text/calendar")
+                .body(Body::from(file))
+                .expect("a request");
+            let (status, _, body) = send(&app_over(&config, &services), put).await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        });
+        let event = services.events.get(event::EventId("rehearsal".into())).expect("it was kept");
+        let When::Timed { start, .. } = &event.when else {
+            panic!("it has an hour")
+        };
+        assert_eq!(start.instant, Instant::parse_rfc3339("2026-12-16T00:00:00Z").expect("a time"));
+    }
+
+    #[test]
     fn a_phone_is_told_the_owners_zone_for_an_event_an_older_app_stamped_local() {
         let documents = Arc::new(MemoryDocuments::new());
         // Stored by an app that knew no zone by name.

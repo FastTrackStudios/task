@@ -288,6 +288,17 @@ impl Calendar {
         {
             change.recurrence = None;
         }
+        // Whoever moves an event says the instant. Its zone stays its own, so
+        // one moved from another city keeps its hour where it is held.
+        if let (Some(When::Timed { start, end }), When::Timed { start: held, .. }) = (&mut change.when, &master.when)
+            && held.zone.fixed_offset().is_none()
+        {
+            for at in [start, end] {
+                if let Some(there) = zones.zoned(&held.zone, at.instant) {
+                    *at = there;
+                }
+            }
+        }
         let change = &change;
         // Not a series (or a meeting already of its own): an edit is an edit.
         if !master.is_recurring() {

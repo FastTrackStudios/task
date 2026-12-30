@@ -37,6 +37,7 @@ use peer_server::{
 use people::Creator;
 use reminder::{RemindersRef, Rules};
 use time::{Duration as Span, Instant, Zone, Zones};
+use zone_database::ZoneDatabase;
 
 /// What the peer's own part of the program is told, to say what is wrong.
 #[derive(Debug, thiserror::Error)]
@@ -157,7 +158,8 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
         connection.services.events.clone(),
         Arc::new(SharedSecrets::open(&config.credentials_file)?),
         || caldav_client::ReqwestTransport::new().map_err(|why| why.to_string()),
-        zones_of(config),
+        // A file's `local` is what the file says it is, not where the owner is.
+        ZoneDatabase,
     ))
 }
 
@@ -165,8 +167,7 @@ fn caldav_syncer(config: &Config, connection: &Connection) -> Result<impl Syncer
 /// services every other front end does.
 fn routes(config: &Config, services: &Services, auth: Arc<Authenticator>, online: Arc<dyn Fn() -> bool + Send + Sync>) -> Router {
     let zone = Zone::new(config.zone.clone());
-    let zones = zones_of(config);
-    let store = TaskStore::new(services.events.clone(), zones.clone(), now)
+    let store = TaskStore::new(services.events.clone(), ZoneDatabase, now)
         .shown(Shown::default())
         .floating(zone.clone());
     let dav = caldav_server::router(
@@ -181,7 +182,7 @@ fn routes(config: &Config, services: &Services, auth: Arc<Authenticator>, online
         },
     );
     let creator = Creator::new(&format!("user:{}", config.owner), &config.owner);
-    let zones: Arc<dyn Zones + Send + Sync> = Arc::new(zones);
+    let zones: Arc<dyn Zones + Send + Sync> = Arc::new(zones_of(config));
     let commands = Commands::new(
         services.into(),
         Arc::new(move || Env {

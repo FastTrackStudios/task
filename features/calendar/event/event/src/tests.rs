@@ -1802,3 +1802,43 @@ fn applying_never_changes_the_calendar_it_was_given() {
     );
     assert_eq!(calendar, before);
 }
+
+#[test]
+fn a_series_moved_from_another_city_keeps_its_hour_where_it_is_held() {
+    let zones = new_york().with(
+        "Asia/Tokyo",
+        Rules {
+            initial: Offset(9 * 3600),
+            changes: vec![],
+        },
+    );
+    let start = zones.at_local(&ny(), "2026-10-20T19:00:00".parse::<DateTime>().unwrap()).unwrap();
+    let mut choir = Event::new(
+        "choir",
+        "Choir",
+        When::Timed {
+            end: start.plus(Duration::hours(1)),
+            start,
+        },
+    );
+    choir.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+    // Half an hour later, on a phone in Tokyo, where it is Wednesday morning.
+    let there = zones.zoned(&Zone::new("Asia/Tokyo"), at("2026-10-20T23:30:00Z")).unwrap();
+    let change = Change {
+        when: Some(When::Timed {
+            end: there.plus(Duration::hours(1)),
+            start: there,
+        }),
+        ..Change::default()
+    };
+    let moved = with([choir])
+        .apply(&zones, &edit("choir", Scope::All, "2026-10-20", change))
+        .unwrap();
+    let window = Window::new(at("2026-11-03T00:00:00Z"), at("2026-11-06T00:00:00Z"), Zone::utc());
+    let starts: Vec<_> = moved
+        .range(&zones, &window, &[])
+        .iter()
+        .map(|shown| shown.event.interval(&zones, &ny()).start)
+        .collect();
+    assert_eq!(starts, [at("2026-11-04T00:30:00Z")], "19:30 in New York, winter too");
+}

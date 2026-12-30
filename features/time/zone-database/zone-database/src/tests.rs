@@ -1,6 +1,6 @@
 use time::{Date, DateTime, Instant, Offset, Resolution, TimeOfDay, Zone, Zones};
 
-use super::{LOCAL, PersonZones, ZoneDatabase, computer::named_by, computer_zone};
+use super::{LOCAL, PersonZones, ZoneDatabase, computer::said, computer_zone};
 
 fn instant(text: &str) -> Instant {
     Instant::parse_rfc3339(text).expect("an instant")
@@ -122,12 +122,39 @@ fn local_means_nothing_when_nobody_knows_where_the_person_is() {
     }
 }
 
+/// What a computer set to Los Angeles says, with `$TZ` as given.
+fn computer_with(tz: Option<&str>) -> Option<String> {
+    said(tz, || Some("America/Los_Angeles".to_string()))
+}
+
 #[test]
 fn the_computers_own_zone_is_read_by_name() {
-    assert_eq!(named_by("America/New_York").as_deref(), Some("America/New_York"));
-    assert_eq!(named_by(":Europe/London").as_deref(), Some("Europe/London"));
-    assert_eq!(named_by(":/etc/localtime"), None, "a file is not a name");
-    assert_eq!(named_by(""), None);
+    assert_eq!(computer_with(Some("America/New_York")).as_deref(), Some("America/New_York"));
+    assert_eq!(computer_with(Some(":Europe/London")).as_deref(), Some("Europe/London"));
+    for system in [None, Some("/etc/localtime"), Some(":/etc/localtime"), Some("localtime")] {
+        assert_eq!(computer_with(system).as_deref(), Some("America/Los_Angeles"), "{system:?}");
+    }
     // Whatever this computer says, it is a name or nothing.
     assert!(computer_zone().is_none_or(|name| !name.is_empty()));
+}
+
+#[test]
+fn a_tz_that_is_a_file_or_a_rule_is_not_the_systems_zone() {
+    for (tz, zone) in [
+        ("/usr/share/zoneinfo/Asia/Tokyo", "Asia/Tokyo"),
+        (":/etc/zoneinfo/America/Argentina/Salta", "America/Argentina/Salta"),
+        // Hours *behind* UTC, the other way round from everything else.
+        ("JST-9", "+09:00"),
+        ("<-0330>3:30", "-03:30"),
+        ("UTC0", "UTC"),
+        ("", "UTC"),
+    ] {
+        assert_eq!(computer_with(Some(tz)).as_deref(), Some(zone), "{tz:?}");
+        assert!(ZoneDatabase.knows(&Zone::new(zone)), "{zone}");
+    }
+    // A summer time of its own, and a zone nobody has: there is no name, and
+    // Los Angeles is not it.
+    for nameless in ["XXX-1YYY,M3.5.0,M10.5.0/3", "/home/somebody/my.zone", "Mars/Olympus"] {
+        assert_eq!(computer_with(Some(nameless)), None, "{nameless}");
+    }
 }
