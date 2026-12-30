@@ -58,7 +58,15 @@ pub fn import_old_task(folder: &Path, services: &crate::Services, zone: &str, dr
         events: &services.events,
         timers: &services.timers,
     };
-    Ok(old_task_folder::import(folder, &sinks, &Options { zone, dry_run }, &ZoneDatabase)?)
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    let options = Options {
+        zone,
+        dry_run,
+        now: time::Instant(now),
+    };
+    Ok(old_task_folder::import(folder, &sinks, &options, &ZoneDatabase)?)
 }
 
 /// [`import_old_task`] into the live services, once the node has said what

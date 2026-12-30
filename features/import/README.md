@@ -8,7 +8,7 @@ Two crates, one job: bring an org's data from old Task into the new Task.
 | `old-task/old-task-folder` | impl | Reads a copy of an org folder from disk (markdown, `timer.sqlite`) and offers `import(folder, &sinks, &options, &zones) -> Result<Report, FolderError>`. |
 
 `task import old-task <folder> [--dry-run]` is wired by the CLI worker; it calls
-`old_task_folder::import` with `Options { zone, dry_run }`. The owner's time zone
+`old_task_folder::import` with `Options { zone, dry_run, now }`. The owner's time zone
 is required: old Task read a bare day, and expanded repeats, in its server's zone
 and wrote nothing down.
 

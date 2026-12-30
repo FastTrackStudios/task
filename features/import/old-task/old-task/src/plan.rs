@@ -33,6 +33,8 @@ pub struct Options {
     pub zone: Zone,
     /// Read the stores and say what would happen; write nothing.
     pub dry_run: bool,
+    /// The moment of the import: how long a clock still running has run.
+    pub now: Instant,
 }
 
 /// One old record and the actions that bring it across. The first action
@@ -139,6 +141,7 @@ pub fn plan<Z: Zones>(org: &OldOrg, options: &Options, zones: &Z) -> Plan {
             todo_projects: &todos.projects,
             projects: &projects.index,
         },
+        options.now,
         &mut report,
     );
 

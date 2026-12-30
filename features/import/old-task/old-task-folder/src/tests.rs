@@ -202,6 +202,7 @@ fn run(folder: &Path, stores: &Stores, dry_run: bool) -> Report {
     let options = Options {
         zone: Zone::utc(),
         dry_run,
+        now: time::Instant(0),
     };
     import(folder, &stores.sinks(), &options, &FixedZones).expect("import")
 }

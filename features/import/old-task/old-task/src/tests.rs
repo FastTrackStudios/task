@@ -47,9 +47,14 @@ struct Stores {
 
 impl Stores {
     fn import(&self, org: &OldOrg, dry_run: bool) -> Report {
+        self.import_at(Instant(0), org, dry_run)
+    }
+
+    fn import_at(&self, now: Instant, org: &OldOrg, dry_run: bool) -> Report {
         let options = Options {
             zone: Zone::utc(),
             dry_run,
+            now,
         };
         let sinks = Sinks {
             projects: &self.projects,
@@ -561,4 +566,90 @@ fn a_dry_run_says_the_same_of_time_and_families_as_the_real_one() {
     assert!(stores.todos.list().is_empty() && stores.timers.log().is_empty());
     let (_, real) = import(&org, false);
     assert_eq!((dry.counts, dry.caveats), (real.counts, real.caveats));
+}
+
+// ── importing again ─────────────────────────────────────────────────────
+
+fn time_of(sessions: Vec<Session>) -> OldOrg {
+    OldOrg {
+        sessions,
+        ..OldOrg::default()
+    }
+}
+
+#[test]
+fn an_import_stopped_half_way_through_a_stretch_is_finished_by_the_next() {
+    let stores = Stores::default();
+    // The first of the two pieces of `day` was written, then the power went.
+    stores.import(&time_of(vec![session("day", "09:00:00", Some("10:00:00"))]), false);
+    let org = time_of(vec![
+        session("day", "09:00:00", Some("12:00:00")),
+        session("call", "10:00:00", Some("10:30:00")),
+    ]);
+    stores.import(&org, false);
+    assert_eq!(tracked(&stores), 3 * 3600);
+    let again = stores.import(&org, false);
+    assert_eq!((tracked(&stores), again.of(Kind::TimerSession).imported), (3 * 3600, 0));
+}
+
+#[test]
+fn a_forgotten_clock_given_its_real_end_and_imported_again_doubles_no_minute() {
+    let org = |end: &str| {
+        time_of(vec![
+            session("day", "09:00:00", Some("12:00:00")),
+            session("call", "10:00:00", Some(end)),
+        ])
+    };
+    let stores = Stores::default();
+    stores.import(&org("2026-12-05T10:00:00"), false);
+    let rehearsed = stores.import(&org("10:30:00"), true);
+    let report = stores.import(&org("10:30:00"), false);
+    assert_eq!(tracked(&stores), 3 * 3600);
+    for report in [&rehearsed, &report] {
+        let why = skipped(report, Kind::TimerSession, "call");
+        assert!(matches!(why, Some(Reason::AlreadyCounted { .. })), "{report}");
+    }
+}
+
+#[test]
+fn the_last_clock_of_all_left_running_for_weeks_is_not_running_now() {
+    let org = time_of(vec![session("call", "2026-11-20T09:00:00", None)]);
+    let stores = Stores::default();
+    let report = stores.import_at(at("2026-12-29T09:00:00Z"), &org, false);
+    let why = skipped(&report, Kind::TimerSession, "call");
+    assert!(matches!(why, Some(Reason::LeftRunning { .. })), "{report}");
+    assert_eq!(stores.timers.log().len(), 0);
+
+    // One that has run for an hour runs on.
+    stores.import_at(at("2026-11-20T10:00:00Z"), &org, false);
+    assert!(stores.timers.log().running().is_some());
+}
+
+#[test]
+fn a_session_of_no_length_cuts_nothing() {
+    let org = time_of(vec![
+        session("day", "09:00:00", Some("12:00:00")),
+        session("slip", "10:00:00", Some("10:00:00")),
+    ]);
+    let (stores, report) = import(&org, false);
+    assert_eq!(
+        stores.timers.get(timer::EntryId("day".into())).and_then(|day| day.end),
+        Some(at("2026-12-03T12:00:00Z"))
+    );
+    assert!(!says(&report, "day", |note| matches!(note, Note::SharedTimeCutOut(_))), "{report}");
+}
+
+#[test]
+fn an_open_to_do_two_below_one_finished_since_does_not_open_it_again() {
+    let stores = Stores::default();
+    stores.import(&vault(vec![task(A, "open", None)]), false);
+    stores.act(TodoAction::Complete {
+        id: TodoId(A.into()),
+        on: "2026-12-21".parse().expect("a date"),
+    });
+    let later = vault(vec![task(A, "open", None), task(B, "done", Some(A)), task(C, "open", Some(B))]);
+    let report = stores.import(&later, false);
+    assert_eq!(stores.todo(A).status, Status::Done);
+    assert_eq!((stores.todo(C).status, stores.todo(C).parent), (Status::Open, None));
+    assert!(says(&report, C, |note| *note == Note::ParentFinished(B.into())), "{report}");
 }

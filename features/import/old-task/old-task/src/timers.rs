@@ -83,14 +83,14 @@ impl Stretch {
 }
 
 /// A piece of a stretch: when it starts, and when it ends unless it runs on.
-type Piece = (Instant, Option<Instant>);
+pub(crate) type Piece = (Instant, Option<Instant>);
 
-pub(crate) fn plan(sessions: &[Session], rows: &[Row], targets: &Targets<'_>, report: &mut Report) -> Vec<Item<TimerAction>> {
+pub(crate) fn plan(sessions: &[Session], rows: &[Row], targets: &Targets<'_>, now: Instant, report: &mut Report) -> Vec<Item<TimerAction>> {
     let mut firsts: BTreeSet<String> = BTreeSet::new();
     let mut stretches = read_sessions(sessions, targets, &mut firsts, report);
     stretches.extend(read_rows(rows, &mut firsts, report));
     end_at_the_next(&mut stretches);
-    let stretches = without_forgotten(stretches, report);
+    let stretches = without_forgotten(stretches, now, report);
     let stretches = without_same_start(stretches, report);
     let mut kept = count_once(stretches, report);
     // Finished stretches first, then the running one, oldest first.
@@ -203,13 +203,14 @@ fn end_at_the_next(stretches: &mut [Stretch]) {
 }
 
 /// The stretches somebody could have worked. A clock still running is
-/// measured to the latest time tracked anywhere: the copy is at least that new.
-fn without_forgotten(stretches: Vec<Stretch>, report: &mut Report) -> Vec<Stretch> {
+/// measured to `now`, the moment of the import.
+fn without_forgotten(stretches: Vec<Stretch>, now: Instant, report: &mut Report) -> Vec<Stretch> {
     let latest = stretches
         .iter()
         .map(|stretch| stretch.end.unwrap_or(stretch.start))
         .max()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .max(now);
     let mut kept = Vec::new();
     for stretch in stretches {
         let length = stretch.span(latest).length();
@@ -253,7 +254,7 @@ fn count_once(mut stretches: Vec<Stretch>, report: &mut Report) -> Vec<(Stretch,
             .iter()
             .filter(|(other, _)| other.who.is_none() || stretch.who.is_none() || other.who == stretch.who)
             .flat_map(|(other, pieces)| pieces.iter().map(move |piece| (piece_span(*piece), other.id.clone())))
-            .filter(|(other, _)| other.overlaps(&span))
+            .filter(|(other, _)| !other.is_empty() && other.overlaps(&span))
             .collect();
         others.sort_by_key(|(other, _)| other.start);
         if others.is_empty() {
@@ -294,7 +295,7 @@ fn piece_span((start, end): Piece) -> Interval {
 
 /// What is left of a stretch once `taken` is cut out of it: stretches that
 /// overlap it, earliest first.
-fn left_of((start, end): Piece, taken: &[Interval]) -> Vec<Piece> {
+pub(crate) fn left_of((start, end): Piece, taken: &[Interval]) -> Vec<Piece> {
     let mut left = Vec::new();
     let mut from = start;
     for cut in taken {

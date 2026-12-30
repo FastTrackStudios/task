@@ -2,7 +2,8 @@
 //!
 //! **Idempotent**: a record whose id is already in the store is left exactly
 //! as it is (counted as `already_there`), never written over, so importing
-//! twice changes nothing, and importing after the new Task has been used
+//! twice changes nothing (time that an import stopped half way left out is the
+//! one thing added to it), and importing after the new Task has been used
 //! never undoes a person's edits. (A record the person deleted in the new
 //! Task comes back on the next import: the old data still has it.)
 //!
@@ -19,18 +20,19 @@
 //! What the rules still don't allow (a finished parent with an open subtask)
 //! stays as they left it, and the report says which to-do and which fields.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use capture::{CaptureAction, CaptureId, CaptureList, Captures};
 use event::{Calendar, EventAction, EventId, Events};
 use project::{App, Portfolio, ProjectAction, ProjectId, Projects};
-use time::Zones;
+use time::{Interval, Zones};
 use timer::{EntryId, TimerAction, TimerLog, Timers};
 use todo::{Todo, TodoAction, TodoId, TodoList, Todos};
 
 use crate::{
     plan::{Item, Plan},
     report::{Kind, Note, Reason, Report},
+    timers::left_of,
 };
 
 /// Where the import writes: the five stores.
@@ -75,13 +77,13 @@ pub fn replay<Z: Zones>(plan: Plan, sinks: &Sinks<'_>, zones: &Z) -> Report {
         replay_todos(todos, &mut list, &mut report);
         replay_kind(captures, &mut inbox, &mut report);
         replay_kind(events, &mut calendar, &mut report);
-        replay_kind(timers, &mut log, &mut report);
+        replay_time(timers, &mut log, &mut report);
     } else {
         replay_kind(projects, &mut LiveProjects(sinks.projects), &mut report);
         replay_todos(todos, &mut LiveTodos(sinks.todos), &mut report);
         replay_kind(captures, &mut LiveCaptures(sinks.captures), &mut report);
         replay_kind(events, &mut LiveEvents(sinks.events), &mut report);
-        replay_kind(timers, &mut LiveTimers(sinks.timers), &mut report);
+        replay_time(timers, &mut LiveTimers(sinks.timers), &mut report);
     }
     report
 }
@@ -104,6 +106,89 @@ fn replay_kind<A, T: Target<A>>(items: Vec<Item<A>>, target: &mut T, report: &mu
         }
     }
     added
+}
+
+/// Replay the time. An earlier import may have stopped half way, or read a
+/// copy in which a stretch was left out: what it wrote keeps its minutes, and
+/// only what is missing is written.
+fn replay_time<T: TimeTarget>(items: Vec<Item<TimerAction>>, target: &mut T, report: &mut Report) {
+    let there = time_there(&items, &target.log());
+    for item in items {
+        let known = target.has(&item.id);
+        let missing: Vec<TimerAction> = item
+            .actions
+            .into_iter()
+            .filter(|action| entry_of(action).is_none_or(|id| !target.has(&id.0)))
+            .collect();
+        let left: Vec<TimerAction> = missing.iter().flat_map(|action| around(action, &there)).collect();
+        let by = || "an earlier import".to_string();
+        if left.is_empty() && known {
+            report.counts_mut(item.kind).already_there += 1;
+            continue;
+        }
+        if left.is_empty() {
+            report.skip(item.kind, &item.id, &item.origin, Reason::AlreadyCounted { by: by() });
+            continue;
+        }
+        if left != missing {
+            report.note(item.kind, &item.id, Note::SharedTimeCutOut(by()));
+        }
+        match left.iter().find_map(|action| target.run(action).err()) {
+            None => report.counts_mut(item.kind).imported += 1,
+            Some(why) => report.skip(item.kind, &item.id, &item.origin, Reason::Refused(why)),
+        }
+    }
+}
+
+/// The time an earlier import of these `items` wrote, earliest first.
+fn time_there(items: &[Item<TimerAction>], log: &TimerLog) -> Vec<Interval> {
+    let mut there: Vec<Interval> = items
+        .iter()
+        .flat_map(|item| &item.actions)
+        .filter_map(|action| log.get(entry_of(action)?))
+        .filter_map(|entry| Interval::new(entry.start, entry.end?))
+        .filter(|span| !span.is_empty())
+        .collect();
+    there.sort_by_key(|span| span.start);
+    there
+}
+
+/// The entry an action writes.
+fn entry_of(action: &TimerAction) -> Option<&EntryId> {
+    match action {
+        TimerAction::Log { id, .. } | TimerAction::Start { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
+/// The action without the time that is `there` already.
+fn around(action: &TimerAction, there: &[Interval]) -> Vec<TimerAction> {
+    let TimerAction::Log {
+        id,
+        start,
+        end,
+        description,
+        on,
+    } = action
+    else {
+        return vec![action.clone()];
+    };
+    let span = Interval { start: *start, end: *end };
+    let taken: Vec<Interval> = there.iter().copied().filter(|other| other.overlaps(&span)).collect();
+    if taken.is_empty() {
+        return vec![action.clone()];
+    }
+    left_of((*start, Some(*end)), &taken)
+        .into_iter()
+        .enumerate()
+        .map(|(at, (from, to))| TimerAction::Log {
+            id: if at == 0 { id.clone() } else { EntryId(format!("{id}:{}", from.0)) },
+            start: from,
+            end: to.unwrap_or(*end),
+            description: description.clone(),
+            on: on.clone(),
+        })
+        .collect()
 }
 
 /// Replay the to-dos, and leave every family as the old files (or, for one
@@ -133,19 +218,37 @@ fn added_todo(item: &Item<TodoAction>) -> Option<&Todo> {
 /// again, which would undo what the person did there since: it becomes a
 /// to-do of its own.
 fn beside_finished_parents(mut items: Vec<Item<TodoAction>>, before: &TodoList, report: &mut Report) -> Vec<Item<TodoAction>> {
+    let mut parents: BTreeMap<String, Option<TodoId>> = items
+        .iter()
+        .filter_map(added_todo)
+        .map(|todo| (todo.id.0.clone(), todo.parent.clone()))
+        .collect();
     for item in items.iter_mut().filter(|item| before.get(&TodoId(item.id.clone())).is_none()) {
         let Some(TodoAction::Add { todo }) = item.actions.first_mut() else {
             continue;
         };
-        let finished = |parent: &TodoId| before.get(parent).is_some_and(|parent| parent.status.is_terminal());
-        if todo.status.is_terminal() || !todo.parent.as_ref().is_some_and(finished) {
+        if todo.status.is_terminal() || !under_finished(todo.parent.as_ref(), before, &parents) {
             continue;
         }
         if let Some(parent) = todo.parent.take() {
+            parents.insert(item.id.clone(), None);
             report.note(Kind::Todo, &item.id, Note::ParentFinished(parent.0));
         }
     }
     items
+}
+
+/// Whether the nearest one above that was there already is finished, looking
+/// up through those that are new (the plan has cut every cycle).
+fn under_finished(parent: Option<&TodoId>, before: &TodoList, parents: &BTreeMap<String, Option<TodoId>>) -> bool {
+    let mut up = parent;
+    while let Some(id) = up {
+        if let Some(there) = before.get(id) {
+            return there.status.is_terminal();
+        }
+        up = parents.get(&id.0).and_then(Option::as_ref);
+    }
+    false
 }
 
 /// The to-dos of `before` that the `added` ones went under, nearest first.
@@ -227,6 +330,11 @@ trait TodoTarget: Target<TodoAction> {
     fn list(&self) -> TodoList;
 }
 
+/// The timer, which can also be read whole.
+trait TimeTarget: Target<TimerAction> {
+    fn log(&self) -> TimerLog;
+}
+
 // ── the stores, as they are ─────────────────────────────────────────────
 
 struct LiveProjects<'a>(&'a dyn Projects);
@@ -288,6 +396,12 @@ impl Target<TimerAction> for LiveTimers<'_> {
 
     fn run(&mut self, action: &TimerAction) -> Result<(), String> {
         self.0.execute(action.clone()).map_err(|why| why.to_string())
+    }
+}
+
+impl TimeTarget for LiveTimers<'_> {
+    fn log(&self) -> TimerLog {
+        self.0.log()
     }
 }
 
@@ -360,5 +474,11 @@ impl Target<TimerAction> for Rehearsal<TimerLog> {
     fn run(&mut self, action: &TimerAction) -> Result<(), String> {
         self.0 = self.0.apply(action).map_err(|why| why.to_string())?;
         Ok(())
+    }
+}
+
+impl TimeTarget for Rehearsal<TimerLog> {
+    fn log(&self) -> TimerLog {
+        self.0.clone()
     }
 }
