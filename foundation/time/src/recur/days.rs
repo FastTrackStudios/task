@@ -1,10 +1,11 @@
 //! The days a rule gives. One way for all of it: each period (a day, week,
 //! month or year) offers its days, every `BY` part leaves out the ones it
-//! doesn't name, `BYSETPOS` picks from what is left, and `COUNT` counts them.
+//! doesn't name, `BYSETPOS` picks from what is left, and `COUNT` counts them,
+//! the start first.
 
 use alloc::vec::Vec;
 
-use super::{ByDay, Freq, Rule};
+use super::{ByDay, Freq, Rule, Until};
 use crate::{Date, date::is_leap, month_length};
 
 /// The furthest [`Rule::next_after`] looks: Feb 29 on a Monday comes every 28
@@ -13,8 +14,8 @@ const FURTHEST: i64 = 366 * 60;
 
 impl Rule {
     /// The dates it falls on within `from..=to`, starting on `start` (its
-    /// first possible date: the occasion's own). Exceptions are the caller's
-    /// to leave out; `COUNT` counts them, as RFC 5545 does.
+    /// first date: the occasion's own, in the rule or not). Exceptions are the
+    /// caller's to leave out; `COUNT` counts them, as RFC 5545 does.
     ///
     /// `UNTIL` is read by its date here; hand in the rule [`Rule::read_for`]
     /// gives when the occasion has a time.
@@ -28,23 +29,72 @@ impl Rule {
     }
 
     /// The first date after `after` it falls on, with `start` as its first
-    /// possible date. None when the rule has run out.
+    /// date. None when the rule has run out.
     pub fn next_after(&self, start: Date, after: Date) -> Option<Date> {
         let first = after.plus_days(1)?;
+        let furthest = first.plus_days(FURTHEST).unwrap_or(Date::LAST);
         let mut next = None;
-        self.each(start, first, first.plus_days(FURTHEST)?, |date| {
+        self.each(start, first, furthest, |date| {
             next = Some(date);
             false
         });
         next
     }
 
+    /// The first date its parts name, on or after `start`: `start` itself,
+    /// unless the series was started on another day ("every Monday", from a
+    /// Wednesday). None when it ends before that.
+    pub fn first_named(&self, start: Date) -> Option<Date> {
+        let furthest = start.plus_days(FURTHEST).unwrap_or(Date::LAST);
+        let last = self.until.and_then(Until::date).map_or(furthest, |until| until.min(furthest));
+        let mut first = None;
+        self.filled_from(start).each_named(start, start, last, |date| {
+            first = Some(date);
+            false
+        });
+        first
+    }
+
+    /// Whether its parts name `date`, counting weeks or months from `start`,
+    /// also before it and past its end.
+    pub(super) fn in_step(&self, start: Date, date: Date) -> bool {
+        let mut found = false;
+        self.filled_from(start).each_named(start, date, date, |_| {
+            found = true;
+            false
+        });
+        found
+    }
+
+    /// Every date within `from..=to` its parts name, counting from `start`,
+    /// also before it and past its end.
+    pub(super) fn named_between(&self, start: Date, from: Date, to: Date) -> Vec<Date> {
+        let mut out = Vec::new();
+        self.filled_from(start).each_named(start, from, to, |date| {
+            out.push(date);
+            true
+        });
+        out
+    }
+
+    /// Its last date, when it has an end.
+    pub(super) fn last_date(&self, start: Date) -> Option<Date> {
+        let counted = match self.count {
+            Some(count) => self.nth(start, count.checked_sub(1)?),
+            None => None,
+        };
+        counted.or_else(|| {
+            let until = self.until.and_then(Until::date)?;
+            let from = until.plus_days(-FURTHEST).unwrap_or(Date::FIRST);
+            self.dates(start, from, until).pop()
+        })
+    }
+
     /// Its `n`th date (the first is 0), counting from `start`.
     pub fn nth(&self, start: Date, n: u32) -> Option<Date> {
         let mut left = n;
         let mut found = None;
-        let furthest = Date::new(9999, 12, 31)?;
-        self.each(start, start, furthest, |date| {
+        self.each(start, start, Date::LAST, |date| {
             if left == 0 {
                 found = Some(date);
             }
@@ -65,38 +115,59 @@ impl Rule {
     }
 
     /// Hand each date within `from..=to` to `take`, in order, until it says
-    /// false.
+    /// false. `start` is always the first of them, whatever the parts say:
+    /// that is the meeting a person made (RFC 5545 section 3.8.5.3, and what
+    /// phones show).
     fn each(&self, start: Date, from: Date, to: Date, mut take: impl FnMut(Date) -> bool) {
-        let rule = self.filled_from(start);
-        let last = rule.until.and_then(super::Until::date).map_or(to, |until| until.min(to));
-        let mut seen: u32 = 0;
-        // With a COUNT every date before the range counts, so start at the
-        // start; without one, start just before the range.
-        let mut period = if rule.count.is_some() {
-            0
-        } else {
-            rule.periods_before(start, from)
-        };
-        while let Some((first, length)) = rule.period(start, period) {
-            if first > last.days_since_epoch() {
+        let last = self.until.and_then(Until::date).map_or(to, |until| until.min(to));
+        // More than the calendar has days, when nothing is counted.
+        let mut left = self.count.unwrap_or(u32::MAX);
+        if left == 0 || last < start {
+            return;
+        }
+        // With a COUNT every date before the range counts, so begin at the
+        // start; without one, just before the range.
+        let mut first = if self.count.is_some() { start } else { from.max(start) };
+        if first == start {
+            left -= 1;
+            if (start >= from && !take(start)) || left == 0 {
                 return;
             }
-            for date in rule.days_of(first, length) {
-                if date < start {
+            let Some(next) = start.plus_days(1) else { return };
+            first = next;
+        }
+        self.filled_from(start).each_named(start, first, last, |date| {
+            left -= 1;
+            (date < from || take(date)) && left > 0
+        });
+    }
+
+    /// Hand each date within `from..=to` its parts name to `take`, in order,
+    /// until it says false. Periods are counted from `start`, both ways; its
+    /// end and its count are the caller's. Needs [`Rule::filled_from`].
+    fn each_named(&self, start: Date, from: Date, to: Date, mut take: impl FnMut(Date) -> bool) {
+        let mut n = self.first_period(start, from);
+        loop {
+            let Some((first, length)) = self.period(start, n) else {
+                // Before the calendar began, or after its end.
+                if n < 0 {
+                    n += 1;
                     continue;
                 }
-                if date > last {
+                return;
+            };
+            if first > to.days_since_epoch() {
+                return;
+            }
+            for date in self.days_of(first, length) {
+                if date > to {
                     return;
                 }
-                seen = seen.saturating_add(1);
                 if date >= from && !take(date) {
                     return;
                 }
-                if rule.count.is_some_and(|count| seen >= count) {
-                    return;
-                }
             }
-            period += 1;
+            n += 1;
         }
     }
 
@@ -130,15 +201,17 @@ impl Rule {
         rule
     }
 
-    /// How many whole periods surely end before `from`.
-    fn periods_before(&self, start: Date, from: Date) -> i64 {
-        let longest = match self.freq {
-            Freq::Daily => 1,
-            Freq::Weekly => 7,
-            Freq::Monthly => 31,
-            Freq::Yearly => 366,
+    /// A period that surely ends before `from`, near it.
+    fn first_period(&self, start: Date, from: Date) -> i64 {
+        let away = from.days_after(start);
+        let (shortest, longest) = match self.freq {
+            Freq::Daily => (1, 1),
+            Freq::Weekly => (7, 7),
+            Freq::Monthly => (28, 31),
+            Freq::Yearly => (365, 366),
         };
-        (from.days_after(start) / (longest * i64::from(self.interval.max(1))) - 1).max(0)
+        let length = if away < 0 { shortest } else { longest };
+        away.div_euclid(length * i64::from(self.interval.max(1))) - 1
     }
 
     /// The `n`th period from the one `start` is in: its first day and how
@@ -153,17 +226,16 @@ impl Rule {
                 ((day - into).checked_add(step.checked_mul(7)?)?, 7)
             }
             Freq::Monthly => {
-                let months = (i64::from(start.month()) - 1).checked_add(step)?;
-                let year = i32::try_from(i64::from(start.year()) + months.div_euclid(12)).ok()?;
-                let month = (months.rem_euclid(12) + 1) as u8;
-                (Date::new(year, month, 1)?.days_since_epoch(), i64::from(month_length(year, month)))
+                let months = month_number(start).checked_add(step)?;
+                let (year, month) = month_of(months)?;
+                let before: i64 = (1..month).map(|earlier| i64::from(month_length(year, earlier))).sum();
+                (days_to_year(year) + before, i64::from(month_length(year, month)))
             }
             Freq::Yearly => {
                 let year = i32::try_from(i64::from(start.year()).checked_add(step)?).ok()?;
-                (Date::new(year, 1, 1)?.days_since_epoch(), year_length(year))
+                (days_to_year(year), year_length(year))
             }
         };
-        Date::from_days(first)?;
         Some((first, length))
     }
 
@@ -212,19 +284,12 @@ impl Rule {
         if date.weekday() != entry.weekday {
             return false;
         }
-        if entry.ordinal == 0 {
-            return true;
-        }
         let (at, length) = if self.freq == Freq::Yearly && self.by_month.is_empty() {
             (day_of_year(date), year_length(date.year()))
         } else {
             (i64::from(date.day()), i64::from(month_length(date.year(), date.month())))
         };
-        let (from_front, from_back) = ((at - 1) / 7 + 1, (length - at) / 7 + 1);
-        match i64::from(entry.ordinal) {
-            n if n > 0 => from_front == n,
-            n => from_back == -n,
-        }
+        is_nth_week(at, length, entry.ordinal)
     }
 
     /// The week `date` is in, and how many weeks that week's year has: the
@@ -250,8 +315,29 @@ impl Rule {
 
 /// Whether the `at`th of `length` is the one `n` counts to, from the front or
 /// (negative) from the back.
-fn is_nth(at: i64, length: i64, n: i64) -> bool {
+pub(super) fn is_nth(at: i64, length: i64, n: i64) -> bool {
     at == if n > 0 { n } else { length + 1 + n }
+}
+
+/// Whether day `at` of `length` is in the `n`th week of them, from the front
+/// or (negative) from the back; any week will do for 0.
+pub(super) fn is_nth_week(at: i64, length: i64, n: i8) -> bool {
+    match i64::from(n) {
+        0 => true,
+        n if n > 0 => (at - 1) / 7 + 1 == n,
+        n => (length - at) / 7 + 1 == -n,
+    }
+}
+
+/// Months since the year 0.
+pub(super) fn month_number(date: Date) -> i64 {
+    i64::from(date.year()) * 12 + i64::from(date.month()) - 1
+}
+
+/// The year and month a [`month_number`] is, also just outside the calendar.
+pub(super) fn month_of(number: i64) -> Option<(i32, u8)> {
+    let year = i32::try_from(number.div_euclid(12)).ok()?;
+    Some((year, (number.rem_euclid(12) + 1) as u8))
 }
 
 fn year_length(year: i32) -> i64 {

@@ -217,10 +217,13 @@ impl Rule {
             (Some(until), When::AllDay { .. }) => until.date(),
             (Some(Until::Wall(wall)), When::Timed { start, .. }) => last_day(wall, start),
             (Some(Until::At(at)), When::Timed { start, .. }) => {
-                let there = zones
-                    .zoned(&start.zone, at)
-                    .unwrap_or_else(|| Zoned::new(at, start.zone.clone(), start.offset));
-                last_day(there.local(), start)
+                let offset = zones.offset_at(&start.zone, at).unwrap_or(start.offset);
+                match DateTime::from_wall_seconds(at.0 + i64::from(offset.0)) {
+                    Some(there) => last_day(there, start),
+                    // "Forever", written as the calendar's last second, is
+                    // past its end on a wall further east.
+                    None => Until::At(at).date(),
+                }
             }
         };
         Rule {
@@ -247,7 +250,9 @@ impl Rule {
                 let at = zones
                     .at_local(&start.zone, wall)
                     .map_or_else(|| Instant(wall.wall_seconds() - i64::from(start.offset.0)), |there| there.instant);
-                Some(Until::At(at))
+                // A day so late that its evening is past the calendar's end
+                // stays a day.
+                Some(if at.utc().is_some() { Until::At(at) } else { until })
             }
         };
         Rule { until, ..self.clone() }
@@ -260,7 +265,7 @@ impl Rule {
         }
     }
 
-    /// How many of its dates fall before `date`, counting from `start`.
+    /// How many of its dates fall before `date`, `start` the first of them.
     pub fn count_before(&self, start: Date, date: Date) -> u32 {
         let Some(last) = date.plus_days(-1) else { return 0 };
         if last < start {
@@ -274,9 +279,15 @@ impl Rule {
     /// number of dates left before it, so the rule means the same days.
     pub fn ending_before(&self, start: Date, date: Date) -> Rule {
         let mut rule = self.clone();
-        match rule.count {
-            Some(_) => rule.count = Some(self.count_before(start, date)),
-            None => rule.until = date.plus_days(-1).map(Until::Day),
+        let before = date.plus_days(-1);
+        match (rule.count, before) {
+            (Some(_), _) => rule.count = Some(self.count_before(start, date)),
+            (None, None) => rule.count = Some(0),
+            // Never later than it ended already.
+            (None, Some(before)) if rule.until.and_then(Until::date).is_none_or(|until| until > before) => {
+                rule.until = Some(Until::Day(before));
+            }
+            (None, Some(_)) => {}
         }
         rule
     }

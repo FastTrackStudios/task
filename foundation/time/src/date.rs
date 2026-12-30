@@ -86,6 +86,15 @@ pub struct Date {
 }
 
 impl Date {
+    /// The calendar's first day.
+    pub(crate) const FIRST: Date = Date { year: 1, month: 1, day: 1 };
+    /// The calendar's last day.
+    pub(crate) const LAST: Date = Date {
+        year: 9999,
+        month: 12,
+        day: 31,
+    };
+
     /// The day, if the calendar has it.
     pub fn new(year: i32, month: u8, day: u8) -> Option<Date> {
         if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || day == 0 || day > month_length(year, month) {
