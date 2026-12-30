@@ -262,7 +262,7 @@ pub fn TimerView(
                     on_click: move |()| go.call(Mode::Focus),
                 }
                 // On a desk these are on the page.
-                div { class: "contents md:hidden",
+                div { class: "hairlines flex flex-col md:hidden",
                     if going {
                         SectionMenuItem {
                             label: "Project",
