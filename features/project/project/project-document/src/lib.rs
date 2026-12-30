@@ -202,7 +202,7 @@ pub fn write(doc: &LoroDoc, before: Option<&Project>, after: Option<&Project>) {
     };
     let now = sections(after);
     let was = match before {
-        Some(before) => sections(before),
+        Some(before) => as_held(sections(before), &now, doc),
         None => {
             // A project made here: against what the document holds (a
             // project deleted and made again leaves its old fields), and a
@@ -232,6 +232,25 @@ pub fn write(doc: &LoroDoc, before: Option<&Project>, after: Option<&Project>) {
     write_fields(&core, &was.core, &now.core, &["people", "docs"], &[]);
     write_fields(&doc.get_map("work"), &was.work, &now.work, &[], &[]);
     write_fields(&doc.get_map("files"), &was.files, &now.files, &["shared_with"], &["parts"]);
+}
+
+/// `was`, with the dates or the state taken from the document wherever `now`
+/// changes one of them. What is read is not always what is held: a start put
+/// on the day it is due ([`project::Work::settled`]), or a `planned` left
+/// beside another state. Fields read together are written together.
+fn as_held(mut was: Sections, now: &Sections, doc: &LoroDoc) -> Sections {
+    let held = current(doc).work;
+    for keys in [["start", "target"], ["state", PLANNED]] {
+        if keys.iter().all(|key| was.work.get(*key) == now.work.get(*key)) {
+            continue;
+        }
+        for key in keys {
+            if let Some(value) = held.get(key) {
+                was.work.insert(key.into(), value.clone());
+            }
+        }
+    }
+    was
 }
 
 /// The three sections, as the document keeps them.

@@ -385,6 +385,23 @@ fn dates_moved_on_two_devices_at_once_never_start_after_they_are_due() {
         let work = device.get(id("p1")).unwrap().work;
         assert_eq!((work.start, work.target), (day, day));
     }
+
+    // Keep the start as shown, and put the due day off.
+    laptop.execute(App::Task, dates("2027-03-01", "2027-06-01")).unwrap();
+    assert_eq!(laptop.get(id("p1")).unwrap().work.start, day);
+}
+
+#[test]
+fn a_planned_project_started_by_an_older_app_and_paused_here_is_on_hold() {
+    let replica = Replica::new(1);
+    let projects = ProjectDocuments::new(replica.clone());
+    projects.execute(App::Task, create("Amazing Grace")).unwrap();
+    projects.execute(App::Task, set_state(State::Planned)).unwrap();
+    let doc = replica.doc("p1");
+    doc.get_map("work").insert("state", "active").unwrap();
+    doc.commit();
+    projects.execute(App::Task, set_state(State::OnHold)).unwrap();
+    assert_eq!(projects.get(id("p1")).unwrap().work.state, State::OnHold);
 }
 
 #[test]
