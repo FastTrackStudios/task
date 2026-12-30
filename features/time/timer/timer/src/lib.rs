@@ -556,7 +556,11 @@ impl TimerLog {
             description: change.description.clone().unwrap_or_else(|| was.description.clone()),
             on: change.on.clone().unwrap_or_else(|| was.on.clone()),
             clocked: was.clocked,
-            project: change.project.clone().or_else(|| was.project.clone()),
+            project: match &change.on {
+                // The project was that of what it was for before.
+                Some(on) if *on != was.on => change.project.clone(),
+                _ => change.project.clone().or_else(|| was.project.clone()),
+            },
         };
         if entry.end.is_some_and(|end| end < entry.start) {
             return Err(TimerError::EndsBeforeStart);

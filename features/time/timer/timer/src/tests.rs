@@ -817,6 +817,18 @@ fn the_project_is_kept_on_the_time_for_that_thing_only() {
         project: "album".into(),
     };
     let log = run(&run(&log, keep(todo("mix"))), keep(For::None));
-    let project = |entry: &str| log.get(&id(entry)).and_then(|entry| entry.project.clone());
-    assert_eq!((project("a"), project("b")), (Some("album".into()), None));
+    let project = |log: &TimerLog, entry: &str| log.get(&id(entry)).and_then(|entry| entry.project.clone());
+    assert_eq!((project(&log, "a"), project(&log, "b")), (Some("album".into()), None));
+
+    let edit = |change| run(&log, TimerAction::Edit { id: id("a"), change });
+    let renamed = edit(EntryChange {
+        description: Some("the intro".into()),
+        ..EntryChange::default()
+    });
+    assert_eq!(project(&renamed, "a"), Some("album".into()));
+    let refiled = edit(EntryChange {
+        on: Some(For::None),
+        ..EntryChange::default()
+    });
+    assert_eq!(project(&refiled, "a"), None, "it is for nothing now, so in no project");
 }
