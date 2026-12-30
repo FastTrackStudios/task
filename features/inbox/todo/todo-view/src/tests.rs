@@ -129,6 +129,11 @@ fn quick_add_reads_the_words_live() {
         preview_chips(&capture_parser::parse("Pay rent", today)).is_empty(),
         "plain words show no chips"
     );
+    let timed = preview_chips(&capture_parser::parse("Call Ana tomorrow 3-4pm", today));
+    assert!(
+        timed.contains(&"at 15:00".to_string()) && timed.contains(&"for 1h".to_string()),
+        "{timed:?}"
+    );
 }
 
 #[test]

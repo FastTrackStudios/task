@@ -300,8 +300,7 @@ fn QuickAdd(services: TodoServices, names: Vec<(ProjectId, String)>) -> Element 
     let environment = use_environment();
     let mut toasts = use_toasts();
     let mut text = use_signal(String::new);
-    let today = environment.today();
-    let preview = capture_parser::parse(&text(), today);
+    let preview = capture_parser::parse_known(&text(), environment.zoned_now().local(), &names);
     let chips = preview_chips(&preview);
     let known = names.clone();
     let submit = {
@@ -312,8 +311,10 @@ fn QuickAdd(services: TodoServices, names: Vec<(ProjectId, String)>) -> Element 
             if words.is_empty() {
                 return;
             }
-            let draft = capture_parser::parse(&words, environment.today());
-            let todo = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
+            let now = environment.zoned_now().local();
+            let draft = capture_parser::parse_known(&words, now, &known);
+            let mut todo = draft.todo(&environment.new_id(), environment.now(), services.me.clone(), &known);
+            draft.place(&mut todo, &words, now.date, &environment.zone(), &environment);
             match services.todos.execute(TodoAction::Add { todo }) {
                 Ok(()) => text.set(String::new()),
                 Err(why) => toasts.show("Could not add that", Some(&why.to_string()), None),
@@ -362,6 +363,12 @@ pub fn preview_chips(draft: &capture_parser::Draft) -> Vec<String> {
     }
     if let Some(due) = draft.due {
         chips.push(format!("due {}", kit::format::date_short(due)));
+    }
+    if let Some(at) = draft.at {
+        chips.push(format!("at {at}"));
+    }
+    if let Some(length) = draft.length.filter(|length| draft.estimate != Some(*length)) {
+        chips.push(format!("for {}", board::estimate_word(length)));
     }
     if let Some(estimate) = draft.estimate {
         chips.push(format!("~{}", board::estimate_word(estimate)));

@@ -22,7 +22,7 @@ use process::{Card, Outcome, ProcessError, Sink, Write, WriteError, carry_out, p
 use project::{ProjectId, Projects, ProjectsRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, Duration, FixedZones, Instant, Interval, Zone, Zones};
+use time::{Date, DateTime, Duration, FixedZones, Instant, Interval, TimeOfDay, Zone, Zones};
 use timer::{EntryId, For, TimerAction, TimerError, Timers, TimersRef};
 use todo::{Status as TodoStatus, Todo, TodoAction, TodoError, TodoId, Todos, TodosRef};
 
@@ -390,7 +390,13 @@ fn draft(services: &Services, env: &Env, id: &str, words: &str) -> Todo {
         .into_iter()
         .map(|project| (project.core.id.clone(), project.core.name.clone()))
         .collect();
-    capture_parser::parse(words, env.today()).todo(id, env.now, env.creator.clone(), &known)
+    let now = FixedZones
+        .zoned(&env.zone, env.now)
+        .map_or(DateTime::new(env.today(), TimeOfDay::MIDNIGHT), |now| now.local());
+    let draft = capture_parser::parse_known(words, now, &known);
+    let mut todo = draft.todo(id, env.now, env.creator.clone(), &known);
+    draft.place(&mut todo, words, now.date, &env.zone, &FixedZones);
+    todo
 }
 
 fn today(services: &Services, env: &Env) -> Reply {

@@ -110,11 +110,11 @@ pub fn ProcessCard(
                     let known = known_projects(&services);
                     let todo = draft_todo(
                         &card.capture.words,
-                        environment.today(),
+                        &environment.zoned_now(),
                         &environment.new_id(),
-                        environment.now(),
                         &services.me,
                         &known,
+                        &environment,
                     );
                     Outcome::DoNow {
                         todo,
@@ -476,11 +476,11 @@ fn TaskShape(
     let draft = use_hook(|| {
         draft_todo(
             &capture.words,
-            today,
+            &environment.zoned_now(),
             &environment.new_id(),
-            environment.now(),
             &services.me,
             &known,
+            &environment,
         )
     });
     let mut title = use_signal(|| draft.title.clone());
@@ -576,12 +576,13 @@ fn TaskShape(
                     for (label, date) in dates.into_iter() {
                         {
                             let on = shape.read().todo.due == Some(date);
+                            let zones = environment.clone();
                             rsx! {
                                 button {
                                     key: "{label}",
                                     r#type: "button",
                                     class: if on { CHIP_ON } else { CHIP_OFF },
-                                    onclick: move |_| shape.with_mut(|shape| shape.toggle_due(date)),
+                                    onclick: move |_| shape.with_mut(|shape| shape.toggle_due(date, &zones)),
                                     "{label}"
                                 }
                             }
@@ -594,7 +595,7 @@ fn TaskShape(
                         value: shape.read().todo.due.map(|date| date.to_string()).unwrap_or_default(),
                         onchange: move |event| {
                             let due = event.value().parse().ok();
-                            shape.with_mut(|shape| shape.todo.due = due);
+                            shape.with_mut(|shape| shape.set_due(due, &environment));
                         },
                     }
                 }
