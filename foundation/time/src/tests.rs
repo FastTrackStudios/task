@@ -246,7 +246,7 @@ fn monthly_by_weekday_or_day() {
         ["2026-11-01", "2026-12-06", "2027-01-03", "2027-02-07"]
     );
     assert_eq!(
-        dates("FREQ=MONTHLY;BYDAY=-1FR", "2026-11-01", "2026-11-01", "2026-12-31"),
+        dates("FREQ=MONTHLY;BYDAY=-1FR", "2026-11-27", "2026-11-01", "2026-12-31"),
         ["2026-11-27", "2026-12-25"]
     );
     // The 31st: months without one are skipped; -1 is the last day.
@@ -255,7 +255,7 @@ fn monthly_by_weekday_or_day() {
         ["2026-01-31", "2026-03-31", "2026-05-31"]
     );
     assert_eq!(
-        dates("FREQ=MONTHLY;BYMONTHDAY=-1", "2026-01-01", "2026-01-01", "2026-03-31"),
+        dates("FREQ=MONTHLY;BYMONTHDAY=-1", "2026-01-31", "2026-01-01", "2026-03-31"),
         ["2026-01-31", "2026-02-28", "2026-03-31"]
     );
 }
@@ -599,6 +599,11 @@ fn a_dragged_series_keeps_as_many_meetings_and_says_where_each_went() {
         );
         for old in &days {
             let new = moved.date(*old).unwrap();
+            // A first meeting on a day the rule never named, that the others
+            // went before: it stays by itself, no part of the series.
+            if *old == start && new == start && moved.start != start {
+                continue;
+            }
             assert!(moved.rule.falls_on(moved.start, new), "{line} to {to}: {old} went to {new}");
         }
         tried += 1;
