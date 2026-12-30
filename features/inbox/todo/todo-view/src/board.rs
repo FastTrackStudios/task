@@ -766,15 +766,15 @@ pub fn due_pill(due: Date, today: Date, done: bool) -> (String, &'static str) {
         _ => kit::format::date_short(due),
     };
     let tone = if done {
-        "bg-muted text-muted-foreground"
+        "text-muted-foreground md:bg-muted"
     } else if days < 0 {
-        "bg-rose-500/15 text-rose-400"
+        "text-rose-400 md:bg-rose-500/15"
     } else if days == 0 {
-        "bg-amber-500/15 text-amber-400"
+        "text-foreground/70 md:bg-amber-500/15 md:text-amber-400"
     } else if days <= 6 {
-        "bg-sky-500/15 text-sky-400"
+        "text-foreground/70 md:bg-sky-500/15 md:text-sky-400"
     } else {
-        "bg-muted text-muted-foreground"
+        "text-muted-foreground md:bg-muted"
     };
     (label, tone)
 }

@@ -962,7 +962,7 @@ fn OneTodo(services: TodoServices, id: TodoId, on_close: EventHandler<()>, on_op
                         }
                     }
                     div { class: "flex items-start gap-3",
-                        span { class: "flex h-7 items-center",
+                        span { class: "flex h-8 items-center md:h-7",
                             CheckCircle {
                                 label: if finished { "Reopen" } else { "Complete" },
                                 done: finished,
@@ -1048,9 +1048,9 @@ fn Clock(since: Option<Instant>, on_track: EventHandler<()>) -> Element {
         button {
             r#type: "button",
             class: if running {
-                "flex h-11 shrink-0 items-center gap-2 rounded-full bg-sky-500/15 px-4 text-[15px] font-semibold text-sky-400 transition-transform duration-150 active:scale-95 md:h-9 md:text-[13px]"
+                "flex h-11 shrink-0 items-center gap-2 text-[17px] font-semibold text-sky-400 active:opacity-60 md:h-9 md:rounded-full md:bg-sky-500/15 md:px-4 md:text-[13px]"
             } else {
-                "flex h-11 shrink-0 items-center gap-2 rounded-full bg-foreground/[0.06] px-4 text-[15px] font-semibold text-foreground shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)] transition-transform duration-150 active:scale-95 md:h-9 md:text-[13px] md:hover:bg-foreground/10"
+                "flex h-11 shrink-0 items-center gap-2 text-[17px] font-medium text-foreground/70 active:opacity-60 md:h-9 md:rounded-full md:bg-foreground/[0.06] md:px-4 md:text-[13px] md:font-semibold md:text-foreground md:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)] md:hover:bg-foreground/10"
             },
             aria_label: "{words}",
             title: "{words}",
@@ -1059,8 +1059,9 @@ fn Clock(since: Option<Instant>, on_track: EventHandler<()>) -> Element {
                 Square { size: 13, fill: "currentColor" }
                 Elapsed { since }
             } else {
-                Play { size: 14 }
-                "{words}"
+                Play { size: 18 }
+                span { class: "md:hidden", "Start" }
+                span { class: "hidden md:inline", "{words}" }
             }
         }
     }
@@ -1074,7 +1075,7 @@ fn Elapsed(since: Instant) -> Element {
     let _ = tick();
     let clock = fmt_hms(since.until(environment.now()).as_seconds());
     rsx! {
-        span { class: "font-mono tabular-nums", "{clock}" }
+        span { class: "tabular-nums", "{clock}" }
     }
 }
 
@@ -1089,8 +1090,8 @@ fn focus(at: &Signal<Option<Rc<MountedData>>>) {
     }
 }
 
-const TITLE_LOOK: &str = "text-[22px] font-semibold leading-7 tracking-[-0.01em]";
-const NOTES_LOOK: &str = "min-h-20 text-[16px] leading-6 md:text-[15px]";
+const TITLE_LOOK: &str = "text-[26px] font-bold leading-8 md:text-[22px] md:font-semibold md:leading-7 tracking-[-0.01em]";
+const NOTES_LOOK: &str = "min-h-12 text-[17px] md:min-h-20 leading-6 md:text-[15px]";
 
 /// The title or the notes, typed in place. The field is not drawn again for a
 /// letter typed in it: on a phone's webview each letter goes to Rust and back,
@@ -1296,10 +1297,10 @@ fn Subtasks(
     let done = rows.iter().filter(|row| row.status.is_terminal()).count();
     rsx! {
         section { class: "mt-6 flex flex-col",
-            div { class: "mb-1 flex items-center gap-2 border-b border-border/60 pb-2 text-[13px] text-muted-foreground",
-                h2 { class: "font-medium", "Subtasks" }
+            div { class: "mb-1 flex items-center gap-2 text-[15px] text-foreground/50 md:border-b md:border-border/60 md:pb-2 md:text-[13px] md:text-muted-foreground",
+                h2 { class: "font-semibold md:font-medium", "Subtasks" }
                 if all > 0 {
-                    span { class: "tabular-nums", "{done}/{all}" }
+                    span { class: "tabular-nums text-foreground/35 md:text-muted-foreground", "{done} of {all}" }
                 }
             }
             for row in rows {
@@ -1326,7 +1327,7 @@ fn SubtaskRow(row: Subtask, today: Date, on_tick: EventHandler<TodoId>, on_open:
     };
     let (ticked, opened) = (row.id.clone(), row.id.clone());
     rsx! {
-        div { class: "flex min-h-11 items-center gap-3 md:min-h-9",
+        div { class: "flex min-h-[54px] items-center gap-3.5 md:min-h-9 md:gap-3",
             CheckCircle {
                 label,
                 done,
@@ -1336,11 +1337,11 @@ fn SubtaskRow(row: Subtask, today: Date, on_tick: EventHandler<TodoId>, on_open:
             }
             button {
                 r#type: "button",
-                class: "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left text-[16px] active:bg-foreground/[0.04] md:min-h-9 md:text-[14px] md:hover:bg-accent/50",
+                class: "-mr-5 flex min-h-[54px] min-w-0 flex-1 items-center gap-2 border-b border-foreground/7 py-1 pr-5 text-left text-[17px] active:bg-foreground/5 md:mr-0 md:min-h-9 md:rounded-lg md:border-0 md:pr-0 md:text-[14px] md:hover:bg-accent/50",
                 onclick: move |_| on_open.call(opened.clone()),
                 span { class: "line-clamp-2 min-w-0 flex-1 break-words {tone}", "{row.title}" }
                 if let Some((words, pill)) = due {
-                    span { class: "shrink-0 rounded-full px-2 py-0.5 text-xs {pill}", "{words}" }
+                    span { class: "shrink-0 text-[14px] md:rounded-full md:px-2 md:py-0.5 md:text-xs {pill}", "{words}" }
                 }
                 span { class: "shrink-0 text-muted-foreground/50", ChevronRight { size: 16 } }
             }
@@ -1355,7 +1356,7 @@ fn Links(links: Vec<Link>, on_link: EventHandler<(Link, bool)>) -> Element {
     rsx! {
         section { class: if some { "mt-6 flex flex-col" } else { "flex flex-col" },
             if some {
-                h2 { class: "mb-1 border-b border-border/60 pb-2 text-[13px] font-medium text-muted-foreground", "Links" }
+                h2 { class: "mb-1 text-[15px] font-semibold text-foreground/50 md:border-b md:border-border/60 md:pb-2 md:text-[13px] md:font-medium md:text-muted-foreground", "Links" }
             }
             for (at, link) in links.into_iter().enumerate() {
                 LinkRow { key: "{at}", link, on_link }
@@ -1464,7 +1465,7 @@ fn PropertyList(
         format!("{times} {word}, last {}", dated(*last, today))
     });
     rsx! {
-        div { class: "flex flex-col divide-y divide-border/50 md:-mx-2 lg:divide-y-0",
+        div { class: "flex flex-col divide-y divide-foreground/7 md:-mx-2 lg:divide-y-0",
             Standing { todo: todo.clone(), running: since.is_some(), people, today, open, on_act, on_own, on_done }
             Dates { todo: todo.clone(), today, open, on_act, on_done }
             Belonging { services, todo: todo.clone(), projects, tags, contexts, open, on_act, on_done }
@@ -1474,7 +1475,7 @@ fn PropertyList(
             if let Some(history) = history {
                 Plain { name: "Done", "{history}" }
             }
-            div { class: "flex flex-col divide-y divide-border/50 md:flex-row md:gap-1 md:divide-y-0 md:pt-3",
+            div { class: "flex flex-col divide-y divide-foreground/7 md:flex-row md:gap-1 md:divide-y-0 md:pt-3",
                 button {
                     r#type: "button",
                     class: FOOT,
@@ -1703,7 +1704,7 @@ fn Dates(todo: Todo, today: Date, open: Signal<Option<Field>>, on_act: EventHand
             quiet: due.is_none(),
             value: rsx! {
                 if let Some((words, pill)) = due.clone() {
-                    span { class: "rounded-full px-2 py-0.5 {pill}", "{words}" }
+                    span { class: "md:rounded-full md:px-2 md:py-0.5 {pill}", "{words}" }
                     if let Some(late) = late.clone() {
                         span { class: "font-medium text-rose-400", "{late}" }
                     }
@@ -1884,7 +1885,7 @@ fn Chips(sign: &'static str, names: Vec<String>) -> Element {
     }
     rsx! {
         for name in names {
-            span { key: "{name}", class: "max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-foreground", "{sign}{name}" }
+            span { key: "{name}", class: "max-w-full truncate text-foreground md:rounded-full md:bg-muted md:px-2 md:py-0.5", "{sign}{name}" }
         }
     }
 }
@@ -1897,11 +1898,11 @@ fn same(names: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
 const FOOT: &str = "flex min-h-11 items-center gap-2.5 rounded-lg text-[16px] active:bg-foreground/[0.04] md:min-h-9 md:px-2 md:text-[13px] md:font-medium md:hover:bg-accent/50";
 
 /// The name of a property, beside its value.
-const NAME: &str = "w-24 shrink-0 text-[16px] text-muted-foreground md:text-[13px] md:font-medium";
+const NAME: &str = "w-24 shrink-0 text-[17px] text-foreground/50 md:text-[13px] md:text-muted-foreground md:font-medium";
 
 /// The value: at the right edge on a phone, beside its name on a desk.
-const VALUE: &str = "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 break-words py-2 text-right text-[16px] text-foreground md:justify-start md:text-left md:text-[13px]";
-const VALUE_QUIET: &str = "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 break-words py-2 text-right text-[16px] text-muted-foreground/70 md:justify-start md:text-left md:text-[13px]";
+const VALUE: &str = "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 break-words py-2 text-right text-[17px] text-foreground md:justify-start md:text-left md:text-[13px]";
+const VALUE_QUIET: &str = "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 break-words py-2 text-right text-[17px] text-muted-foreground/70 md:justify-start md:text-left md:text-[13px]";
 
 /// Where a line's choices open on a desk: under it (old Task's picker).
 const UNDER_LINE: &str =
@@ -1925,7 +1926,7 @@ fn Property(field: Field, open: Signal<Option<Field>>, #[props(default)] quiet: 
         div { class: "relative",
             button {
                 r#type: "button",
-                class: "flex min-h-11 w-full items-center gap-2 rounded-lg text-left active:bg-foreground/[0.04] md:min-h-9 md:px-2 md:hover:bg-accent/50",
+                class: "flex min-h-[54px] w-full items-center gap-2 rounded-lg text-left active:bg-foreground/5 md:min-h-9 md:px-2 md:hover:bg-accent/50",
                 aria_haspopup: "dialog",
                 aria_expanded: "{shown}",
                 onmounted: move |mounted: Event<MountedData>| line.set(Some(mounted.data())),
@@ -1957,7 +1958,7 @@ fn Property(field: Field, open: Signal<Option<Field>>, #[props(default)] quiet: 
 #[component]
 fn Plain(name: String, children: Element) -> Element {
     rsx! {
-        div { class: "flex min-h-11 items-center gap-2 md:min-h-9 md:px-2",
+        div { class: "flex min-h-[54px] items-center gap-2 md:min-h-9 md:px-2",
             span { class: NAME, "{name}" }
             div { class: VALUE, {children} }
         }
@@ -1980,7 +1981,7 @@ fn Choice(
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[16px] text-foreground outline-none active:bg-foreground/[0.06] focus-visible:bg-accent md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] {ground}",
+            class: "flex min-h-[54px] w-full items-center gap-3.5 rounded-lg px-2 text-left text-[17px] text-foreground outline-none active:bg-foreground/[0.06] focus-visible:bg-accent md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] {ground}",
             aria_pressed: "{on}",
             onclick: move |_| on_pick.call(()),
             if let Some(lead) = lead {
