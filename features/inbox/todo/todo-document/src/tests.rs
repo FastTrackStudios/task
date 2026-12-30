@@ -5,9 +5,10 @@ use document_items::{
     lossy::{Network, Weather},
 };
 use futures_util::{FutureExt, StreamExt};
+use link::Link;
 use people::Person;
 use time::{Date, Instant};
-use todo::{Anchor, Link, Repeat, Status, Todo, TodoAction, TodoId, Todos};
+use todo::{Anchor, Repeat, Status, Todo, TodoAction, TodoId, Todos};
 use todo_conformance::random::{self, Dice, the_rules_hold};
 
 use super::{ROOT, SETS, TodoDocument, held};

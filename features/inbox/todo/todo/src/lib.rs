@@ -37,7 +37,7 @@ use alloc::{
     vec::Vec,
 };
 
-pub use link::Link;
+use link::Link;
 use people::{Creator, Person};
 use project::ProjectId;
 use schemars::JsonSchema;

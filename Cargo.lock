@@ -6768,6 +6768,7 @@ dependencies = [
  "architect",
  "document-items",
  "futures-util",
+ "link",
  "people",
  "time 26.12.3",
  "todo",
