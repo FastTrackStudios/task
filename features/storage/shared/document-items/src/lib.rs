@@ -486,17 +486,43 @@ fn write_set(item: &LoroMap, name: &str, was: Option<&Value>, now: &Value) {
 /// `was`: what arrived meanwhile stays, and so does what another device
 /// writes in it at the same time.
 fn write_text(item: &LoroMap, name: &str, was: Option<&str>, now: &str) {
+    let held = match item.get(name) {
+        Some(ValueOrContainer::Value(LoroValue::String(held))) => Some(held.to_string()),
+        _ => None,
+    };
     let text = item.ensure_mergeable_text(name).unwrap_or_else(|_| {
         // A plain string, as an older version writes it.
         item.delete(name).expect("a map of an open document takes a delete");
         item.ensure_mergeable_text(name)
             .expect("a key with nothing at it takes a mergeable text")
     });
-    let here = text.to_string();
+    let mut here = text.to_string();
+    if let Some(held) = held.filter(|held| *held != here) {
+        // An older version wrote the string over a text there was: that text
+        // is back with what it said then, and the string is what counts.
+        keep_only(&text, &here, &held);
+        here = held;
+    }
     match was.filter(|was| *was != here) {
         Some(was) => reworded(&text, &here, &merged(was, &here, now)),
         None => reworded(&text, &here, now),
     }
+}
+
+/// Bring `text` from `here` to `held`, which most often is its end or its
+/// beginning: the rest is taken out and nothing put in, so that two devices
+/// doing this at once don't have the words twice.
+fn keep_only(text: &LoroText, here: &str, held: &str) {
+    let long = |words: &str| words.chars().count();
+    let done = if let Some(rest) = here.strip_suffix(held) {
+        text.delete(0, long(rest))
+    } else if let Some(rest) = here.strip_prefix(held) {
+        text.delete(long(held), long(rest))
+    } else {
+        reworded(text, here, held);
+        Ok(())
+    };
+    done.expect("the words to take out are in the text");
 }
 
 /// What `was` says once both edits of it are made: `one` and `other`.

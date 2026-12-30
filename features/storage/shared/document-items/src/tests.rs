@@ -351,6 +351,35 @@ fn a_text_and_a_version_that_knows_only_strings_read_each_other() {
     exchange(&new, &old);
     assert_eq!(title(&items(&old)), "Bring both cables and tape");
     assert_eq!(title(&written(&new)), "Bring both cables and tape");
+    // …and back to the words it began with, then on from there.
+    retitled(&items(&old), "Bring the cable");
+    exchange(&new, &old);
+    retitled(&written(&new), "Bring the cable é, too");
+    exchange(&new, &old);
+    assert_eq!(title(&written(&new)), "Bring the cable é, too");
+    // …and emptied by the old one.
+    retitled(&items(&old), "");
+    exchange(&new, &old);
+    retitled(&written(&new), "Nothing to bring");
+    exchange(&new, &old);
+    assert_eq!(title(&items(&old)), "Nothing to bring");
+}
+
+#[test]
+fn two_devices_editing_what_an_older_version_wrote_over_a_text_have_its_words_once() {
+    let (phone, laptop) = (Document::local_peer(1), Document::local_peer(2));
+    put(&written(&phone), &[], &[note("a", "Bring the cable")]);
+    exchange(&phone, &laptop);
+    retitled(&items(&laptop), "Budget 200");
+    exchange(&phone, &laptop);
+    retitled(&written(&phone), "Budget 200\ncall before five");
+    retitled(&written(&laptop), "Budget 200\nask Ana");
+    exchange(&phone, &laptop);
+    let now = title(&written(&phone));
+    assert_eq!(now, title(&written(&laptop)));
+    assert_eq!(now.matches("Budget 200").count(), 1, "{now}");
+    assert!(now.contains("call before five") && now.contains("ask Ana"), "{now}");
+    assert!(!now.contains("cable"), "{now}");
 }
 
 #[test]
