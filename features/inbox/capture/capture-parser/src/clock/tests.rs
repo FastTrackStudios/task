@@ -259,7 +259,8 @@ fn a_part_of_the_day_is_a_time() {
     check(&[
         ("call Ana tonight", "call Ana", "2026-12-11 20:00 -"),
         ("call Ana this evening", "call Ana", "2026-12-11 19:00 -"),
-        ("call Ana this morning", "call Ana", "2026-12-11 09:00 -"),
+        // Said at ten, nine has passed: only the day is left.
+        ("call Ana this morning", "call Ana", "2026-12-11 - -"),
         ("call Ana this afternoon", "call Ana", "2026-12-11 14:00 -"),
         ("call Ana tomorrow morning", "call Ana", "2026-12-12 09:00 -"),
         ("call Ana tomorrow afternoon", "call Ana", "2026-12-12 14:00 -"),

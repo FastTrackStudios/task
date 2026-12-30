@@ -174,7 +174,9 @@ pub(crate) fn is_in_name(words: &Words<'_>, first: usize, last: usize) -> bool {
     let name_starts = words.is_one_of(0, &TAKES_A_NAME) && first >= 1;
     let goes_on = |index: usize| has_capital(index) || words.is_one_of(index, &SMALL);
     let reaches = (1..=last).all(goes_on) && (1..last).all(is_plain) && (first..=last).all(has_capital);
-    let has_company = first > 1 || last > first || (is_plain(last) && has_capital(last + 1));
+    // "Midnight Train", "Midnight in Paris".
+    let next = last + 1 + usize::from(words.is_one_of(last + 1, &SMALL));
+    let has_company = first > 1 || last > first || (is_plain(last) && has_capital(next));
     // A name is short, so this never goes through a long text.
     name_starts && last < 16 && reaches && has_company
 }

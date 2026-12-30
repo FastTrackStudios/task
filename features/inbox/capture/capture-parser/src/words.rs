@@ -102,11 +102,6 @@ impl<'a> Words<'a> {
         self.tokens.get(index).copied()
     }
 
-    /// The word just before `index`, read or not.
-    pub(crate) fn before(&self, index: usize) -> Option<Token<'a>> {
-        self.get(index.checked_sub(1)?)
-    }
-
     /// The words from `index` on, up to the first that has been read: a phrase
     /// never reaches across one, so no two pieces overlap.
     pub(crate) fn unread_from(&self, index: usize) -> &[Token<'a>] {

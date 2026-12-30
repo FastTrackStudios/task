@@ -10,7 +10,7 @@ use event::Event;
 use people::{Creator, Person};
 use process::Outcome;
 use project::ProjectId;
-use time::{Date, DateTime, Duration, Instant, TimeOfDay, Weekday, When, Zone, Zoned, Zones};
+use time::{Date, DateTime, Duration, TimeOfDay, Weekday, When, Zone, Zoned, Zones};
 use todo::{Placed, Todo};
 
 /// Context names offered as one-tap chips: the person's own (from the
@@ -245,7 +245,7 @@ pub fn created_on(capture: &Capture, zone: &Zone, zones: &impl Zones) -> String 
 
 #[cfg(test)]
 mod tests {
-    use time::FixedZones;
+    use time::{FixedZones, Instant};
 
     use super::*;
 

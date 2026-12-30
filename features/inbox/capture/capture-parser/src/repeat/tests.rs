@@ -330,12 +330,14 @@ fn an_ordinal_that_counts_something_else_stays_words() {
         "every 32nd of the month",
         "on the 1st of the album",
         "the last of the month",
-        "every 0 months on the 1st",
     ] {
         let draft = read(input);
         assert_eq!(draft.title, input);
         assert!(draft.repeat.is_none() && draft.due.is_none(), "{input}");
     }
+    // No repeat, and still a day.
+    let draft = read("every 0 months on the 1st");
+    assert_eq!((draft.repeat, draft.title.as_str()), (None, "every 0 months"));
 }
 
 #[test]

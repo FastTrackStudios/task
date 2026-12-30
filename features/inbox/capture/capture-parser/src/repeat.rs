@@ -127,9 +127,9 @@ impl Cadence {
         match &self.days {
             Days::Unnamed => Some(today),
             Days::OfWeek(days) if days.len() == 1 => days.first().map(|day| next_weekday(today, *day)),
-            Days::OfWeek(_) | Days::OfMonth(_) | Days::NthOfMonth(..) | Days::OfYear { .. } => Rule::parse(&self.rule_without_interval())
-                .ok()?
-                .next_after(today, today.plus_days(-1)?),
+            Days::OfWeek(_) | Days::OfMonth(_) | Days::NthOfMonth(..) | Days::OfYear { .. } => {
+                Rule::parse(&self.rule_without_interval()).ok()?.first_named(today)
+            }
         }
     }
 }
