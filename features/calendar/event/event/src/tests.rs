@@ -1812,7 +1812,9 @@ fn a_series_moved_from_another_city_keeps_its_hour_where_it_is_held() {
             changes: vec![],
         },
     );
-    let start = zones.at_local(&ny(), "2026-10-20T19:00:00".parse::<DateTime>().unwrap()).unwrap();
+    let start = zones
+        .at_local(&ny(), DateTime::new(date("2026-10-20"), "19:00".parse().unwrap()))
+        .unwrap();
     let mut choir = Event::new(
         "choir",
         "Choir",
