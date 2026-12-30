@@ -1845,7 +1845,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 [[package]]
 name = "drive-client"
 version = "0.1.0"
-source = "git+https://github.com/FastTrackStudios/drive?rev=cdce163445a7afea6206325a691fc44a2f5acae1#cdce163445a7afea6206325a691fc44a2f5acae1"
+source = "git+https://github.com/FastTrackStudios/drive?rev=1924fd89d0353d31432554641dfb83d68dfa2f64#1924fd89d0353d31432554641dfb83d68dfa2f64"
 dependencies = [
  "drive-native",
  "drive-proto",
@@ -1886,7 +1886,7 @@ dependencies = [
 [[package]]
 name = "drive-native"
 version = "0.1.0"
-source = "git+https://github.com/FastTrackStudios/drive?rev=cdce163445a7afea6206325a691fc44a2f5acae1#cdce163445a7afea6206325a691fc44a2f5acae1"
+source = "git+https://github.com/FastTrackStudios/drive?rev=1924fd89d0353d31432554641dfb83d68dfa2f64#1924fd89d0353d31432554641dfb83d68dfa2f64"
 dependencies = [
  "drive-proto",
  "drive-spine",
@@ -1901,16 +1901,17 @@ dependencies = [
 [[package]]
 name = "drive-proto"
 version = "0.1.0"
-source = "git+https://github.com/FastTrackStudios/drive?rev=cdce163445a7afea6206325a691fc44a2f5acae1#cdce163445a7afea6206325a691fc44a2f5acae1"
+source = "git+https://github.com/FastTrackStudios/drive?rev=1924fd89d0353d31432554641dfb83d68dfa2f64#1924fd89d0353d31432554641dfb83d68dfa2f64"
 dependencies = [
  "postcard",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "drive-spine"
 version = "0.1.0"
-source = "git+https://github.com/FastTrackStudios/drive?rev=cdce163445a7afea6206325a691fc44a2f5acae1#cdce163445a7afea6206325a691fc44a2f5acae1"
+source = "git+https://github.com/FastTrackStudios/drive?rev=1924fd89d0353d31432554641dfb83d68dfa2f64#1924fd89d0353d31432554641dfb83d68dfa2f64"
 dependencies = [
  "loro",
 ]
@@ -4716,6 +4717,8 @@ dependencies = [
  "time 26.12.3",
  "timer",
  "timer-fake",
+ "todo",
+ "todo-fake",
  "tokio",
  "tower",
  "tower-http",
@@ -5378,6 +5381,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time 26.12.3",
  "timer",
+ "todo",
 ]
 
 [[package]]
@@ -5394,11 +5398,16 @@ name = "reminder-document"
 version = "26.12.3"
 dependencies = [
  "architect",
+ "capture",
  "document-items",
+ "event",
  "futures-util",
+ "people",
  "reminder",
  "reminder-conformance",
  "time 26.12.3",
+ "timer",
+ "todo",
 ]
 
 [[package]]
@@ -6454,15 +6463,18 @@ dependencies = [
  "reminder",
  "reminder-document",
  "season-items",
+ "sign-in",
  "thiserror 2.0.21",
  "time 26.12.3",
  "timer",
  "timer-document",
  "todo",
+ "todo-conformance",
  "todo-document",
  "tokio",
  "tower",
  "tracing",
+ "web-time",
  "zone-database",
 ]
 
@@ -6472,8 +6484,11 @@ version = "26.12.3"
 dependencies = [
  "architect-mcp",
  "commands",
+ "event",
+ "futures-executor",
  "people",
  "serde_json",
+ "sign-in",
  "task-assembly",
  "telemetry",
  "thiserror 2.0.21",
@@ -6768,6 +6783,7 @@ dependencies = [
  "architect",
  "document-items",
  "futures-util",
+ "link",
  "people",
  "time 26.12.3",
  "todo",
@@ -8230,6 +8246,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 name = "zone-database"
 version = "26.12.3"
 dependencies = [
+ "iana-time-zone",
  "jiff",
  "time 26.12.3",
 ]

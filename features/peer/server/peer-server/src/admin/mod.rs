@@ -27,6 +27,11 @@ pub enum AdminError {
     Input(io::Error),
     #[error("no account {0}")]
     NoSuchAccount(String),
+    #[error(
+        "the events account {account} brought in are kept as {has}'s, so it can't become {asked} now. Leave --integration out to change \
+         its password, or remove the account and add it again"
+    )]
+    OtherIntegration { account: String, has: String, asked: String },
     #[error("account {account} has no calendar {calendar}{known}")]
     NoSuchCalendar { account: String, calendar: String, known: String },
     #[error(transparent)]
@@ -86,6 +91,58 @@ pub fn run<A: Accounts>(
     }
 }
 
+/// The integration `caldav add` is given when nobody names one.
+const UNNAMED: &str = "caldav";
+
+/// Whether a calendar of the account was ever synced: then its events say
+/// which integration they are from.
+fn has_synced(account: &Account) -> bool {
+    account
+        .calendars
+        .values()
+        .any(|calendar| calendar.last_synced.is_some() || !calendar.synced.is_empty())
+}
+
+/// An account added again: with another password it is the same account, so
+/// it keeps its name, its integration (its events are found by it) and its
+/// calendars. On another server, or for another user, the calendars chosen
+/// are kept, and what is known of each one's events isn't: an event that
+/// isn't there isn't one that was removed.
+fn again(mut account: Account, server: &str, user: &str, integration: &str) -> Result<Account, AdminError> {
+    if integration != UNNAMED && integration != account.integration {
+        if has_synced(&account) {
+            return Err(AdminError::OtherIntegration {
+                account: account.id.0,
+                has: account.integration,
+                asked: integration.to_string(),
+            });
+        }
+        account.integration = integration.to_string();
+    }
+    let same_server = account.server.trim_end_matches('/') == server.trim_end_matches('/');
+    if !same_server || account.username != user {
+        for calendar in account.calendars.values_mut() {
+            calendar.synced.clear();
+            calendar.sync_token = None;
+            calendar.ctag = None;
+        }
+    }
+    account.server = server.to_string();
+    account.username = user.to_string();
+    Ok(account)
+}
+
+/// The integration of a new account: the one named, or, when nobody named one
+/// and another account has the usual one, one of its own. An event is known by
+/// its integration and its calendar's path, and two servers of one kind have
+/// the same paths.
+fn integration_of_new(id: &str, named: &str, others: &[Account]) -> String {
+    if named != UNNAMED || others.iter().all(|other| other.integration != UNNAMED) {
+        return named.to_string();
+    }
+    format!("{UNNAMED}-{}", id.to_lowercase().replace(':', "-"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add<A: Accounts>(
     accounts: &A,
@@ -105,18 +162,18 @@ fn add<A: Accounts>(
     }
     let known = accounts.get(AccountId(id.to_string()));
     let updating = known.is_some();
-    let mut account = known.unwrap_or_else(|| Account {
-        id: AccountId(id.to_string()),
-        name: id.to_string(),
-        integration: integration.to_string(),
-        server: server.to_string(),
-        username: user.to_string(),
-        secret_ref: secret_ref(id),
-        calendars: std::collections::BTreeMap::new(),
-    });
-    account.server = server.to_string();
-    account.username = user.to_string();
-    account.integration = integration.to_string();
+    let mut account = match known {
+        Some(known) => again(known, server, user, integration)?,
+        None => Account {
+            id: AccountId(id.to_string()),
+            name: id.to_string(),
+            integration: integration_of_new(id, integration, &accounts.list()),
+            server: server.to_string(),
+            username: user.to_string(),
+            secret_ref: secret_ref(id),
+            calendars: std::collections::BTreeMap::new(),
+        },
+    };
     if let Some(name) = name {
         account.name = name.to_string();
     }

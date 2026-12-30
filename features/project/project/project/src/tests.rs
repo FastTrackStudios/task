@@ -39,6 +39,67 @@ fn on_hold_is_current_because_pausing_was_a_decision() {
 }
 
 #[test]
+fn a_planned_project_is_listed_and_still_takes_work() {
+    assert!(State::Planned.is_current());
+    assert!(!State::Planned.is_closed());
+    for word in ["planned", "Planned", "backlog", "someday", State::Planned.as_str()] {
+        assert_eq!(State::parse(word), Some(State::Planned), "{word}");
+    }
+    assert_eq!(State::default(), State::Active, "a project nobody said more about is still active");
+}
+
+#[test]
+fn every_state_reads_back_from_its_own_word() {
+    for state in [
+        State::Active,
+        State::Planned,
+        State::OnHold,
+        State::Done,
+        State::Cancelled,
+        State::Stale,
+    ] {
+        assert_eq!(State::parse(state.as_str()), Some(state));
+        let action: ProjectAction = serde_json::from_value(serde_json::json!({
+            "action": "set_state", "id": "p1", "state": state.as_str()
+        }))
+        .expect("the action says it by the same word");
+        assert_eq!(action, ProjectAction::SetState { id: id("p1"), state });
+    }
+}
+
+#[test]
+fn new_work_goes_to_the_active_project_of_two_with_one_name_and_never_to_a_finished_one() {
+    let mut portfolio = Portfolio::new();
+    // In the order the ids sort, the cancelled one would come first.
+    for (project, name, state) in [
+        ("a1", "Album", State::Cancelled),
+        ("a2", "Album", State::Planned),
+        ("a3", "Album", State::Active),
+        ("g1", "Garden", State::Stale),
+        ("b1", "Band", State::Done),
+    ] {
+        portfolio = create(&portfolio, project, name, "");
+        portfolio = do_it(&portfolio, App::Task, ProjectAction::SetState { id: id(project), state });
+    }
+    let open: vec::Vec<&str> = portfolio.open().iter().map(|project| project.core.id.0.as_str()).collect();
+    assert_eq!(open, ["a3", "a2", "g1"]);
+}
+
+#[test]
+fn dates_that_met_the_wrong_way_round_start_on_the_day_they_are_due() {
+    let work = |start: Option<Date>, target: Option<Date>| Work {
+        state: State::Active,
+        start,
+        target,
+    };
+    let (early, late) = (Date::new(2027, 1, 10), Date::new(2027, 2, 1));
+    assert_eq!(work(late, early).settled(), work(early, early));
+    assert_eq!(work(early, late).settled(), work(early, late), "dates that agree are left alone");
+    assert_eq!(work(late, None).settled(), work(late, None));
+    assert_eq!(work(None, early).settled(), work(None, early));
+}
+
+#[test]
 fn outcomes_are_closed_and_not_current() {
     for state in [State::Done, State::Cancelled] {
         assert!(state.is_closed());

@@ -223,12 +223,24 @@ fn a_session_and_its_tokens_never_print_a_token_and_signing_out_keeps_the_place(
             refresh_token: Some("SECRET-REFRESH".into()),
             expires_at: 5,
         }),
+        account: Some(AccountId {
+            issuer: "https://auth.example".into(),
+            subject: "u-1".into(),
+        }),
     };
     let printed = format!("{session:?} {:?} {:?}", session.tokens, attempt());
     assert!(!printed.contains("SECRET"), "{printed}");
     assert!(!printed.contains(&"v".repeat(64)), "{printed}");
     assert!(session.is_signed_in());
+    let ended = session.ended();
+    assert!(!ended.is_signed_in(), "the issuer ended it");
+    assert_eq!(
+        (&ended.account, &ended.who),
+        (&session.account, &session.who),
+        "and the same person's documents stay open"
+    );
     let out = session.signed_out();
+    assert_eq!(out.account, None);
     assert!(!out.is_signed_in());
     assert_eq!(
         (out.node.as_str(), out.org.as_str(), out.who),
@@ -237,6 +249,11 @@ fn a_session_and_its_tokens_never_print_a_token_and_signing_out_keeps_the_place(
     assert_eq!(Session::default().org_or_personal(), "personal");
     let json = serde_json::to_string(&session).expect("json");
     assert_eq!(serde_json::from_str::<Session>(&json).expect("back"), session);
+    let older = r#"{"node":"","org":"family","who":null,"tokens":null}"#;
+    assert_eq!(
+        serde_json::from_str::<Session>(older).expect("one kept before accounts").account,
+        None
+    );
 }
 
 #[test]

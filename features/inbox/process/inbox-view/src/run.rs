@@ -77,9 +77,30 @@ pub fn decide(
     outcome: &process::Outcome,
     today: time::Date,
 ) -> Result<crate::deck::Decided, String> {
+    use capture::Captures as _;
+    // A card in the deck can be hours old: what is decided about is the capture
+    // as it is now.
+    let card = &card
+        .as_of_now(services.captures.get(card.capture.id.clone()))
+        .map_err(|why| why.to_string())?;
+    let outcome = &started_after_the_running(services, outcome);
     let plan = process::plan(card, outcome, today).map_err(|why| why.to_string())?;
     services.run(&plan.writes).map_err(|failed| words_for(&failed))?;
     Ok(crate::deck::decided(outcome, &plan, &card.capture, today))
+}
+
+/// `outcome`, with a clock that starts no earlier than the one that runs. One
+/// started on a device whose clock is ahead starts after now: it ends where it
+/// started, and the new one goes on from there.
+fn started_after_the_running(services: &InboxServices, outcome: &process::Outcome) -> process::Outcome {
+    use timer::Timers as _;
+    let mut outcome = outcome.clone();
+    if let process::Outcome::DoNow { at, .. } = &mut outcome
+        && let Some(running) = services.timers.log().running()
+    {
+        *at = running.start.max(*at);
+    }
+    outcome
 }
 
 /// Stop the clock of a to-do done now, and complete it or leave it open.
@@ -88,7 +109,22 @@ pub fn follow(services: &InboxServices, how: &process::Follow) -> Result<(), Str
 }
 
 /// Take a decision back: write the capture as it was.
+///
+/// # Errors
+///
+/// When something has been made of it since, on another device: that stands,
+/// or the words would be in the inbox and be a to-do as well.
 pub fn undo(services: &InboxServices, writes: &[Write]) -> Result<(), String> {
+    use capture::Captures as _;
+    let is_made = |write: &Write| match write {
+        Write::Capture {
+            action: capture::CaptureAction::Put { capture },
+        } => services.captures.get(capture.id.clone()).is_some_and(|now| now.into.is_some()),
+        _ => false,
+    };
+    if writes.iter().any(is_made) {
+        return Err("Something was made of it on another device".to_string());
+    }
     services.run(writes).map_err(|failed| words_for(&failed))
 }
 

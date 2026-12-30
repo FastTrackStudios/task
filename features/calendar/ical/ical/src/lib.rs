@@ -7,15 +7,26 @@
 //!   `VALUE=DATE` events are [`time::When::AllDay`]; `TZID`s are real zones.
 //! - [`render`] writes the events of one `UID` as a calendar file, with a
 //!   `VTIMEZONE` for each zone used.
-//! - **The rule is kept raw** ([`event::Recurrence`]): one this Task can't
-//!   expand (`BYSETPOS`) goes back out unchanged.
+//! - **The rule is kept raw** ([`event::Recurrence`]) and goes back out as it
+//!   came, one Task can't expand (`FREQ=HOURLY`) too. Only the end of a series
+//!   with a time is rewritten when it is a bare date: other calendars read
+//!   that as midnight and drop the last meeting.
+//! - **Extra dates** (`RDATE`) are meetings of their own, saying what the
+//!   series says until somebody changes one.
+//! - **What was cancelled is hidden** ([`event::Event::tombstone`]), a whole
+//!   series with its meetings; [`is_cancelled`] tells it from what was removed.
+//! - **Meetings of a series that isn't in the file** (invitations to some of
+//!   somebody else's) are events of their own, each with its own id, that keep
+//!   their `RECURRENCE-ID` for the way back.
 //! - **Nothing the event doesn't model is lost.** `ORGANIZER`, `ATTENDEE`,
 //!   `TRANSP`, `SEQUENCE`, `X-…`, `RDATE` and a nested `VALARM` stay in
 //!   [`event::Outside::extra`] as written, so a round trip never drops them.
 //!   A property is `("ATTENDEE;CN=\"Doe, J\";PARTSTAT=ACCEPTED",
 //!   "mailto:j@x.org")`: its name with its parameters, and its value; a
 //!   nested component is `("BEGIN:VALARM", "TRIGGER:-PT15M\nACTION:DISPLAY")`.
-//!   `DTSTAMP` is not kept: it is written fresh each time (`stamp`).
+//!   `DTSTAMP` is not kept: it is written fresh each time (`stamp`). A meeting
+//!   changed in Task has none of its own, and goes out with its series'
+//!   guests, organizer and alarms.
 //!
 //! **Why the `icalendar` crate's parser, and only that.** Reading content
 //! lines (unfolding, parameters with quoted values, nested components) is
@@ -29,14 +40,16 @@
 //! ([`lines::raw_value`]).
 //!
 //! What a `TZID` means comes from the [`Zones`] it is given (the device's tz
-//! database), else from the file's own `VTIMEZONE`, so an Outlook
-//! `Eastern Standard Time` still lands at the right hour. A zone nobody
-//! knows reads in the `floating` zone. Today is never read from a clock:
-//! the caller passes the `DTSTAMP`.
+//! database), under the zone's own name whatever the file calls it: an Outlook
+//! `Eastern Standard Time` is `America/New_York`, in July too. A zone only the
+//! file knows is read by its `VTIMEZONE`, which stays with the event; one
+//! nobody knows reads in the `floating` zone. Today is never read from a
+//! clock: the caller passes the `DTSTAMP`.
 
 use event::Event;
 use time::{Instant, Zone, Zones};
 
+mod added;
 mod lines;
 mod read;
 mod write;
@@ -116,6 +129,17 @@ pub fn parse<Z: Zones>(text: &str, reading: &Reading<'_, Z>, origin: &Origin) ->
 /// meeting's series isn't among them.
 pub fn render<Z: Zones>(events: &[Event], writing: &Writing<'_, Z>) -> Result<String, IcalError> {
     write::render(events, writing)
+}
+
+/// Whether an event was cancelled where it came from (`STATUS:CANCELLED`):
+/// [`parse`] hides such an event, and a server that keeps it for the device
+/// that wrote it can still tell it from one that is gone.
+pub fn is_cancelled(event: &Event) -> bool {
+    event
+        .outside
+        .iter()
+        .flat_map(|outside| &outside.extra)
+        .any(|(name, value)| lines::is_property(name, "STATUS") && value.trim().eq_ignore_ascii_case("CANCELLED"))
 }
 
 /// `20261211T170000Z` as an instant: how CalDAV writes a `time-range`.

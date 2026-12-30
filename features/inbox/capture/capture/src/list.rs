@@ -35,7 +35,14 @@ pub enum CaptureAction {
         response: Response,
         today: Date,
     },
-    /// A suggestion kept: open, in the trusted queue.
+    /// Change nothing, and be refused unless it is still waiting. What a
+    /// decision sends first, so a capture already decided on another device
+    /// (or in a list opened earlier) stops it before anything is made.
+    StillWaiting {
+        id: CaptureId,
+    },
+    /// A suggestion kept: open, in the trusted queue, an ordinary capture
+    /// from here on. Keeping an ordinary one leaves it as it is.
     Keep {
         id: CaptureId,
     },
@@ -56,7 +63,7 @@ pub enum CaptureAction {
 /// Why an action was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize, JsonSchema)]
 pub enum CaptureError {
-    #[error("no capture {id}")]
+    #[error("this capture is not here any more")]
     NoSuchCapture { id: CaptureId },
     #[error("capture {id} already exists")]
     Exists { id: CaptureId },
@@ -66,10 +73,17 @@ pub enum CaptureError {
     NoId,
     #[error("a new capture is open or suggested, not {status:?}")]
     NotNew { status: Status },
-    #[error("capture {id} is {status:?}, not waiting")]
+    #[error("this capture was already {}", what_happened(.status))]
     NotWaiting { id: CaptureId, status: Status },
-    #[error("capture {id} is not a suggestion")]
-    NotSuggested { id: CaptureId },
+}
+
+/// What was done to a capture that no longer waits, as a person would say it.
+fn what_happened(status: &Status) -> &'static str {
+    match status {
+        Status::Processed => "processed",
+        Status::Archived => "put away",
+        Status::Open | Status::Suggested => "decided",
+    }
 }
 
 /// Every capture, by id.
@@ -194,16 +208,11 @@ impl CaptureList {
                 let later = self.waiting(id)?.reviewed(*response, *today);
                 next.captures.insert(id.clone(), later);
             }
+            CaptureAction::StillWaiting { id } => {
+                self.waiting(id)?;
+            }
             CaptureAction::Keep { id } => {
-                if self
-                    .captures
-                    .get(id)
-                    .ok_or_else(|| CaptureError::NoSuchCapture { id: id.clone() })?
-                    .status
-                    != Status::Suggested
-                {
-                    return Err(CaptureError::NotSuggested { id: id.clone() });
-                }
+                self.waiting(id)?;
                 next.change(id, |capture| capture.status = Status::Open);
             }
             CaptureAction::Process { id, into } => {

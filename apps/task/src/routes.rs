@@ -7,10 +7,12 @@ use capture::{CaptureList, Captures as _};
 use dioxus::prelude::*;
 use inbox_view::InboxView;
 use kit::{
-    environment::use_environment,
+    environment::{Environment, use_environment},
+    format::date_short,
     signals::{set_if_changed, use_feed},
 };
-use shell::{Account, Place, Running, SettingsView, Shell};
+use shell::{Account, EarlierChanges, NotKept, Place, Running, SettingsView, Shell};
+use time::Zones as _;
 use timer::{TimerLog, Timers as _};
 use timer_view::{TimerServices, TimerView};
 use today_view::{TodayServices, TodayView};
@@ -125,7 +127,8 @@ fn FrameFor(connected: Connected) -> Element {
         },
     );
 
-    let online = controller.status.read().online;
+    let status = controller.status.read().clone();
+    let online = status.online;
     let mut composing = composing;
     rsx! {
         Shell {
@@ -137,12 +140,36 @@ fn FrameFor(connected: Connected) -> Element {
                 navigator.push(route_of(place));
             },
             on_capture: move |()| composing.set(true),
+            if let Some(why) = connected.live.as_ref().and_then(|live| live.not_kept()) {
+                NotKept { why }
+            }
+            if let Some(earlier) = status.earlier {
+                EarlierChanges {
+                    items: earlier.items,
+                    last: earlier.last.map(|at| day_words(at, &environment)),
+                    busy: status.adding,
+                    problem: status.not_added,
+                    on_add: move |()| {
+                        spawn(controller.add_earlier());
+                    },
+                    on_aside: move |()| controller.leave_earlier_aside(),
+                }
+            }
             Outlet::<Route> {}
         }
         if composing() {
             shell::Composer { services: connected.inbox(), on_close: move |()| composing.set(false) }
         }
     }
+}
+
+/// The day of a moment, where the person is: "Dec 3".
+fn day_words(at: i64, environment: &Environment) -> String {
+    let zone = environment.zone();
+    environment
+        .zoned(&zone, time::Instant(at))
+        .map(|moment| date_short(moment.date()))
+        .unwrap_or_default()
 }
 
 #[component]
@@ -261,6 +288,8 @@ fn SettingsPage() -> Element {
         node_editable: !platform::NODE_IS_THE_PAGES,
         signed_in: session.is_signed_in(),
         who: session.who.clone(),
+        ended: session.account.is_some() && !session.is_signed_in(),
+        aside: controller.has_aside(),
         org: org_of(&session),
         orgs: status.orgs,
         online: status.online,
@@ -275,6 +304,7 @@ fn SettingsPage() -> Element {
             },
             on_sign_out: move |()| controller.sign_out(),
             on_pick_org: move |org: String| controller.pick_org(org),
+            on_show_aside: move |()| controller.show_aside(),
         }
     }
 }

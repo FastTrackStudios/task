@@ -8,7 +8,7 @@ Two crates, one job: bring an org's data from old Task into the new Task.
 | `old-task/old-task-folder` | impl | Reads a copy of an org folder from disk (markdown, `timer.sqlite`) and offers `import(folder, &sinks, &options, &zones) -> Result<Report, FolderError>`. |
 
 `task import old-task <folder> [--dry-run]` is wired by the CLI worker; it calls
-`old_task_folder::import` with `Options { zone, dry_run }`. The owner's time zone
+`old_task_folder::import` with `Options { zone, dry_run, now }`. The owner's time zone
 is required: old Task read a bare day, and expanded repeats, in its server's zone
 and wrote nothing down.
 
@@ -18,6 +18,20 @@ and wrote nothing down.
   is and counted `already_there`. Importing twice changes nothing, and a later
   edit in the new Task is never written over. (A record deleted in the new Task
   comes back on the next import: the old data still has it.)
+- **Sure of what is there.** `task import old-task` first waits (up to a minute)
+  until the Drive node has said what the other devices have. If it doesn't, nothing
+  is imported: a record this computer hasn't heard of looks new, and writing it again
+  would undo what was changed since. A dry run goes on, and its report says so. What
+  one computer imported must have reached the node before another imports the same
+  copy; the first one says so when it hasn't ("not on the Drive node yet").
+- **Families arrive as they were.** An open or waiting to-do with finished subtasks
+  stays open or waiting, and a subtask added later never finishes, or opens, a to-do
+  that was there. Only a finished to-do with an open subtask is changed (it is opened),
+  and the report says which.
+- **Every minute counts once, and a forgotten clock is not work.** Where two stretches
+  overlap the longer is cut around the shorter (a timer session comes before an inline
+  row). A stretch over 16 hours is left out, and named with when it began, so its real
+  end can be put in the copy and the import run again.
 - **Nothing silently dropped.** Every record read is either imported, already
   there, or skipped with a reason. A field with a value and no place in the new
   contracts is a *loss* in the report. A guess is a *caveat*.
@@ -118,7 +132,7 @@ or row, and the reason). Besides that:
 | `recurrence`, `recurrence_anchor`, `complete_instances` | `repeat`, `completed` |
 | `completedDate` | `completed_on` |
 | `workflow.parent` | `parent` (parents first) |
-| `projectId` (or a `projects:` link by unique title) | `project` |
+| `projectId` (or the first `projects:` link that names one, by unique title) | `project` |
 | `createdBy`, `createdByName`, `dateCreated` | `creator`, `created` |
 | `timeEntries` (inline) | timer entry `inline:<todo>:<start>` for the to-do |
 | capture `Records/inbox/<id>.md` | `CaptureAction::Add` (waiting) or `Put` (processed, archived) |
@@ -127,8 +141,8 @@ or row, and the reason). Besides that:
 | `start`, `end`, `all_day` | `When::Timed` (owner's zone) or `When::AllDay` |
 | `recurrence`, `external_ref`, `tombstone`, `color`, `location`, `description` | `Recurrence`, `Outside` (partial), `tombstone`, `Color`, `location`, `notes` |
 | wikilink properties | `Link { target, label, relation }` |
-| `projects/**/project.md` | `ProjectAction::Create`, `SetState`, `SetDates` |
-| `timer_work_sessions` row | `TimerAction::Log` (finished) or `Switch` (running) |
+| `projects/**/project.md` | `ProjectAction::Create`, `SetState` (`planned` stays planned), `SetDates` |
+| `timer_work_sessions` row | `TimerAction::Log` (finished) or `Start` (the last one still running) |
 | row's `task_note_path`, else `project_id` | `For::Todo`, `For::Project` |
 
 ## What cannot be imported
@@ -138,7 +152,7 @@ These are in the report as losses, per record.
 - Project: details body, priority, tags, parent (nesting), progress, parts,
   deliverables, lead, billing fields, agent fields. The new project has no place
   for them.
-- To-do: `milestoneId`, agent and dispatch fields, on-behalf-of, `workflow.*`
+- To-do: a second project (named in the caveats), `milestoneId`, agent and dispatch fields, on-behalf-of, `workflow.*`
   other than `parent`, and any key the importer does not know. Time of day in
   `due` and `scheduled`.
 - Capture: on-behalf-of.
@@ -149,3 +163,6 @@ These are in the report as losses, per record.
 - Legacy `vault/Projects/*.md` pages (old Task no longer listed them): reported,
   not imported.
 - An open inline time entry on a finished to-do (old Task closed those).
+- The project of a session whose to-do is in another project, or none: the time counts
+  where the to-do is (named in the caveats).
+- A clock left running for more than 16 hours, and minutes another stretch has too.

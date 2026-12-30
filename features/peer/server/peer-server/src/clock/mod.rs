@@ -1,19 +1,24 @@
 //! A clock the peer's loops are given, and the reminder clock.
 //!
 //! [`tick`] is what the reminder clock does each time it looks: read the
-//! captures, the calendar about to start and the timer, ask `reminder::due`
-//! what is due, and write each into the reminders. It is safe to run as often
-//! as you like and on two peers at once: a reminder is raised once (its id is
-//! made from what it is about) and one a person dismissed is not raised again.
-//! Nothing is sent outside Task.
+//! captures, the to-dos, the calendar about to start and the timer, ask
+//! `reminder::upkeep` what has to change in the reminders, and do it. What is
+//! due is raised; what is done, or long past, is taken back. It is safe to
+//! run as often as you like and on two peers at once: a reminder is raised
+//! once (its id is made from what it is about) and one a person dismissed is
+//! not raised again. Nothing is sent outside Task.
+//!
+//! The first look waits for Drive ([`ready`]): a peer that was down knows only
+//! what was so when it stopped.
 
 use std::time::{Duration as StdDuration, SystemTime, UNIX_EPOCH};
 
 use capture::Captures;
 use event::{Events, Window};
 use reminder::{Inputs, ReminderAction, Reminders, Rules};
-use time::{Date, DateTime, Duration, Instant, TimeOfDay, Zone, Zones};
+use time::{Instant, Zone, Zones};
 use timer::Timers;
+use todo::Todos;
 
 /// What time it is. The peer's loops take one, so a test says.
 pub trait Clock: Send + Sync {
@@ -31,14 +36,14 @@ impl Clock for SystemClock {
     }
 }
 
-/// How long a dismissed reminder is kept before the clock forgets it.
-const KEPT: Duration = Duration(30 * 86_400);
-
 /// What a tick did.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Tick {
     /// Reminders written that weren't there.
     pub raised: usize,
+    /// Reminders nobody had seen, taken back: their capture was processed or
+    /// put off, their timer stopped, or their meeting is long past.
+    pub withdrawn: usize,
     /// Dismissed reminders forgotten.
     pub pruned: usize,
     /// Writes a store refused, in words.
@@ -46,66 +51,76 @@ pub struct Tick {
 }
 
 /// The services the clock reads and writes.
-pub struct Watched<'a, C, E, T, R> {
+pub struct Watched<'a, C, D, E, T, R> {
     pub captures: &'a C,
+    pub todos: &'a D,
     pub events: &'a E,
     pub timers: &'a T,
     pub reminders: &'a R,
 }
 
-/// Midnight of `day` in `zone`, the instant the day began.
-fn start_of(day: Date, zone: &Zone, zones: &impl Zones) -> Option<Instant> {
-    let midnight = DateTime::new(day, TimeOfDay::new(0, 0, 0)?);
-    Some(zones.at_local(zone, midnight)?.instant)
-}
-
 /// Look at everything once, at `now`, for an owner in `zone`.
-pub fn tick<C, E, T, R>(watched: &Watched<'_, C, E, T, R>, now: Instant, zone: &Zone, zones: &impl Zones, rules: &Rules) -> Tick
+pub fn tick<C, D, E, T, R>(watched: &Watched<'_, C, D, E, T, R>, now: Instant, zone: &Zone, zones: &impl Zones, rules: &Rules) -> Tick
 where
     C: Captures,
+    D: Todos,
     E: Events,
     T: Timers,
     R: Reminders,
 {
     let mut done = Tick::default();
-    let Some(today) = zones.zoned(zone, now).map(|zoned| zoned.date()) else {
+    let Some((today, today_start)) = reminder::day_of(now, zone, zones) else {
         done.refused.push(format!("the zone {zone} isn't one the database knows"));
         return done;
     };
-    let today_start = start_of(today, zone, zones).unwrap_or(now);
-    let (from, to) = reminder::window(now, rules);
+    let written = watched.reminders.list();
+    let (from, to) = reminder::window(now, rules, &written);
     let upcoming = watched.events.range(Window::new(from, to, zone.clone()));
     let captures = watched.captures.list();
+    let todos = watched.todos.list();
     let timers = watched.timers.log();
     let inputs = Inputs {
         now,
         today,
         today_start,
         captures: &captures,
+        todos: &todos,
         upcoming: &upcoming,
         timers: &timers,
     };
-    for reminder in reminder::due(&inputs, rules) {
-        if watched.reminders.get(reminder.id.clone()).is_some() {
-            continue;
-        }
-        match watched.reminders.execute(ReminderAction::Raise { reminder }) {
-            Ok(()) => done.raised += 1,
-            Err(why) => done.refused.push(why.to_string()),
-        }
-    }
-    let before = watched.reminders.list().len();
-    match watched.reminders.execute(ReminderAction::Prune {
-        before: now.plus(Duration(-KEPT.0)),
-    }) {
-        Ok(()) => done.pruned = before.saturating_sub(watched.reminders.list().len()),
-        Err(why) => done.refused.push(why.to_string()),
+    for action in reminder::upkeep(&written, &inputs, rules) {
+        carry_out(watched.reminders, action, &mut done);
     }
     done
 }
 
+/// Do one of the clock's actions, and count what came of it.
+fn carry_out(reminders: &impl Reminders, action: ReminderAction, done: &mut Tick) {
+    let before = matches!(action, ReminderAction::Prune { .. }).then(|| reminders.list().len());
+    if let Err(why) = reminders.execute(action.clone()) {
+        done.refused.push(why.to_string());
+        return;
+    }
+    match action {
+        ReminderAction::Raise { .. } => done.raised += 1,
+        ReminderAction::Withdraw { .. } => done.withdrawn += 1,
+        ReminderAction::Prune { .. } => done.pruned += before.unwrap_or(0).saturating_sub(reminders.list().len()),
+        // A person's, never the clock's.
+        ReminderAction::Dismiss { .. } | ReminderAction::DismissShown { .. } => {}
+    }
+}
+
+/// Resolves once `is_ready` says so, asking every `every`: what a loop waits
+/// for before its first look (Drive's node having answered for every
+/// document), however long that takes.
+pub async fn ready(every: StdDuration, is_ready: impl Fn() -> bool + Send) {
+    while !is_ready() {
+        tokio::time::sleep(every).await;
+    }
+}
+
 /// Run `look` every `every`, for as long as the program runs. The first look
-/// is at once, so a peer that was down catches up the moment it is up.
+/// is at once: [`ready`] comes before it when it has to wait.
 pub async fn every(every: StdDuration, mut look: impl FnMut() + Send) {
     let mut interval = tokio::time::interval(every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

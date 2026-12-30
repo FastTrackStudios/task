@@ -1,13 +1,15 @@
 //! What every [`Todos`] promises. A store runs
 //! `todo_conformance::suite!(<make an empty one>)` in a test (the Loro
 //! document carried by Drive, the fake in memory), so no implementation can
-//! drift from [`TodoList::apply`]: the subtask cascade and the roll-forward of
-//! a repeating to-do included.
+//! drift from [`TodoList::apply`]: the subtask cascade, the roll-forward of
+//! a repeating to-do and the undo of either included.
 
 use futures_util::{FutureExt, StreamExt};
 use people::Person;
 use time::{Date, Instant};
 use todo::{Anchor, Repeat, Todo, TodoAction, TodoError, TodoId, TodoList, Todos};
+
+pub mod random;
 
 fn id(text: &str) -> TodoId {
     TodoId(text.into())
@@ -69,6 +71,21 @@ pub fn it_keeps_what_the_rule_decides<S: Todos>(new: impl Fn() -> S) {
             id: id("weekly"),
             on: day("2026-12-07"),
         },
+        TodoAction::Reopen { id: id("weekly") },
+        TodoAction::Complete {
+            id: id("weekly"),
+            on: day("2026-12-07"),
+        },
+        TodoAction::SetContext {
+            id: id("a"),
+            context: "@home".into(),
+            on: true,
+        },
+        TodoAction::SetContext {
+            id: id("weekly"),
+            context: "home".into(),
+            on: true,
+        },
         TodoAction::Reopen { id: id("a") },
         TodoAction::Delete { id: id("b") },
     ];
@@ -77,6 +94,7 @@ pub fn it_keeps_what_the_rule_decides<S: Todos>(new: impl Fn() -> S) {
         expected = expected.apply(&action).expect("the rule allows it");
         store.execute(action).expect("the store allows what the rule allows");
         assert_eq!(store.list(), expected);
+        assert_eq!(store.list().settled(), expected, "what is read is settled");
     }
     assert_eq!(
         store.get(id("weekly")).and_then(|todo| todo.due),
@@ -89,6 +107,48 @@ pub fn it_keeps_what_the_rule_decides<S: Todos>(new: impl Fn() -> S) {
         "the parent was reopened by its subtask"
     );
     assert_eq!(store.get(id("b")), None);
+    assert_eq!(
+        store.get(id("a")).map(|todo| todo.contexts),
+        store.get(id("weekly")).map(|todo| todo.contexts),
+        "@home and home are one context"
+    );
+}
+
+/// An undo puts back everything the action changed: the subtasks a parent
+/// took with it, and the parent a last subtask completed.
+pub fn undo_puts_a_whole_family_back<S: Todos>(new: impl Fn() -> S) {
+    let store = new();
+    for name in ["parent", "a", "b"] {
+        let parent = (name != "parent").then(|| id("parent"));
+        store.execute(add(Todo { parent, ..todo(name) })).expect("it's added");
+    }
+    store
+        .execute(TodoAction::WaitOn {
+            id: id("a"),
+            person: Person::named("Sam").unwrap(),
+            asked_on: day("2026-12-01"),
+        })
+        .expect("allowed");
+    let before = store.list();
+    let actions = [
+        TodoAction::Complete {
+            id: id("parent"),
+            on: day("2026-12-11"),
+        },
+        TodoAction::Cancel { id: id("parent") },
+        TodoAction::Delete { id: id("parent") },
+        TodoAction::Complete {
+            id: id("b"),
+            on: day("2026-12-11"),
+        },
+    ];
+    for action in actions {
+        let undo = store.list().undo_of(&action).expect("it changes something");
+        store.execute(action.clone()).expect("allowed");
+        assert_ne!(store.list(), before, "{action:?}");
+        store.execute(undo).expect("it can be taken back");
+        assert_eq!(store.list(), before, "{action:?} is as if it was never done");
+    }
 }
 
 /// What the rule refuses is refused with the rule's error, and nothing changes.
@@ -127,6 +187,27 @@ pub fn it_refuses_what_the_rule_refuses<S: Todos>(new: impl Fn() -> S) {
         let expected: TodoError = before.apply(&action).expect_err("the rule refuses it");
         assert_eq!(store.execute(action.clone()), Err(expected), "{action:?}");
         assert_eq!(store.list(), before, "a refused action changes nothing");
+    }
+}
+
+/// Whatever is done in whatever order, the store reads as the rule says and
+/// refuses what the rule refuses.
+pub fn it_keeps_the_rule_whatever_is_done<S: Todos>(new: impl Fn() -> S) {
+    for round in 0..25 {
+        let mut dice = random::Dice(round);
+        let store = new();
+        for step in 0..25 {
+            let before = store.list();
+            let action = random::action(&mut dice, &before, &format!("t{step}"));
+            let expected = before.apply(&action);
+            assert_eq!(
+                store.execute(action.clone()),
+                expected.clone().map(drop),
+                "round {round}: {action:?}"
+            );
+            assert_eq!(store.list(), expected.unwrap_or(before), "round {round}: {action:?}");
+            random::the_rules_hold(&store.list());
+        }
     }
 }
 
@@ -183,6 +264,16 @@ macro_rules! suite {
             #[test]
             fn it_refuses_what_the_rule_refuses() {
                 $crate::it_refuses_what_the_rule_refuses($new);
+            }
+
+            #[test]
+            fn undo_puts_a_whole_family_back() {
+                $crate::undo_puts_a_whole_family_back($new);
+            }
+
+            #[test]
+            fn it_keeps_the_rule_whatever_is_done() {
+                $crate::it_keeps_the_rule_whatever_is_done($new);
             }
 
             #[test]

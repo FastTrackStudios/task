@@ -11,11 +11,12 @@ use std::{
 
 use kit::device::{Device, DeviceStore};
 use serde_json::Value;
-use sign_in::{Attempt, Issuer, Session, authorize_url, parse_callback};
+use sign_in::{Attempt, Issuer, Register, Session, authorize_url, parse_callback};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
 use super::Browser;
+use crate::copies::Unreadable;
 
 /// How long the browser has to come back.
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -43,6 +44,33 @@ pub fn save_session(session: &Session) {
     let Some(dir) = app_dir() else { return };
     let Ok(bytes) = serde_json::to_vec_pretty(session) else { return };
     write_private(&dir.join("session.json"), &bytes);
+}
+
+/// Whether this device ever kept a session.
+pub fn has_session() -> bool {
+    app_dir().is_some_and(|dir| dir.join("session.json").exists())
+}
+
+/// What this device remembers about whose copies it has; `None` before it
+/// kept anything.
+///
+/// # Errors
+///
+/// When it is there and can't be read.
+pub fn load_register() -> Result<Option<Register>, Unreadable> {
+    let Some(dir) = app_dir() else { return Ok(None) };
+    match std::fs::read(dir.join("copies.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| Unreadable),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Unreadable),
+    }
+}
+
+/// Keep it.
+pub fn save_register(register: &Register) {
+    let Some(dir) = app_dir() else { return };
+    let Ok(bytes) = serde_json::to_vec_pretty(register) else { return };
+    write_private(&dir.join("copies.json"), &bytes);
 }
 
 /// Write `bytes` to `path` whole or not at all, readable by this user only.
@@ -176,6 +204,12 @@ pub fn open_url(url: &str) {
             .stderr(std::process::Stdio::null())
             .spawn();
     }
+}
+
+/// The name of the zone the device is in (`Europe/London`), when the system
+/// says one.
+pub fn zone_name() -> Option<String> {
+    task_assembly::computer_zone()
 }
 
 /// The device's offset from UTC at `at` (seconds since the epoch), in seconds.

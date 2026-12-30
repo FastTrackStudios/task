@@ -4,7 +4,10 @@
 //! each test is one thing a person does on the phone. No sockets: the
 //! router is called as a service.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use axum::{
     Router,
@@ -13,10 +16,12 @@ use axum::{
 };
 use caldav::Credentials;
 use caldav_server::{Config, DEVICE, SLUG, Shown, TaskStore, router};
-use event::{Calendar, Event, EventAction, EventError, EventId, Events, Outside, Shown as Laid, Window, app_event};
+use event::{
+    Calendar, Change, Event, EventAction, EventError, EventId, Events, Outside, Recurrence, Scope, Shown as Laid, Window, app_event,
+};
 use event_fake::MemoryEvents;
 use futures_executor::block_on;
-use time::{FixedZones, Instant, When, Zoned};
+use time::{FixedZones, Instant, Offset, Rules, When, Zone, ZoneTable, Zoned};
 use tower::ServiceExt;
 
 macro_rules! ios {
@@ -45,6 +50,31 @@ impl Events for Shared {
     }
     fn changes(&self) -> architect::Subscription<Calendar> {
         self.0.changes()
+    }
+}
+
+/// The events, and how often they were read as a whole.
+struct Counted {
+    events: Shared,
+    reads: Arc<AtomicUsize>,
+}
+
+impl Events for Counted {
+    fn execute(&self, action: EventAction) -> Result<(), EventError> {
+        self.events.execute(action)
+    }
+    fn get(&self, id: EventId) -> Option<Event> {
+        self.events.get(id)
+    }
+    fn calendar(&self) -> Calendar {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.events.calendar()
+    }
+    fn range(&self, window: Window) -> Vec<Laid> {
+        self.events.range(window)
+    }
+    fn changes(&self) -> architect::Subscription<Calendar> {
+        self.events.changes()
     }
 }
 
@@ -149,6 +179,30 @@ impl Phone {
         self.send("PUT", &format!("{CAL}{name}"), &all, &ics.replace('\n', "\r\n"))
     }
 
+    fn get(&self, name: &str) -> Reply {
+        self.send("GET", &format!("{CAL}{name}"), &[], "")
+    }
+
+    /// The device asks for these resources, all in one request.
+    fn fetch(&self, names: &[&str]) -> Reply {
+        let hrefs: Vec<String> = names.iter().map(|name| format!("{CAL}{name}")).collect();
+        let body = ios!("report-multiget.xml").replace("@HREF@", &hrefs.join("</A:href><A:href xmlns:A=\"DAV:\">"));
+        let reply = self.report(&body);
+        assert_eq!(reply.status, 207, "{}", reply.body);
+        reply
+    }
+
+    /// Somebody makes an event in Task.
+    fn add(&self, event: Event) {
+        self.events.execute(EventAction::Add { event }).expect("added");
+    }
+
+    /// What Task shows that winter.
+    fn shown(&self) -> Vec<String> {
+        let winter = Window::new(at("2026-12-01T00:00:00Z"), at("2027-02-01T00:00:00Z"), Zone::utc());
+        self.events.range(winter).into_iter().map(|shown| shown.event.title).collect()
+    }
+
     /// The sync token a first `sync-collection` ends with.
     fn token(&self) -> String {
         let first = self.report(ios!("report-sync-first.xml"));
@@ -185,6 +239,18 @@ fn timed(id: &str, title: &str, start: &str) -> Event {
             start,
         },
     )
+}
+
+/// Where an event that lives on another server is known from.
+fn elsewhere(uid: &str) -> Outside {
+    Outside {
+        integration: "google".into(),
+        calendar: "/caldav/v2/me/events/".into(),
+        href: format!("/caldav/v2/me/events/{uid}.ics"),
+        etag: Some("\"1\"".into()),
+        uid: uid.into(),
+        extra: Vec::new(),
+    }
 }
 
 // ── finding the calendar ────────────────────────────────────────────────
@@ -418,6 +484,102 @@ fn what_cannot_be_kept_is_refused_with_the_reason_a_phone_shows() {
     }
 }
 
+#[test]
+fn an_event_that_moved_here_from_another_account_is_kept_though_the_old_one_is_still_known() {
+    // Removed on the other server, so hidden here, under the same `UID`.
+    let phone = Phone::new();
+    let mut gone = timed(NEW_ID, "Band rehearsal", "2026-12-14T20:00:00Z");
+    gone.outside = Some(elsewhere(NEW_ID));
+    gone.tombstone = Some(Instant(1));
+    phone.add(gone.clone());
+
+    let put = phone.put(NEW_NAME, &[("If-None-Match", "*")], ios!("new-event.ics"));
+    assert_eq!(put.status, 201, "{}", put.body);
+    assert_eq!(phone.shown(), ["Band rehearsal"]);
+    let got = phone.get(NEW_NAME);
+    assert_eq!(got.header("ETag"), put.header("ETag"));
+    assert!(got.body.contains(&format!("\nUID:{NEW_ID}\r\n")), "{}", got.body);
+
+    let edited = phone.put(NEW_NAME, &[("If-Match", put.header("ETag"))], ios!("edited-event.ics"));
+    assert_eq!(edited.status, 204, "{}", edited.body);
+    assert_eq!(phone.shown(), ["Band rehearsal (moved)"], "the same event, not a second one");
+
+    let deleted = phone.send("DELETE", &format!("{CAL}{NEW_NAME}"), &[("If-Match", edited.header("ETag"))], "");
+    assert_eq!(deleted.status, 204, "{}", deleted.body);
+    assert!(phone.shown().is_empty());
+    assert_eq!(
+        phone.events.get(EventId(NEW_ID.into())),
+        Some(gone),
+        "what came from the other account is as it was"
+    );
+}
+
+#[test]
+fn a_mistyped_year_is_kept_and_stops_nothing_else() {
+    for year in ["0001", "9999"] {
+        let phone = Phone::new();
+        phone.add(timed("a", "A", "2026-12-16T19:00:00Z"));
+        let far = ios!("new-event.ics").replace("20261214T", &format!("{year}1214T"));
+        let put = phone.put(NEW_NAME, &[("If-None-Match", "*")], &far);
+        assert_eq!(put.status, 201, "{}", put.body);
+        let got = phone.get(NEW_NAME);
+        assert!(got.body.contains(&format!("{year}1214T150000\r\n")), "{}", got.body);
+        let both = phone.fetch(&[NEW_NAME, "a.ics"]);
+        assert!(
+            both.body.contains("SUMMARY:A") && both.body.contains("SUMMARY:Band rehearsal"),
+            "{}",
+            both.body
+        );
+    }
+}
+
+#[test]
+fn a_meeting_cancelled_on_the_phone_is_no_longer_shown_in_task_and_can_be_on_again() {
+    let phone = Phone::new();
+    let made = phone.put(NEW_NAME, &[("If-None-Match", "*")], ios!("new-event.ics"));
+    let off = ios!("new-event.ics").replace("SEQUENCE:0", "SEQUENCE:1\nSTATUS:CANCELLED");
+    let cancelled = phone.put(NEW_NAME, &[("If-Match", made.header("ETag"))], &off);
+    assert_eq!(cancelled.status, 204, "{}", cancelled.body);
+    assert!(phone.shown().is_empty());
+    let got = phone.get(NEW_NAME);
+    assert!(
+        got.body.contains("STATUS:CANCELLED\r\n"),
+        "the phone still has it, as it left it: {}",
+        got.body
+    );
+
+    let on = phone.put(NEW_NAME, &[("If-Match", cancelled.header("ETag"))], ios!("edited-event.ics"));
+    assert_eq!(on.status, 204, "{}", on.body);
+    assert_eq!(phone.shown(), ["Band rehearsal (moved)"]);
+}
+
+#[test]
+fn invitations_to_two_meetings_of_somebody_elses_series_are_both_kept() {
+    let phone = Phone::new();
+    let put = phone.put("theirs.ics", &[("If-None-Match", "*")], ios!("invitations.ics"));
+    assert_eq!(put.status, 201, "{}", put.body);
+    assert_eq!(phone.shown(), ["Reading group, chapter one", "Reading group, chapter four"]);
+
+    let members = phone.propfind(CAL, "1", ios!("propfind-members.xml"));
+    assert_eq!(
+        members.body.matches("<D:getetag>").count(),
+        1,
+        "one file to the phone: {}",
+        members.body
+    );
+    let got = phone.get("theirs.ics");
+    assert_eq!(got.body.matches("UID:theirs-0001@example.org\r\n").count(), 2, "{}", got.body);
+    assert!(
+        got.body.contains("RECURRENCE-ID:20261214T190000Z\r\n") && got.body.contains("RECURRENCE-ID:20270104T190000Z\r\n"),
+        "{}",
+        got.body
+    );
+
+    let deleted = phone.send("DELETE", &format!("{CAL}theirs.ics"), &[("If-Match", put.header("ETag"))], "");
+    assert_eq!(deleted.status, 204, "{}", deleted.body);
+    assert_eq!(phone.events.calendar(), Calendar::new());
+}
+
 // ── what is made in Task ────────────────────────────────────────────────
 
 #[test]
@@ -563,6 +725,129 @@ fn a_calendar_query_for_a_stretch_of_time_finds_what_is_in_it() {
     assert!(!none.body.contains(".ics"), "{}", none.body);
 }
 
+#[test]
+fn a_series_task_cannot_lay_out_stays_on_the_phone_after_its_first_meeting() {
+    let phone = Phone::new();
+    let odd = ios!("series-without-the-late-one.ics").replace("FREQ=WEEKLY;COUNT=6", "FREQ=HOURLY;INTERVAL=36");
+    assert_eq!(phone.put("SERIES-1.ics", &[("If-None-Match", "*")], &odd).status, 201);
+    let february = ios!("report-query.xml")
+        .replace("@START@", "20270201T000000Z")
+        .replace("@END@", "20270301T000000Z");
+    let found = phone.report(&february);
+    assert!(found.body.contains("SERIES-1.ics"), "{}", found.body);
+}
+
+#[test]
+fn one_meeting_changed_in_task_keeps_the_alarm_its_series_has_on_the_phone() {
+    let phone = Phone::new();
+    let made = phone.put("SERIES-2.ics", &[("If-None-Match", "*")], ios!("series-with-alarm.ics"));
+    assert_eq!(made.status, 201, "{}", made.body);
+    phone
+        .events
+        .execute(EventAction::Edit {
+            id: EventId("SERIES-2".into()),
+            scope: Scope::This,
+            occurrence: Some("2026-12-21".parse().expect("a date")),
+            change: Change {
+                title: Some("Choir (room 4)".into()),
+                ..Change::default()
+            },
+            new_id: None,
+        })
+        .expect("edited");
+
+    let got = phone.get("SERIES-2.ics");
+    let changed = got
+        .body
+        .split("BEGIN:VEVENT")
+        .find(|event| event.contains("RECURRENCE-ID:20261221T180000Z"));
+    let changed = changed.unwrap_or_else(|| panic!("the changed meeting is in {}", got.body));
+    assert!(
+        changed.contains("SUMMARY:Choir (room 4)") && changed.contains("TRIGGER:-PT30M"),
+        "{changed}"
+    );
+
+    // The phone saves the series as it was given it.
+    let saved = phone.put("SERIES-2.ics", &[("If-Match", got.header("ETag"))], &got.body.replace("\r\n", "\n"));
+    assert_eq!(saved.status, 204, "{}", saved.body);
+    let calendar = phone.events.calendar();
+    assert_eq!((calendar.len(), calendar.overrides_of(&EventId("SERIES-2".into())).len()), (2, 1));
+}
+
+#[test]
+fn a_title_with_a_character_no_answer_can_hold_does_not_spoil_the_others() {
+    let phone = Phone::new();
+    phone.add(timed("setlist", "Set\u{b}list", "2026-12-16T19:00:00Z"));
+    phone.add(timed("lunch", "Lunch", "2026-12-17T12:00:00Z"));
+    let answer = phone.fetch(&["setlist.ics", "lunch.ics"]);
+    assert!(
+        answer.body.contains("SUMMARY:Setlist") && answer.body.contains("SUMMARY:Lunch"),
+        "{}",
+        answer.body
+    );
+    let odd = answer.body.chars().find(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
+    assert_eq!(odd, None, "a phone refuses the whole answer for one of these");
+}
+
+#[test]
+fn asking_for_many_events_at_once_reads_the_calendar_once() {
+    let events = Shared(Arc::new(MemoryEvents::new()));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = Counted {
+        events: events.clone(),
+        reads: reads.clone(),
+    };
+    let phone = Phone {
+        app: router(Arc::new(TaskStore::new(counted, FixedZones, clock)), check, Config::default()),
+        events,
+    };
+    let names: Vec<String> = (0..50).map(|n| format!("e{n}.ics")).collect();
+    for name in &names {
+        phone.add(timed(name.trim_end_matches(".ics"), "Lunch", "2026-12-17T12:00:00Z"));
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let answer = phone.fetch(&names);
+    assert_eq!(answer.body.matches("SUMMARY:Lunch").count(), 50);
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_weekly_event_made_in_the_app_is_in_the_owners_zone_on_the_phone() {
+    // The app says `local` when it doesn't know what the device's zone is called.
+    let standard = Offset::hours_minutes(-5, 0);
+    let daylight = Offset::hours_minutes(-4, 0);
+    let zones = ZoneTable::new().with(
+        "America/New_York",
+        Rules {
+            initial: standard,
+            changes: vec![
+                (at("2026-03-08T07:00:00Z"), daylight),
+                (at("2026-11-01T06:00:00Z"), standard),
+                (at("2027-03-14T07:00:00Z"), daylight),
+                (at("2027-11-07T06:00:00Z"), standard),
+            ],
+        },
+    );
+    let events = Shared(Arc::new(MemoryEvents::new()));
+    let store = TaskStore::new(events.clone(), zones, clock).floating(Zone::new("America/New_York"));
+    let phone = Phone {
+        app: router(Arc::new(store), check, Config::default()),
+        events,
+    };
+    let start = Zoned::new(at("2026-12-14T14:00:00Z"), Zone::new("local"), standard);
+    let end = start.plus(time::Duration::hours(1));
+    let mut class = Event::new("class", "Class", When::Timed { start, end });
+    class.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+    phone.add(class);
+
+    let got = phone.get("class.ics");
+    assert!(
+        got.body.contains("DTSTART;TZID=America/New_York:20261214T090000\r\n") && got.body.contains("TZID:America/New_York\r\n"),
+        "nine in the morning in July too: {}",
+        got.body
+    );
+}
+
 // ── what is not the phone's to change ───────────────────────────────────
 
 #[test]
@@ -593,14 +878,7 @@ fn an_apps_events_are_shown_and_cannot_be_changed_from_the_phone() {
 fn events_that_came_from_another_calendar_are_not_sent_back_to_it_through_the_phone() {
     let phone = Phone::new();
     let mut imported = timed("u-google", "From Google", "2026-12-16T19:00:00Z");
-    imported.outside = Some(Outside {
-        integration: "google".into(),
-        calendar: "/caldav/v2/me/events/".into(),
-        href: "/caldav/v2/me/events/u-google.ics".into(),
-        etag: Some("\"1\"".into()),
-        uid: "u-google".into(),
-        extra: Vec::new(),
-    });
+    imported.outside = Some(elsewhere("u-google"));
     phone.events.execute(EventAction::Add { event: imported }).expect("added");
     let mut gone = timed("u-gone", "Removed there", "2026-12-16T19:00:00Z");
     gone.tombstone = Some(Instant(1));
@@ -613,6 +891,33 @@ fn events_that_came_from_another_calendar_are_not_sent_back_to_it_through_the_ph
     );
     assert_eq!(phone.send("GET", &format!("{CAL}u-google.ics"), &[], "").status, 404);
     assert_eq!(SLUG, "task");
+}
+
+#[test]
+fn an_event_brought_over_from_an_older_app_is_on_the_phone_and_remembers_where_it_is_from() {
+    let phone = Phone::new();
+    let mut service = timed("service", "Sunday service", "2026-12-20T15:00:00Z");
+    let from = Outside {
+        integration: "planning".into(),
+        calendar: String::new(),
+        href: String::new(),
+        etag: None,
+        uid: "plan-77".into(),
+        extra: Vec::new(),
+    };
+    service.outside = Some(from.clone());
+    phone.add(service);
+    let got = phone.get("service.ics");
+    assert_eq!(got.status, 200, "{}", got.body);
+
+    let edit = ios!("new-event.ics").replace(NEW_ID, "plan-77");
+    let put = phone.put("service.ics", &[("If-Match", got.header("ETag"))], &edit);
+    assert_eq!(put.status, 204, "{}", put.body);
+    let kept = phone.events.get(EventId("service".into())).expect("the same event");
+    assert_eq!(kept.title, "Band rehearsal");
+    let outside = kept.outside.expect("it is still known where it came from");
+    assert!(outside.is_same_event(&from), "{outside:?}");
+    assert!(outside.extra.iter().any(|(name, _)| name == "BEGIN:VALARM"), "{:?}", outside.extra);
 }
 
 #[test]

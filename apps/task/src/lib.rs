@@ -16,13 +16,14 @@ use kit::KitProvider;
 
 pub mod account;
 pub mod clock;
+pub mod copies;
 pub mod items;
 pub mod platform;
 pub mod routes;
 pub mod state;
 
 use routes::Route;
-use state::{Connected, Controller};
+use state::Controller;
 
 /// The Tailwind sheet, compiled from the kit's input (`just css`). Inlined,
 /// so it is there under `cargo run`, `dx` and a page alike (an `asset!` is
@@ -32,13 +33,10 @@ const TAILWIND: &str = include_str!("../assets/tailwind.css");
 /// The app, from the session this device kept.
 #[component]
 pub fn Root() -> Element {
-    let controller = use_hook(|| {
-        let session = platform::load_session();
-        let connected = Connected::open(&session, 0);
-        Controller::new(session, connected)
-    });
+    let controller = use_hook(Controller::start);
     use_context_provider(|| controller);
     use_future(move || controller.keep_fresh());
+    use_future(move || controller.look_after_copies());
     let environment = use_hook(clock::environment);
     let device = use_hook(platform::device);
     rsx! {

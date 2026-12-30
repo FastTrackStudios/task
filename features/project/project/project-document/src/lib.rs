@@ -12,6 +12,7 @@
 //!   removed                     true once the project is deleted
 //! work                          written by Task
 //!   state, start, target        values
+//!   planned                     true beside `state: on_hold`: a planned project
 //! files                         written by Drive
 //!   parts                       a map of part id → a map of its fields
 //!   shared_with                 a set of org slugs
@@ -22,6 +23,12 @@
 //! other's data, and a section nobody has written reads as its default: a
 //! project Drive made (core and files) is one Task, installed later, finds
 //! with a `work` of `active` and no dates, and Task adds the work.
+//!
+//! **Read by older apps.** An app that has no word for a state reads none of
+//! the project, so a state newer than the first five is never written as
+//! `state`: a planned project is `on_hold` with `planned` beside it, which an
+//! older Task or Drive shows as on hold. A word this version doesn't know is
+//! read as active, for the same reason.
 //!
 //! Why one document per project and not one for all of them: a project is
 //! shared with other orgs one by one (Drive lends exactly the documents of the
@@ -48,7 +55,7 @@ use std::{
 use architect::Subscription;
 use futures_util::StreamExt;
 use loro::{LoroDoc, LoroMap, LoroValue};
-use project::{App, Portfolio, Project, ProjectAction, ProjectError, ProjectId, Projects};
+use project::{App, Portfolio, Project, ProjectAction, ProjectError, ProjectId, Projects, State};
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio_stream::wrappers::WatchStream;
@@ -107,14 +114,45 @@ pub trait ProjectSource: Send + Sync + 'static {
 // ── one project's document ──────────────────────────────────────────────
 
 /// The project in `doc`, if there is one: its core is written and it isn't
-/// removed. A section nobody wrote reads as its default.
+/// removed. A section nobody wrote reads as its default, and dates two
+/// devices moved past each other as [`project::Work::settled`] says.
 pub fn read(doc: &LoroDoc) -> Option<Project> {
-    let Sections { mut core, work, files } = current(doc);
+    let Sections { mut core, mut work, files } = current(doc);
     if core.get("removed") == Some(&Value::Bool(true)) || !core.contains_key("id") {
         return None;
     }
     core.remove("removed");
-    serde_json::from_value(json!({ "core": core, "work": work, "files": files })).ok()
+    state_from_kept(&mut work);
+    let mut project: Project = serde_json::from_value(json!({ "core": core, "work": work, "files": files })).ok()?;
+    project.work = project.work.settled();
+    Some(project)
+}
+
+/// The key beside `state` that tells a planned project from one on hold.
+const PLANNED: &str = "planned";
+
+/// The state as an older app can read it: planned is on hold, with
+/// [`PLANNED`] beside it.
+fn state_to_keep(work: &mut Map<String, Value>) {
+    let planned = work.get("state").and_then(Value::as_str) == Some(State::Planned.as_str());
+    if planned {
+        work.insert("state".into(), State::OnHold.as_str().into());
+    }
+    work.insert(PLANNED.into(), planned.into());
+}
+
+/// The state [`state_to_keep`] wrote. An older app that has since moved the
+/// project on wrote `state` alone, so `planned` counts only beside `on_hold`.
+/// A word this version doesn't know (a newer app's) is left out, so the
+/// project reads as active and is not lost.
+fn state_from_kept(work: &mut Map<String, Value>) {
+    let planned = work.remove(PLANNED) == Some(Value::Bool(true));
+    let Some(kept) = work.get("state").cloned() else { return };
+    if planned && kept.as_str() == Some(State::OnHold.as_str()) {
+        work.insert("state".into(), State::Planned.as_str().into());
+    } else if serde_json::from_value::<State>(kept).is_err() {
+        work.remove("state");
+    }
 }
 
 /// The three sections as the document holds them now, as the JSON a
@@ -164,7 +202,7 @@ pub fn write(doc: &LoroDoc, before: Option<&Project>, after: Option<&Project>) {
     };
     let now = sections(after);
     let was = match before {
-        Some(before) => sections(before),
+        Some(before) => as_held(sections(before), &now, doc),
         None => {
             // A project made here: against what the document holds (a
             // project deleted and made again leaves its old fields), and a
@@ -196,6 +234,26 @@ pub fn write(doc: &LoroDoc, before: Option<&Project>, after: Option<&Project>) {
     write_fields(&doc.get_map("files"), &was.files, &now.files, &["shared_with"], &["parts"]);
 }
 
+/// `was`, with the dates or the state taken from the document wherever `now`
+/// changes one of them. What is read is not always what is held: a start put
+/// on the day it is due ([`project::Work::settled`]), or a `planned` left
+/// beside another state. Fields read together are written together.
+fn as_held(mut was: Sections, now: &Sections, doc: &LoroDoc) -> Sections {
+    let held = current(doc).work;
+    for keys in [["start", "target"], ["state", PLANNED]] {
+        if keys.iter().all(|key| was.work.get(*key) == now.work.get(*key)) {
+            continue;
+        }
+        for key in keys {
+            if let Some(value) = held.get(key) {
+                was.work.insert(key.into(), value.clone());
+            }
+        }
+    }
+    was
+}
+
+/// The three sections, as the document keeps them.
 struct Sections {
     core: Map<String, Value>,
     work: Map<String, Value>,
@@ -210,11 +268,13 @@ fn sections(project: &Project) -> Sections {
         Some(Value::Object(fields)) => fields,
         _ => Map::new(),
     };
-    Sections {
+    let mut kept = Sections {
         core: take("core"),
         work: take("work"),
         files: take("files"),
-    }
+    };
+    state_to_keep(&mut kept.work);
+    kept
 }
 
 /// Bring `map` from what `was` held to what `now` holds. `sets` are fields

@@ -41,6 +41,40 @@ fn working_on(todo: &Todo) -> TimerLog {
         .unwrap()
 }
 
+/// `now` on its own day, in UTC.
+fn clock(now: &str) -> Clock<'static, FixedZones> {
+    let now = at(now);
+    Clock {
+        today: now.utc().expect("a time").date,
+        now,
+        zone: Zone::utc(),
+        zones: &FixedZones,
+    }
+}
+
+fn waits(todo: Todo, asked_on: &str) -> Todo {
+    Todo {
+        status: Status::Waiting,
+        waiting: Some(Waiting {
+            person: Person::named("Sam").unwrap(),
+            asked_on: day(asked_on),
+        }),
+        ..todo
+    }
+}
+
+/// Time on `todo` from `start` to `end`.
+fn worked_on(log: TimerLog, todo: &Todo, start: &str, end: &str) -> TimerLog {
+    log.apply(&TimerAction::Log {
+        id: EntryId(start.into()),
+        start: at(start),
+        end: at(end),
+        description: String::new(),
+        on: For::Todo(todo.id.0.clone()),
+    })
+    .unwrap()
+}
+
 fn titles<'a>(todos: &[&'a Todo]) -> Vec<&'a str> {
     todos.iter().map(|todo| todo.title.as_str()).collect()
 }
@@ -159,6 +193,59 @@ fn the_oldest_date_leads_and_undated_work_follows() {
     let mut bucket: Vec<&Todo> = items.iter().collect();
     sort_bucket(&mut bucket, &working_on(&working));
     assert_eq!(titles(&bucket), ["overdue", "due today", "working", "undated"]);
+}
+
+#[test]
+fn the_to_do_page_and_today_show_the_same_list_in_the_same_order() {
+    let comping = todo("Comping", None);
+    let todos = list([
+        todo("Way late", Some("2026-10-01")),
+        todo("Due today", Some(TODAY)),
+        comping.clone(),
+        waits(todo("Ask about the stems", Some("2026-10-19")), "2026-10-15"),
+        waits(todo("Ask for the chart", None), "2026-10-02"),
+    ]);
+    let timers = working_on(&comping);
+    let page = sections(&todos, &timers, day(TODAY), &[]);
+    assert_eq!(titles(&page.today), ["Comping", "Way late", "Due today"]);
+    assert_eq!(page.today, queue(&todos, &timers, day(TODAY)));
+    assert_eq!(
+        titles(&page.waiting),
+        ["Ask for the chart", "Ask about the stems"],
+        "the longest wait first"
+    );
+    let on_today: Vec<&Todo> = waiting(&todos, day(TODAY)).into_iter().map(|(todo, _)| todo).collect();
+    assert_eq!(page.waiting, on_today);
+    assert!(page.anytime.is_empty() && page.upcoming.is_empty(), "nothing is in two places");
+}
+
+#[test]
+fn a_filtered_list_keeps_the_queues_order() {
+    let running = Todo {
+        project: Some(ProjectId("mix".into())),
+        ..todo("Running", None)
+    };
+    let same_project = Todo {
+        project: Some(ProjectId("mix".into())),
+        ..todo("Same project", Some(TODAY))
+    };
+    let older = todo("Older elsewhere", Some("2026-10-01"));
+    let todos = list([running.clone(), same_project.clone(), older.clone()]);
+    // The one being timed is filtered away; its project still leads.
+    let mut kept = [&older, &same_project];
+    sort_queue(&mut kept, &todos, &working_on(&running));
+    assert_eq!(titles(&kept), ["Same project", "Older elsewhere"]);
+}
+
+#[test]
+fn a_project_not_heard_of_yet_has_no_raw_id_for_a_heading() {
+    let filed = Todo {
+        project: Some(ProjectId("0f3a-77".into())),
+        ..todo("Comp vocals", None)
+    };
+    let todos = list([filed]);
+    let sections = sections(&todos, &TimerLog::new(), day(TODAY), &[]);
+    assert_eq!(sections.anytime[0].0.as_deref(), Some("Unnamed project"));
 }
 
 #[test]
@@ -422,8 +509,7 @@ fn placed_todo_appears_in_calendar_range() {
 
 #[test]
 fn the_slot_walks_its_order_and_skips_what_was_set_aside() {
-    let today = day("2026-10-12");
-    let now = at("2026-10-12T10:00:00Z");
+    let now = clock("2026-10-12T10:00:00Z");
     let planned = placed("Comp lead vocals", "2026-10-12T09:30:00Z", 120);
     let moving = todo("Bounce stems", None);
     let older = todo("Mix revisions", Some("2026-09-24"));
@@ -431,18 +517,10 @@ fn the_slot_walks_its_order_and_skips_what_was_set_aside() {
     let due = todo("Send stems", Some("2026-10-12"));
     let todos = list([planned, moving.clone(), older, late, due]);
     // Time was tracked on "Bounce stems" earlier, and no clock runs now.
-    let timers = TimerLog::new()
-        .apply(&TimerAction::Log {
-            id: EntryId("old".into()),
-            start: at("2026-10-11T08:00:00Z"),
-            end: at("2026-10-11T09:00:00Z"),
-            description: String::new(),
-            on: For::Todo(moving.id.0.clone()),
-        })
-        .unwrap();
+    let timers = worked_on(TimerLog::new(), &moving, "2026-10-11T08:00:00Z", "2026-10-11T09:00:00Z");
     let mut declined: Vec<String> = Vec::new();
     let next = |declined: &mut Vec<String>| {
-        let suggestion = suggest(&todos, &timers, 3, today, now, declined);
+        let suggestion = suggest(&todos, &timers, 3, &now, declined);
         if let Some(suggestion) = &suggestion {
             declined.push(suggestion.key());
         }
@@ -470,8 +548,60 @@ fn what_is_already_running_is_not_suggested_again() {
     let planned = placed("Comp lead vocals", "2026-10-12T09:30:00Z", 120);
     let todos = list([planned.clone()]);
     let timers = working_on(&planned);
+    assert_eq!(suggest(&todos, &timers, 0, &clock("2026-10-12T10:00:00Z"), &[]), None);
+    let late = todo("Mix", Some("2026-10-11"));
     assert_eq!(
-        suggest(&todos, &timers, 0, day("2026-10-12"), at("2026-10-12T10:00:00Z"), &[]),
+        suggest(&list([late.clone()]), &working_on(&late), 0, &clock("2026-10-12T10:00:00Z"), &[]),
+        None,
+        "nor as an overdue one"
+    );
+}
+
+#[test]
+fn last_weeks_round_of_a_repeating_to_do_is_not_in_progress() {
+    let weekly = Todo {
+        repeat: Some(todo::Repeat::new("FREQ=WEEKLY", todo::Anchor::Scheduled).unwrap()),
+        completed_on: Some(day("2026-10-05")),
+        ..todo("Water the plants", Some("2026-10-19"))
+    };
+    let late = todo("Send invoice", Some("2026-10-10"));
+    let todos = list([weekly.clone(), late]);
+    let now = clock("2026-10-12T10:00:00Z");
+    let last_week = worked_on(TimerLog::new(), &weekly, "2026-10-05T08:00:00Z", "2026-10-05T09:00:00Z");
+    assert_eq!(suggest(&todos, &last_week, 0, &now, &[]).unwrap().key(), "overdue:send-invoice");
+    let this_week = worked_on(last_week, &weekly, "2026-10-11T08:00:00Z", "2026-10-11T08:10:00Z");
+    assert_eq!(
+        suggest(&todos, &this_week, 0, &now, &[]).unwrap().key(),
+        "continue:water-the-plants"
+    );
+}
+
+#[test]
+fn work_in_hand_is_the_last_worked_on_and_offered_once() {
+    let first = todo("Arrange", None);
+    let last = todo("Bounce", Some("2026-10-01"));
+    let todos = list([first.clone(), last.clone()]);
+    let log = worked_on(TimerLog::new(), &first, "2026-10-10T08:00:00Z", "2026-10-10T09:00:00Z");
+    let log = worked_on(log, &last, "2026-10-11T08:00:00Z", "2026-10-11T09:00:00Z");
+    let keys: Vec<String> = candidates(&todos, &log, 0, &clock("2026-10-12T10:00:00Z"))
+        .iter()
+        .map(Suggestion::key)
+        .collect();
+    assert_eq!(
+        keys,
+        ["continue:bounce", "continue:arrange"],
+        "Bounce is not offered again as overdue"
+    );
+}
+
+#[test]
+fn a_day_it_was_only_planned_for_makes_nothing_overdue() {
+    let soft = Todo {
+        scheduled: Some(day("2026-10-01")),
+        ..todo("Sort the cables", None)
+    };
+    assert_eq!(
+        suggest(&list([soft]), &TimerLog::new(), 0, &clock("2026-10-12T10:00:00Z"), &[]),
         None
     );
 }
@@ -479,13 +609,13 @@ fn what_is_already_running_is_not_suggested_again() {
 #[test]
 fn declined_keys_hide_for_the_day() {
     let todos = list([todo("Send stems", Some("2026-10-12"))]);
-    let now = at("2026-10-12T10:00:00Z");
-    let first = suggest(&todos, &TimerLog::new(), 0, day("2026-10-12"), now, &[]).unwrap();
+    let now = clock("2026-10-12T10:00:00Z");
+    let first = suggest(&todos, &TimerLog::new(), 0, &now, &[]).unwrap();
     assert_eq!(first.key(), "today:send-stems");
-    assert_eq!(suggest(&todos, &TimerLog::new(), 0, day("2026-10-12"), now, &[first.key()]), None);
+    assert_eq!(suggest(&todos, &TimerLog::new(), 0, &now, &[first.key()]), None);
     // A different suggestion is not hidden by it.
     assert_eq!(
-        suggest(&todos, &TimerLog::new(), 2, day("2026-10-12"), now, &[first.key()]).map(|s| s.key()),
+        suggest(&todos, &TimerLog::new(), 2, &now, &[first.key()]).map(|s| s.key()),
         Some("process".to_string())
     );
 }

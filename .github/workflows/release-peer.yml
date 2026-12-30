@@ -53,6 +53,11 @@ jobs:
         env:
           TOKEN: ${{ steps.season.outputs.token }}
         run: |
+          # Git settings of this job's own: the runner's home stays from job to
+          # job, and git takes the first token it finds there, long expired.
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/season-gitconfig"
+          rm -f "$GIT_CONFIG_GLOBAL"
+          echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"
           git config --global url."https://x-access-token:${TOKEN}@github.com/Codys-Wright/".insteadOf "https://github.com/Codys-Wright/"
           echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"
 

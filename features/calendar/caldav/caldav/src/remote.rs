@@ -85,6 +85,11 @@ pub struct Outgoing {
 pub struct Stored {
     pub href: String,
     pub etag: String,
+    /// What the server keeps there now, when it didn't say that it kept what
+    /// it was sent (it answers with no ETag then): read back from it, to be
+    /// taken in like any other change of the server's.
+    #[serde(default)]
+    pub kept: Option<Resource>,
 }
 
 /// Why a server wouldn't do something.

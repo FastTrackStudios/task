@@ -14,8 +14,9 @@
 //! - [`sync`]: a round of syncing every outside calendar account, and the
 //!   loop that runs one on a schedule. One peer talks to each account.
 //! - [`clock`]: the reminder clock. Each tick it writes what came due into the
-//!   documents (a "later" capture's day, an event about to start, a timer left
-//!   running), and nothing outside Task is told.
+//!   documents (a "later" capture's day, an event or a placed to-do about to
+//!   start, a timer left running) and takes back what is no longer so, and
+//!   nothing outside Task is told.
 //! - [`admin`]: what `task-peer caldav …` and `task-peer app-password …` do: keep
 //!   an account's record in the synced document and its credential in the
 //!   secrets file, make a device's app password and show it once.

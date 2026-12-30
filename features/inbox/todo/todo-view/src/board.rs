@@ -456,12 +456,6 @@ pub fn apply_key(key: Key, todo: &Todo, moving: bool, today: Date) -> Keyed {
     }
 }
 
-/// Take back a complete, a won't-do or a delete: put the whole row back as
-/// it was.
-pub fn undo_for(before: &Todo) -> TodoAction {
-    TodoAction::Replace { todo: before.clone() }
-}
-
 /// What a finished action says in its toast, or nothing for one that is not
 /// worth a toast (and has no Undo).
 pub fn toast_for(action: &TodoAction, before: &Todo) -> Option<String> {
@@ -779,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_puts_the_whole_row_back() {
+    fn what_is_done_with_a_tap_says_so() {
         let mut before = todo("t", "Mix");
         before.priority = Priority::High;
         let action = TodoAction::Complete {
@@ -787,7 +781,6 @@ mod tests {
             on: day(TODAY),
         };
         assert_eq!(toast_for(&action, &before).as_deref(), Some("Completed: Mix"));
-        assert_eq!(undo_for(&before), TodoAction::Replace { todo: before.clone() });
         assert_eq!(
             toast_for(&TodoAction::Delete { id: before.id.clone() }, &before).as_deref(),
             Some("Deleted: Mix")
@@ -825,6 +818,8 @@ mod tests {
             end: None,
             description: String::new(),
             on: For::Todo("a".into()),
+            clocked: None,
+            project: None,
         }]);
         let all = [&working, &waiting, &idle];
         let board = columns(&all, &log);

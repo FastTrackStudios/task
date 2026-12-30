@@ -111,7 +111,7 @@ architect-luau = { git = "https://github.com/FastTrackStudios/architect", rev = 
 layout = { git = "https://github.com/FastTrackStudios/architect", rev = "8067eba49a3e4dc19a385dcee6a5871ebe470126" }
 # Documents: Task's data is Loro documents synced through Drive.
 loro = "=1.18.0"
-drive-client = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+drive-client = { git = "https://github.com/FastTrackStudios/drive", rev = "1924fd89d0353d31432554641dfb83d68dfa2f64" }
 # What Season has scheduled, read from its household document (read-only, no
 # UI). `season-items` is the one crate that names it.
 season-schedule = { git = "https://github.com/Codys-Wright/season", rev = "ba9394b9ad69178b62d5c4a69496aa1c97ff33a6" }
@@ -123,7 +123,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 futures-executor = { version = "0.3", default-features = false, features = ["std"] }
 # Drive's wire messages: the fake node in `drive-documents` speaks them. Same
 # rev as `drive-client`, so one copy.
-drive-proto = { git = "https://github.com/FastTrackStudios/drive", rev = "cdce163445a7afea6206325a691fc44a2f5acae1" }
+drive-proto = { git = "https://github.com/FastTrackStudios/drive", rev = "1924fd89d0353d31432554641dfb83d68dfa2f64" }
 # The screens: Dioxus at the revision old Task and Studio's rewrite both build
 # on (the git 0.8 line), with Studio's lucide icons pin.
 dioxus = { git = "https://github.com/DioxusLabs/dioxus", rev = "430cfb563f1b70602ef387f0c80f171d84527b41", default-features = false, features = ["lib"] }

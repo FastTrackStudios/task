@@ -91,6 +91,13 @@ pub enum Reason {
     TodoSkipped,
     #[error("the same time as timer session {session}, which is imported")]
     DuplicateOfSession { session: String },
+    #[error("all of it is time {by} has too, which is imported: every minute is counted once")]
+    AlreadyCounted { by: String },
+    #[error(
+        "a clock left running for {hours} hours from {from}: nobody works that long, so it is not counted \
+         (put the real end in the copy and import again, or log the time by hand)"
+    )]
+    LeftRunning { from: String, hours: i64 },
     #[error("the new store refused it: {0}")]
     Refused(String),
 }
@@ -128,6 +135,10 @@ pub enum Note {
     WaitingDateGuessed(String),
     #[error("its parent {0} was not imported: now a to-do of its own")]
     ParentMissing(String),
+    #[error("its parent \"{0}\" is not an id: now a to-do of its own")]
+    ParentUnreadable(String),
+    #[error("its parent {0} is already finished in the new Task: now a to-do of its own")]
+    ParentFinished(String),
     #[error("it would be its own ancestor: now a to-do of its own")]
     ParentCycle,
     #[error("its project {0} was not imported: no project")]
@@ -136,6 +147,8 @@ pub enum Note {
     ProjectFromLink(String),
     #[error("the project link {0} names no project: no project")]
     ProjectLinkUnresolved(String),
+    #[error("it also links to project {0}: a to-do is in one project, so that link is left out")]
+    ProjectLinkUnused(String),
     #[error("status \"{0}\" is not one Task knows: open")]
     UnknownStatus(String),
     #[error("priority \"{0}\" is not one Task knows: normal")]
@@ -182,6 +195,12 @@ pub enum Note {
     OutsideIdentityPartial,
     #[error("it is for to-do {todo}, which is not imported: for the project, or nothing")]
     TimeTodoMissing { todo: String },
+    #[error("it was logged to project {0}, and its to-do is not in that project: the time counts where the to-do is")]
+    TimeProjectDropped(String),
+    #[error("it was still running when {0} started: it ends there, as the new timer ends one when the next starts")]
+    EndedByNext(String),
+    #[error("some of it is time {0} has too: that part is cut out, so every minute is counted once")]
+    SharedTimeCutOut(String),
 }
 
 /// A change or guess, on the record it was made to.
@@ -236,6 +255,11 @@ pub struct Report {
     pub unread_pages: Vec<(String, String)>,
     /// Parts of the folder that weren't there.
     pub missing: Vec<Missing>,
+    /// The Drive node hadn't said what is already there, so records counted
+    /// as imported may be there already. Only ever on a dry run: a real one
+    /// stops instead.
+    #[serde(default)]
+    pub unsure: bool,
 }
 
 impl Report {
@@ -316,6 +340,7 @@ impl Report {
             && self.losses.is_empty()
             && self.caveats.is_empty()
             && self.missing.is_empty()
+            && !self.unsure
             && self.is_accounted()
     }
 }
@@ -324,6 +349,13 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mode = if self.dry_run { "dry run, nothing written" } else { "written" };
         writeln!(f, "old Task import ({mode}; times read in {})", self.zone)?;
+        if self.unsure {
+            writeln!(
+                f,
+                "  The Drive node did not answer: this compares with what this device has, and what other devices have \
+                 may be counted as new. A real import waits until the node answers."
+            )?;
+        }
         for kind in Kind::ALL {
             let counts = self.of(kind);
             writeln!(

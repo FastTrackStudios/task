@@ -2,13 +2,16 @@
 //! meeting by meeting, one meeting moved. Drive's `calendar(from, to)`,
 //! extended to timed events and zones.
 
-use alloc::{collections::BTreeSet, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use time::{Date, DateTime, Instant, Interval, When, Zone, Zoned, Zones};
+use time::{Date, DateTime, Instant, Interval, Offset, When, Zone, Zoned, Zones};
 
-use crate::{Calendar, Event, EventId};
+use crate::{Calendar, Event, EventId, Outside};
 
 /// What to show: the stretch of time (start in, end out), the zone the
 /// person looks at it in (what an all-day event's days mean), and whether
@@ -63,7 +66,7 @@ pub struct Shown {
 pub(crate) fn occurrence_start(series: &Event, date: Date, zones: &impl Zones) -> Option<Zoned> {
     match &series.when {
         When::AllDay { .. } => None,
-        When::Timed { start, .. } => Some(start_on(start, date, zones)),
+        When::Timed { start, .. } => Some(named_on(start, date, zones)),
     }
 }
 
@@ -76,10 +79,32 @@ fn start_on(start: &Zoned, date: Date, zones: &impl Zones) -> Zoned {
         })
 }
 
-/// The series' `when` as it falls on `date`: the same time on the wall, the
-/// same length.
-pub(crate) fn when_on(series: &Event, date: Date, zones: &impl Zones) -> When {
-    match &series.when {
+/// [`start_on`], still saying the time of day `start` says when the clocks
+/// jump over it on `date`: the same instant, at the offset from before the
+/// jump. A series lays its other meetings out by what its own start says,
+/// and other calendars know the meeting of that night by it too.
+fn named_on(start: &Zoned, date: Date, zones: &impl Zones) -> Zoned {
+    let mut on = start_on(start, date, zones);
+    let wall = DateTime::new(date, start.local().time).wall_seconds();
+    on.offset = i32::try_from(wall - on.instant.0).map_or(on.offset, Offset);
+    on
+}
+
+/// `when` for a series that has its first meeting on `date`: [`placed_on`],
+/// with a start that keeps saying the series' time of day.
+pub(crate) fn series_on(when: &When, date: Date, zones: &impl Zones) -> When {
+    match (when, placed_on(when, date, zones)) {
+        (When::Timed { start, .. }, When::Timed { end, .. }) => When::Timed {
+            start: named_on(start, date, zones),
+            end,
+        },
+        (_, placed) => placed,
+    }
+}
+
+/// `when` as it falls on `date`: the same time on the wall, the same length.
+pub(crate) fn placed_on(when: &When, date: Date, zones: &impl Zones) -> When {
+    match when {
         When::AllDay { days, .. } => When::AllDay { first: date, days: *days },
         When::Timed { start, end } => {
             let new_start = start_on(start, date, zones);
@@ -96,12 +121,12 @@ pub(crate) fn when_on(series: &Event, date: Date, zones: &impl Zones) -> When {
     }
 }
 
-/// A meeting of `series` as an event: its fields, the `when` of that date,
-/// no repeat, replacing that date.
+/// A meeting of `series` as an event to show: its fields, the `when` of that
+/// date, no repeat, replacing that date.
 pub(crate) fn meeting(series: &Event, date: Date, zones: &impl Zones) -> Event {
     Event {
         id: EventId::occurrence(&series.id, date),
-        when: when_on(series, date, zones),
+        when: placed_on(&series.when, date, zones),
         recurrence: None,
         except: BTreeSet::new(),
         of: Some(crate::Replaces {
@@ -112,6 +137,16 @@ pub(crate) fn meeting(series: &Event, date: Date, zones: &impl Zones) -> Event {
         tombstone: None,
         history: Vec::new(),
         ..series.clone()
+    }
+}
+
+/// The same meeting as an event to keep, changed on its own: the outside
+/// calendar still knows it as a meeting of the series, with the alarms and
+/// guests written there.
+pub(crate) fn kept(series: &Event, date: Date, zones: &impl Zones) -> Event {
+    Event {
+        outside: series.outside.as_ref().map(Outside::of_one_meeting),
+        ..meeting(series, date, zones)
     }
 }
 
@@ -126,29 +161,45 @@ impl Calendar {
     ///   across the clocks changing).
     /// - An override shows where it is now, whatever the date it replaces: a
     ///   meeting moved out of the window is gone from it, one moved in shows.
+    ///   One whose series is gone (deleted on another device while this
+    ///   meeting was being changed) is an event of its own.
     /// - A rule Task can't expand, or a zone `zones` doesn't know, shows the
     ///   event once as stored: a typo never hides an event.
     /// - `extra` are events another app owns and Task only shows (Season's
     ///   meals), laid out the same way and never stored.
     pub fn range(&self, zones: &impl Zones, window: &Window, extra: &[Event]) -> Vec<Shown> {
         let wanted = window.interval();
-        let replaced: BTreeSet<(&EventId, Date)> = self
+        // Two devices can each have given one meeting a change of its own:
+        // the one with the first id stands for it, on every device.
+        let mut stands_for: BTreeMap<(&EventId, Date), &EventId> = BTreeMap::new();
+        for event in self.events.values().chain(extra) {
+            if let Some(of) = &event.of {
+                stands_for.entry((&of.series, of.occurrence)).or_insert(&event.id);
+            }
+        }
+        let repeats: BTreeSet<&EventId> = self
             .events
             .values()
             .chain(extra)
-            .filter_map(|event| event.of.as_ref().map(|of| (&of.series, of.occurrence)))
+            .filter(|event| event.is_recurring())
+            .map(|event| &event.id)
             .collect();
         let mut out: Vec<Shown> = Vec::new();
         for event in self.events.values().chain(extra) {
             if event.tombstone.is_some() && !window.include_tombstoned {
                 continue;
             }
-            let Some(rule) = event.recurrence.as_ref().and_then(|recurrence| recurrence.rule()) else {
+            let beaten =
+                |of: &crate::Replaces| repeats.contains(&of.series) && stands_for.get(&(&of.series, of.occurrence)) != Some(&&event.id);
+            if event.of.as_ref().is_some_and(beaten) {
+                continue;
+            }
+            let Some(rule) = event.rule(zones) else {
                 // A one-off, an override, or a rule it can't read: once, as stored.
                 if event.interval(zones, &window.zone).overlaps(&wanted) {
                     let (series, occurrence) = match &event.of {
-                        Some(of) => (Some(of.series.clone()), Some(of.occurrence)),
-                        None => (None, None),
+                        Some(of) if repeats.contains(&of.series) => (Some(of.series.clone()), Some(of.occurrence)),
+                        _ => (None, None),
                     };
                     out.push(Shown {
                         id: event.id.clone(),
@@ -170,7 +221,7 @@ impl Calendar {
                 continue;
             };
             for date in rule.dates(event.when.start_date(), from, to) {
-                if event.except.contains(&date) || replaced.contains(&(&event.id, date)) {
+                if event.except.contains(&date) || stands_for.contains_key(&(&event.id, date)) {
                     continue;
                 }
                 let shown = meeting(event, date, zones);

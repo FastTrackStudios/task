@@ -10,8 +10,8 @@ use event::Event;
 use people::{Creator, Person};
 use process::Outcome;
 use project::ProjectId;
-use time::{Date, DateTime, Duration, Instant, TimeOfDay, Weekday, When, Zone, Zones};
-use todo::Todo;
+use time::{Date, DateTime, Duration, TimeOfDay, Weekday, When, Zone, Zoned, Zones};
+use todo::{Placed, Todo};
 
 /// Context names offered as one-tap chips: the person's own (from the
 /// to-dos they have), then a few that are always useful, each with its `@`
@@ -36,12 +36,14 @@ pub fn context_suggestions(existing: &[String]) -> Vec<String> {
 /// The to-do a capture's words read as: the first line through the quick-add
 /// parser (tags, contexts, `[[project]]`, dates, priority, repeat), the rest
 /// of the words as notes, and the project resolved against `known` when the
-/// line named one.
-pub fn draft_todo(words: &str, today: Date, id: &str, created: Instant, creator: &Creator, known: &[(ProjectId, String)]) -> Todo {
+/// line named one. A time in it is one in the zone of `now`.
+pub fn draft_todo(words: &str, now: &Zoned, id: &str, creator: &Creator, known: &[(ProjectId, String)], zones: &impl Zones) -> Todo {
+    let wall = now.local();
     let trimmed = words.trim();
     let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
-    let draft: Draft = capture_parser::parse(first, today);
-    let mut todo = draft.todo(id, created, creator.clone(), known);
+    let draft: Draft = capture_parser::parse_known(first, wall, known);
+    let mut todo = draft.todo(id, now.instant, creator.clone(), known);
+    draft.place(&mut todo, first, wall.date, &now.zone, zones);
     if draft.title == "Untitled task" && !first.trim().is_empty() {
         todo.title = first.trim().chars().take(120).collect();
     }
@@ -110,9 +112,20 @@ impl Shape {
             .any(|have| have.trim_start_matches('@').eq_ignore_ascii_case(name))
     }
 
-    /// A due chip tapped: the same date again clears it.
-    pub fn toggle_due(&mut self, date: Date) {
-        self.todo.due = if self.todo.due == Some(date) { None } else { Some(date) };
+    /// A due chip tapped: the same date again clears it. A time that was typed
+    /// goes along to the new day, and with the day it goes as well.
+    pub fn toggle_due(&mut self, date: Date, zones: &impl Zones) {
+        let due = if self.todo.due == Some(date) { None } else { Some(date) };
+        self.set_due(due, zones);
+    }
+
+    pub fn set_due(&mut self, due: Option<Date>, zones: &impl Zones) {
+        self.todo.due = due;
+        self.todo.placed = self.todo.placed.take().and_then(|placed| {
+            let wall = DateTime::new(due?, placed.start.local().time);
+            let start = zones.at_local(&placed.start.zone, wall)?;
+            Some(Placed { start, ..placed })
+        });
     }
 
     /// An estimate chip tapped: the same again clears it.
@@ -232,7 +245,7 @@ pub fn created_on(capture: &Capture, zone: &Zone, zones: &impl Zones) -> String 
 
 #[cfg(test)]
 mod tests {
-    use time::FixedZones;
+    use time::{FixedZones, Instant};
 
     use super::*;
 
@@ -244,16 +257,35 @@ mod tests {
         vec![(ProjectId("house".into()), "House".into())]
     }
 
+    fn noon(day: Date) -> Zoned {
+        let wall = DateTime::new(day, TimeOfDay::new(12, 0, 0).unwrap());
+        FixedZones.at_local(&Zone::utc(), wall).unwrap()
+    }
+
+    #[test]
+    fn a_time_in_the_words_is_kept_and_goes_with_the_day() {
+        let now = noon(day("2026-12-11"));
+        let todo = draft_todo("Call Ana tomorrow at 3pm", &now, "t1", &Creator::nobody(), &[], &FixedZones);
+        assert_eq!(todo.title, "Call Ana");
+        let start = |todo: &Todo| todo.placed.as_ref().map(|placed| placed.start.local().to_string());
+        assert_eq!(start(&todo).as_deref(), Some("2026-12-12T15:00"));
+        let mut shape = Shape::new(todo);
+        shape.toggle_due(day("2026-12-18"), &FixedZones);
+        assert_eq!(start(&shape.todo).as_deref(), Some("2026-12-18T15:00"));
+        shape.toggle_due(day("2026-12-18"), &FixedZones);
+        assert_eq!((shape.todo.due, start(&shape.todo)), (None, None));
+    }
+
     #[test]
     fn a_capture_drafts_the_task_quick_add_would_make() {
         let today = day("2026-12-11");
         let todo = draft_todo(
             "Return the library books @errands #chore [[House]] tomorrow\nThey're on the hall table.",
-            today,
+            &noon(today),
             "t1",
-            Instant(0),
             &Creator::nobody(),
             &known(),
+            &FixedZones,
         );
         assert_eq!(todo.title, "Return the library books");
         assert!(todo.contexts.contains("errands") || todo.contexts.contains("@errands"));
@@ -265,7 +297,14 @@ mod tests {
 
     #[test]
     fn a_bare_capture_keeps_its_words() {
-        let todo = draft_todo("   call mum   ", day("2026-12-11"), "t1", Instant(0), &Creator::nobody(), &[]);
+        let todo = draft_todo(
+            "   call mum   ",
+            &noon(day("2026-12-11")),
+            "t1",
+            &Creator::nobody(),
+            &[],
+            &FixedZones,
+        );
         assert_eq!(todo.title, "call mum");
         assert!(todo.contexts.is_empty() && todo.project.is_none() && todo.due.is_none());
     }
@@ -299,9 +338,9 @@ mod tests {
         shape.toggle_context("@home");
         assert!(!shape.has_context("home"));
         let tomorrow = day("2026-12-12");
-        shape.toggle_due(tomorrow);
+        shape.toggle_due(tomorrow, &FixedZones);
         assert_eq!(shape.todo.due, Some(tomorrow));
-        shape.toggle_due(tomorrow);
+        shape.toggle_due(tomorrow, &FixedZones);
         assert_eq!(shape.todo.due, None);
         shape.toggle_estimate(30);
         assert_eq!(shape.todo.estimate, Some(Duration::minutes(30)));

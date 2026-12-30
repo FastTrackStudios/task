@@ -21,11 +21,13 @@
 
 pub mod chrome;
 pub mod composer;
+pub mod earlier;
 pub mod place;
 pub mod settings;
 
 pub use chrome::{Running, Shell, ShellProps};
 pub use composer::Composer;
+pub use earlier::{EarlierChanges, NotKept};
 pub use place::Place;
 pub use settings::{Account, SettingsView};
 

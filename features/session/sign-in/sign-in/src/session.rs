@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{NodeInfo, Tokens};
+use crate::{AccountId, NodeInfo, Tokens};
 
 /// Where this app is signed in, as it keeps it on the device. A secret
 /// (it holds the tokens): `Debug` leaves them out.
@@ -21,6 +21,10 @@ pub struct Session {
     pub who: Option<String>,
     #[serde(default)]
     pub tokens: Option<Tokens>,
+    /// Whose documents are open: the account the tokens are for. It stays
+    /// when the issuer ends a sign-in, so its copies stay open offline.
+    #[serde(default)]
+    pub account: Option<AccountId>,
 }
 
 impl std::fmt::Debug for Session {
@@ -49,12 +53,22 @@ impl Session {
         self.tokens.is_some()
     }
 
+    /// The issuer ended the sign-in: the person goes on working with their
+    /// copies here, and signs in again to sync them.
+    pub fn ended(&self) -> Session {
+        Session {
+            tokens: None,
+            ..self.clone()
+        }
+    }
+
     /// Signed out: the node and the org stay (the next sign-in starts from
     /// them), the person and the tokens go.
     pub fn signed_out(&self) -> Session {
         Session {
             who: None,
             tokens: None,
+            account: None,
             ..self.clone()
         }
     }

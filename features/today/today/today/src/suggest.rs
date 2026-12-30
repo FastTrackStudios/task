@@ -6,25 +6,32 @@
 //! 1. **A to-do placed in the calendar for now** that isn't being done:
 //!    start it.
 //! 2. **Work in hand**: time has been tracked on it, it is still open, and
-//!    no clock runs on it now: pick up where you left off.
-//! 3. **Overdue**: the oldest late to-do.
+//!    no clock runs on it now: pick up where you left off, the last first. For
+//!    a to-do that repeats only the time since it was last done counts: last
+//!    week's round is finished.
+//! 3. **Overdue**: the oldest late to-do. Late is past its deadline; a day it
+//!    was only planned for does not make it late.
 //! 4. **Captures to process**: drain the inbox.
 //! 5. **Due today**.
 //!
-//! What is running now needs no suggestion. "Not now" sets a suggestion aside
-//! (by [`Suggestion::key`]) and the next one shows; hiding it for the day on
-//! this device is the screen's. Pure, so every client suggests the same thing
-//! at the same minute.
+//! What is running now needs no suggestion. A to-do is offered once, for the
+//! first of these that applies. "Not now" sets a suggestion aside (by
+//! [`Suggestion::key`]) and the next one shows; hiding it for the day on this
+//! device is the screen's. Pure, so every client suggests the same thing at
+//! the same minute.
 
 use alloc::{
+    collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
 };
 
-use time::{Date, Instant};
+use time::{Date, Instant, Zones};
 use timer::{For, TimerLog};
 use todo::{Status, Todo, TodoList};
+
+use crate::{Clock, is_moving};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Suggestion<'a> {
@@ -81,7 +88,7 @@ impl Suggestion<'_> {
                 "Done",
             ),
             Suggestion::Overdue(todo) => (
-                format!("Overdue · since {}", todo.occurrence_date().map(short).unwrap_or_default()),
+                format!("Overdue · since {}", todo.due.map(short).unwrap_or_default()),
                 todo.title.clone(),
                 "The oldest late to-do".to_string(),
                 "Done",
@@ -119,58 +126,72 @@ fn short(date: Date) -> String {
     format!("{} {}", MONTHS[usize::from(date.month() - 1)], date.day())
 }
 
-/// Every suggestion that applies, in the order they would be offered.
-pub fn candidates<'a>(todos: &'a TodoList, timers: &TimerLog, to_process: usize, today: Date, now: Instant) -> Vec<Suggestion<'a>> {
-    let open: Vec<&Todo> = todos
+/// Every suggestion that applies, in the order they would be offered, a to-do
+/// once.
+pub fn candidates<'a, Z: Zones>(todos: &'a TodoList, timers: &TimerLog, to_process: usize, clock: &Clock<'_, Z>) -> Vec<Suggestion<'a>> {
+    // In id order, and each pick below keeps it where nothing else decides.
+    let idle: Vec<&Todo> = todos
         .iter()
-        .filter(|todo| todo.is_open() && todo.status != Status::Waiting)
+        .filter(|todo| todo.is_open() && todo.status != Status::Waiting && !is_moving(todo, timers))
         .collect();
-    let on = |todo: &Todo| For::Todo(todo.id.0.clone());
-    let being_timed = |todo: &Todo| timers.in_progress(&on(todo));
-    let had_time = |todo: &Todo| timers.iter().any(|entry| entry.on == on(todo));
-    let mut out = Vec::new();
-    // `todos.iter()` is in id order, and each pick below keeps it.
-    out.extend(
-        open.iter()
-            .copied()
-            .filter(|todo| !being_timed(todo) && todo.placed.as_ref().is_some_and(|placed| placed.interval().contains(now)))
-            .map(Suggestion::StartPlanned),
-    );
-    out.extend(
-        open.iter()
-            .copied()
-            .filter(|todo| !being_timed(todo) && had_time(todo))
-            .map(Suggestion::Continue),
-    );
-    let mut late: Vec<&Todo> = open
+    let (planned, rest): (Vec<&Todo>, Vec<&Todo>) = idle
+        .into_iter()
+        .partition(|todo| todo.placed.as_ref().is_some_and(|placed| placed.interval().contains(clock.now)));
+    let (in_hand, rest) = split_in_hand(rest, timers, clock);
+    let mut late: Vec<&Todo> = rest
         .iter()
         .copied()
-        .filter(|todo| todo.occurrence_date().is_some_and(|due| due < today))
+        .filter(|todo| todo.due.is_some_and(|due| due < clock.today))
         .collect();
-    late.sort_by(|a, b| a.occurrence_date().cmp(&b.occurrence_date()).then_with(|| a.id.cmp(&b.id)));
+    late.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.id.cmp(&b.id)));
+    let due_today = rest.into_iter().filter(|todo| todo.due == Some(clock.today));
+
+    let mut out: Vec<Suggestion<'a>> = planned.into_iter().map(Suggestion::StartPlanned).collect();
+    out.extend(in_hand.into_iter().map(Suggestion::Continue));
     out.extend(late.into_iter().map(Suggestion::Overdue));
     if to_process > 0 {
         out.push(Suggestion::Process(to_process));
     }
-    out.extend(
-        open.iter()
-            .copied()
-            .filter(|todo| todo.occurrence_date() == Some(today) && !being_timed(todo))
-            .map(Suggestion::DueToday),
-    );
+    out.extend(due_today.map(Suggestion::DueToday));
     out
 }
 
+/// The to-dos that were worked on and not finished since, the last worked on
+/// first, and the others.
+fn split_in_hand<'a, Z: Zones>(todos: Vec<&'a Todo>, timers: &TimerLog, clock: &Clock<'_, Z>) -> (Vec<&'a Todo>, Vec<&'a Todo>) {
+    let worked_on = last_worked_on(timers);
+    let since_done = |todo: &Todo| {
+        let at = *worked_on.get(todo.id.0.as_str())?;
+        let done = todo.completed_on.filter(|_| todo.repeat.is_some());
+        let is_since = done.is_none_or(|done| clock.day_of(at).is_none_or(|day| day > done));
+        is_since.then_some(at)
+    };
+    let (mut in_hand, rest): (Vec<&Todo>, Vec<&Todo>) = todos.into_iter().partition(|todo| since_done(todo).is_some());
+    in_hand.sort_by_key(|todo| core::cmp::Reverse(since_done(todo)));
+    (in_hand, rest)
+}
+
+/// When a clock was last started on each to-do, by its id.
+fn last_worked_on(timers: &TimerLog) -> BTreeMap<&str, Instant> {
+    let mut last: BTreeMap<&str, Instant> = BTreeMap::new();
+    for entry in timers.iter() {
+        if let For::Todo(id) = &entry.on {
+            let at = last.entry(id.as_str()).or_insert(entry.start);
+            *at = entry.start.max(*at);
+        }
+    }
+    last
+}
+
 /// The first suggestion not set aside (`declined` are [`Suggestion::key`]s).
-pub fn suggest<'a>(
+pub fn suggest<'a, Z: Zones>(
     todos: &'a TodoList,
     timers: &TimerLog,
     to_process: usize,
-    today: Date,
-    now: Instant,
+    clock: &Clock<'_, Z>,
     declined: &[String],
 ) -> Option<Suggestion<'a>> {
-    candidates(todos, timers, to_process, today, now)
+    candidates(todos, timers, to_process, clock)
         .into_iter()
         .find(|suggestion| !declined.contains(&suggestion.key()))
 }

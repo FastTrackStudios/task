@@ -19,6 +19,11 @@ pub struct Account {
     pub node_editable: bool,
     pub signed_in: bool,
     pub who: Option<String>,
+    /// Somebody's sign-in ended and their documents are still open here:
+    /// they can sign in again, or sign out.
+    pub ended: bool,
+    /// Offline changes from an earlier sign-in were left aside.
+    pub aside: bool,
     /// The org whose documents are open.
     pub org: String,
     /// The orgs the person is in, to choose from.
@@ -38,12 +43,17 @@ pub fn SettingsView(
     on_sign_in: EventHandler<String>,
     on_sign_out: EventHandler<()>,
     on_pick_org: EventHandler<String>,
+    /// Bring what was left aside up again.
+    #[props(default)]
+    on_show_aside: Option<EventHandler<()>>,
 ) -> Element {
     let mut node = use_signal(|| account.node.clone());
     let Account {
         node_editable,
         signed_in,
         who,
+        ended,
+        aside,
         org,
         orgs,
         online,
@@ -114,13 +124,25 @@ pub fn SettingsView(
                     Text { variant: TextVariant::Muted,
                         "Sign in to sync with your other devices. You are taken to the sign-in page in your browser, and brought back here."
                     }
-                    div {
+                    div { class: "flex flex-wrap gap-2",
                         Button {
                             disabled: busy,
                             on_click: move |_| on_sign_in.call(node.peek().trim().to_string()),
                             LogIn { size: 15 }
                             if busy { "Waiting for the browser..." } else { "Sign in" }
                         }
+                        if ended {
+                            Button { variant: ButtonVariant::Outline, disabled: busy, on_click: move |_| on_sign_out.call(()),
+                                LogOut { size: 15 }
+                                "Sign out"
+                            }
+                        }
+                    }
+                }
+                if aside && let Some(show) = on_show_aside {
+                    div { class: "flex flex-wrap items-center gap-2 text-sm", "data-testid": "aside",
+                        span { class: "text-muted-foreground", "Offline changes from an earlier sign-in are kept aside." }
+                        Button { variant: ButtonVariant::Outline, on_click: move |_| show.call(()), "Show them" }
                     }
                 }
                 if let Some(message) = message {

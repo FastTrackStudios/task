@@ -33,6 +33,7 @@ process-sink.workspace = true
 project.workspace = true
 project-document.workspace = true
 season-items.workspace = true
+sign-in.workspace = true
 reminder.workspace = true
 reminder-document.workspace = true
 time.workspace = true
@@ -40,6 +41,8 @@ timer.workspace = true
 timer-document.workspace = true
 todo.workspace = true
 todo-document.workspace = true
+# When a to-do was finished, in a browser too.
+web-time = "1"
 
 architect-mcp = { workspace = true, optional = true }
 axum = { version = "0.8", default-features = false, optional = true }
@@ -64,5 +67,6 @@ event-fake.workspace = true
 futures-executor = "0.3"
 futures-util.workspace = true
 people.workspace = true
+todo-conformance.workspace = true
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tokio = { workspace = true, features = ["rt", "macros"] }

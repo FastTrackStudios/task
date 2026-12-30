@@ -11,8 +11,7 @@
 //!   [`Zones`] the caller holds ([`ZoneTable`] and [`FixedZones`] here).
 //! - [`When`]: all day (a date and a number of days) or timed (a start and
 //!   an end, in zones).
-//! - [`Rule`]: a recurrence rule (an `RRULE` subset) and the dates it falls
-//!   on.
+//! - [`Rule`]: a recurrence rule (an `RRULE`) and the dates it falls on.
 //!
 //! No clock is read here. Whoever calls hands in "now", so every rule over
 //! these is a pure function, and a test says what day it is.
@@ -26,11 +25,13 @@ use alloc::string::String;
 mod date;
 mod recur;
 mod span;
+mod windows;
 mod zone;
 
 pub use date::{Date, DateTime, TimeOfDay, Weekday, month_length};
-pub use recur::{ByDay, Freq, Rule};
+pub use recur::{ByDay, Freq, Moved, Rule, Until};
 pub use span::{DateRange, Duration, Interval, When};
+pub use windows::{iana_name, windows_zones};
 pub use zone::{FixedZones, Instant, Offset, Resolution, Rules, Zone, ZoneTable, Zoned, Zones};
 
 /// What went wrong reading a piece of time from text.

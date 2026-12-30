@@ -67,3 +67,18 @@ fn a_round_is_told_a_line_to_an_account_and_the_failed_one_says_why() {
     );
     assert_eq!(describe(&[]), "no outside calendar accounts\n");
 }
+
+#[test]
+fn what_a_sync_left_alone_is_told_in_words_to_who_asked_for_it() {
+    let done = vec![(
+        AccountId("church".into()),
+        Ok(Summary {
+            calendars: 1,
+            problems: 1,
+            said: vec!["6 of 8 events were deleted here".into()],
+            ..Summary::default()
+        }),
+    )];
+    let told = describe(&done);
+    assert!(told.ends_with("1 problems\n  6 of 8 events were deleted here\n"), "{told}");
+}

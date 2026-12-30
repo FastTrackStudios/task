@@ -6,15 +6,16 @@
 //!   [`Link`]s, an [`AppLink`] for an app's own event (Studio's service on
 //!   the 29th, Season's dinner), its [`Recurrence`], its [`Outside`] identity.
 //! - **Recurrence is kept as its raw rule**, beside the parsed form. A rule
-//!   Task can't expand (`BYSETPOS`) shows its event once and goes back out to
-//!   the outside calendar untouched.
+//!   Task can't expand (`FREQ=HOURLY`) shows its event once and goes back out
+//!   to the outside calendar untouched.
 //! - **A series, its exceptions and its overrides.** `except` is a set of
 //!   dates left out (a set, so two devices skipping different dates merge).
 //!   One meeting moved or changed is an event with `of` (the series and the
 //!   original date), which replaces that meeting wherever it is now.
 //! - [`EventAction`] and [`Calendar::apply`]: add, replace, delete, skip,
 //!   and **edit this one, this and following, or all** of a recurring event
-//!   ([`Scope`]).
+//!   ([`Scope`]). Moving a whole series moves the days of its rule, the
+//!   meetings left out and the ones changed on their own along with it.
 //! - [`Calendar::range`]: what shows between two instants, one-offs and
 //!   expanded series laid out together, sorted by instant. Ported from
 //!   Drive's `drive-spine` `calendar(from, to)` with its tests, then
@@ -43,6 +44,7 @@ use time::{Date, Duration, Instant, Interval, Rule, When, Zone, Zones};
 
 mod calendar;
 mod range;
+mod series;
 
 pub use calendar::{Change, EventAction, EventError, Scope, app_event};
 pub use range::{Shown, Window};
@@ -170,6 +172,37 @@ impl Outside {
     pub fn is_same_event(&self, other: &Outside) -> bool {
         self.integration == other.integration && self.calendar == other.calendar && self.uid == other.uid
     }
+
+    /// Another event of the same outside calendar, which that calendar hasn't
+    /// got yet: no path, no version, `uid` as its own, and what is kept for
+    /// the way back (alarms, guests). A sync makes it there. What says on
+    /// which dates this one is stays with this one.
+    pub fn beside(&self, uid: &str) -> Outside {
+        Outside {
+            href: String::new(),
+            etag: None,
+            uid: uid.to_string(),
+            ..self.of_one_meeting()
+        }
+    }
+
+    /// The same without the lines that say which dates a whole series has:
+    /// written with one meeting, they would make that meeting repeat.
+    pub(crate) fn of_one_meeting(&self) -> Outside {
+        Outside {
+            extra: self.extra.iter().filter(|(name, _)| !says_dates(name)).cloned().collect(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Whether a property kept from an outside calendar (with or without its
+/// parameters: `RDATE;VALUE=DATE`) says when a series is.
+fn says_dates(property: &str) -> bool {
+    let name = property.split(';').next().unwrap_or(property);
+    ["RRULE", "RDATE", "EXDATE", "EXRULE", "RECURRENCE-ID"]
+        .iter()
+        .any(|dates| name.eq_ignore_ascii_case(dates))
 }
 
 /// A line of an event's history: something that happened to it that a person
@@ -314,6 +347,17 @@ impl Calendar {
             .values()
             .filter(|event| event.of.as_ref().is_some_and(|of| &of.series == series))
             .collect()
+    }
+
+    /// The meeting of `series` on `date` as the series itself gives it, under
+    /// the id it has once it is changed on its own: what such a change begins
+    /// from, the same on every device. None when the series gives none that
+    /// day.
+    pub fn meeting(&self, zones: &impl Zones, series: &EventId, date: Date) -> Option<Event> {
+        let series = self.events.get(series)?;
+        let rule = series.rule(zones)?;
+        let given = !series.except.contains(&date) && rule.falls_on(series.when.start_date(), date);
+        given.then(|| range::kept(series, date, zones))
     }
 
     /// The event the outside calendar knows as `outside`, tombstoned or not

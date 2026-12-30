@@ -14,3 +14,7 @@ time.workspace = true
 # The tz database is compiled in, so a server with no /usr/share/zoneinfo
 # (a minimal container, NixOS) answers the same as a desktop.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+
+# The name of the zone this computer is in. A page asks the browser instead.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+iana-time-zone = "0.1"

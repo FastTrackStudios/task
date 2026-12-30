@@ -286,13 +286,18 @@ fn ProcessDeck(services: InboxServices, items: Vec<Capture>, #[props(default)] s
                     }
                     _ => None,
                 };
-                // A copy per call: a toast's action is `Fn`.
-                Callback::new(move |()| {
-                    if run::undo(&services, &writes).is_ok()
-                        && let Some(back_to) = back_to
-                    {
+                // The toast can outlive the deck, so its action is nobody's.
+                Callback::leak(move |()| match (run::undo(&services, &writes), back_to) {
+                    (Ok(()), Some(back_to)) => {
                         let mut cursor = cursor;
-                        cursor.set(back_to);
+                        if let Ok(mut at) = cursor.try_write() {
+                            *at = back_to;
+                        }
+                    }
+                    (Ok(()), None) => {}
+                    (Err(why), _) => {
+                        let mut toasts = toasts;
+                        toasts.show("Could not take that back", Some(&why), None);
                     }
                 })
             });
@@ -353,7 +358,9 @@ pub fn ProcessNow(services: InboxServices, words: String, on_close: EventHandler
     let leave = {
         let services = services.clone();
         move |_| {
-            if !*decided.peek() && run::close_undecided(&services, &card).is_ok() {
+            // "Do it now" has stored it already, and there is nothing to file.
+            let is_new = services.captures.get(card.capture.id.clone()).is_none();
+            if !*decided.peek() && is_new && run::close_undecided(&services, &card).is_ok() {
                 toasts.show("In your inbox", None, None);
             }
             on_close.call(());
@@ -361,10 +368,21 @@ pub fn ProcessNow(services: InboxServices, words: String, on_close: EventHandler
     };
     let on_done = {
         let mut decided = decided;
+        let services = services.clone();
         move |outcome: Decided| {
             decided.set(true);
-            if let Some((title, _)) = toast_for(&outcome) {
-                toasts.show(&title, None, None);
+            if let Some((title, undo)) = toast_for(&outcome) {
+                let undo = undo.map(|writes: &[Write]| {
+                    let (writes, services) = (writes.to_vec(), services.clone());
+                    // This card is gone by the time it is tapped.
+                    Callback::leak(move |()| {
+                        if let Err(why) = run::undo(&services, &writes) {
+                            let mut toasts = toasts;
+                            toasts.show("Could not take that back", Some(&why), None);
+                        }
+                    })
+                });
+                toasts.show(&title, None, undo);
             }
             on_close.call(());
         }

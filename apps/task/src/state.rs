@@ -13,11 +13,15 @@ use std::time::Duration;
 use dioxus::prelude::*;
 use inbox_view::InboxServices;
 use people::Creator;
-use sign_in::{Attempt, Pick, Refreshed, Session, Tokens, pick_org, sync_url};
-use task_assembly::{Live, Options, Services};
+use sign_in::{Attempt, Pick, Place, Refreshed, Register, Session, Tokens, pick_org, sync_url};
+use task_assembly::{
+    Live, Options, Services, Which,
+    copies::{self, Question},
+};
 
 use crate::{
     account,
+    clock::DeviceZones,
     platform::{self, Browser},
 };
 
@@ -27,6 +31,9 @@ const MARGIN: i64 = 120;
 const TICK: Duration = Duration::from_secs(3);
 /// How long to leave the issuer alone after it could not be reached.
 const BACK_OFF: i64 = 30;
+/// How long to leave earlier copies alone after one could not be read or
+/// added.
+const COPIES_BACK_OFF: i64 = 60;
 
 /// One set of services over one org on one node.
 #[derive(Clone)]
@@ -35,6 +42,8 @@ pub struct Connected {
     /// The connection, when there is one (a test has none).
     pub live: Option<Live>,
     pub me: Creator,
+    /// Whose documents these are (a test has none).
+    pub place: Option<Place>,
     /// Which connection this is: a new one is the next number.
     pub generation: u64,
 }
@@ -76,23 +85,27 @@ impl Connected {
             services,
             live: None,
             me,
+            place: None,
             generation: 0,
         }
     }
 
-    /// Connect as `session` says. Returns at once with this device's own
-    /// copies; the node's changes arrive as they come.
-    pub fn open(session: &Session, generation: u64) -> Connected {
+    /// Connect as `session` says, to the documents of `place`. Returns at
+    /// once with this device's own copies of them; the node's changes arrive
+    /// as they come.
+    pub fn open(session: &Session, place: Place, generation: u64) -> Connected {
         platform::prepare();
-        let live = task_assembly::live(Options {
+        let options = Options {
             org: org_of(session),
             node: Some(sync_url(&node_of(session))),
             token: session.tokens.as_ref().map(|tokens| tokens.access_token.clone()),
-        });
+        };
+        let live = task_assembly::live_for(options, copies::owner_of(&place), DeviceZones);
         Connected {
             services: live.services.clone(),
             live: Some(live.clone()),
             me: creator_of(session),
+            place: Some(place),
             generation,
         }
     }
@@ -122,6 +135,12 @@ pub struct Status {
     pub busy: bool,
     /// How the last attempt went, when it did not go well.
     pub message: Option<String>,
+    /// Earlier copies on this device hold something that is not here.
+    pub earlier: Option<Question>,
+    /// It is being added.
+    pub adding: bool,
+    /// Why adding it did not work.
+    pub not_added: Option<String>,
 }
 
 /// The app's state, in signals every screen can read.
@@ -130,6 +149,8 @@ pub struct Controller {
     pub connected: Signal<Connected>,
     pub session: Signal<Session>,
     pub status: Signal<Status>,
+    /// What this device remembers about whose copies it has.
+    pub register: Signal<Register>,
 }
 
 /// Whether the capture surface is open: set by the capture button and by the
@@ -138,8 +159,19 @@ pub struct Controller {
 pub struct Composing(pub Signal<bool>);
 
 impl Controller {
+    /// In a component: the app as this device left it.
+    pub fn start() -> Controller {
+        let session = crate::copies::with_account(platform::load_session());
+        let node = node_of(&session);
+        let mut register = crate::copies::register_for(&session, &node);
+        let place = copies::enter(&mut register, session.account.as_ref(), &node);
+        platform::save_register(&register);
+        let connected = Connected::open(&session, place, 0);
+        Controller::new(session, connected, register)
+    }
+
     /// In a component: signals that live as long as it does.
-    pub fn new(session: Session, connected: Connected) -> Controller {
+    pub fn new(session: Session, connected: Connected, register: Register) -> Controller {
         let online = connected.live.as_ref().map(|live| live.online());
         Controller {
             connected: Signal::new(connected),
@@ -148,15 +180,36 @@ impl Controller {
                 online,
                 ..Status::default()
             }),
+            register: Signal::new(register),
         }
     }
 
-    /// Keep `session`, and connect as it says.
+    /// Keep `session`, and connect as it says. The register is kept first: a
+    /// place is never opened that it does not know of.
     fn install(mut self, session: Session) {
+        let node = node_of(&session);
+        let place = self.remember(|register| copies::enter(register, session.account.as_ref(), &node));
         platform::save_session(&session);
-        let next = Connected::open(&session, self.connected.peek().generation + 1);
+        let last = self.connected.peek().clone();
+        if let Some(live) = &last.live {
+            live.retire();
+        }
+        let next = Connected::open(&session, place, last.generation + 1);
+        self.ask(None);
         self.connected.set(next);
         self.session.set(session);
+    }
+
+    /// Change the register, as it is kept now (another window of the app may
+    /// have changed it), and keep it.
+    fn remember<T>(mut self, change: impl FnOnce(&mut Register) -> T) -> T {
+        if let Ok(Some(kept)) = platform::load_register() {
+            self.register.set(kept);
+        }
+        let mut register = self.register.write();
+        let answer = change(&mut register);
+        platform::save_register(&register);
+        answer
     }
 
     fn tell(mut self, change: impl FnOnce(&mut Status)) {
@@ -220,12 +273,14 @@ impl Controller {
         } else {
             node
         };
+        let account = copies::account_in(&tokens.access_token).ok_or("This sign-in does not say whose it is, so nothing was opened.")?;
         self.tell(|status| status.orgs = info.orgs.clone());
         self.install(Session {
             node: remembered,
             org,
             who: info.who,
             tokens: Some(tokens),
+            account: Some(account),
         });
         Ok(())
     }
@@ -316,9 +371,126 @@ impl Controller {
         }
     }
 
-    /// The issuer ended the sign-in: say so, and go on working offline.
+    /// The issuer ended the sign-in: say so, and go on working offline, with
+    /// the same person's documents.
     fn end_sign_in(self) {
-        self.sign_out();
+        let session = self.session.peek().ended();
+        self.install(session);
         self.tell(|status| status.message = Some("Your sign-in ended. Sign in again to keep syncing.".to_string()));
+    }
+
+    /// For as long as the app runs: copy earlier copies to where they belong
+    /// for certain, and ask about the others once it is known what the
+    /// person has already.
+    pub async fn look_after_copies(self) {
+        let places = copies::places_here().await;
+        let place = self.connected.peek().place.clone();
+        if let Some(place) = place {
+            self.remember(|register| register.found(&places, &place));
+        }
+        let (mut seen, mut quiet_until) = (None, 0);
+        loop {
+            let connected = self.connected.peek().clone();
+            if seen != Some(connected.generation) {
+                (seen, quiet_until) = (Some(connected.generation), 0);
+            }
+            if platform::unix_seconds() >= quiet_until && self.look_at_copies(&connected).await.is_err() {
+                quiet_until = platform::unix_seconds() + COPIES_BACK_OFF;
+            }
+            futures_timer::Delay::new(TICK).await;
+        }
+    }
+
+    async fn look_at_copies(self, connected: &Connected) -> Result<(), String> {
+        let (Some(live), Some(place)) = (&connected.live, &connected.place) else {
+            return Ok(());
+        };
+        let own = self.register.peek().to_copy(place);
+        for origin in own {
+            copies::add(live, &origin, Which::Every).await?;
+            self.remember(|register| register.copied(&origin));
+        }
+        let org = org_of(&self.session.peek());
+        let unclear = self.register.peek().to_ask(place, &org);
+        if unclear.is_empty() || self.status.peek().earlier.is_some() || !live.synced() {
+            return Ok(());
+        }
+        let (question, nothing_new) = copies::look(live, unclear).await?;
+        // Somebody else may have signed in, or another org been opened.
+        if *self.connected.peek() != *connected {
+            return Ok(());
+        }
+        if !nothing_new.is_empty() {
+            self.remember(|register| nothing_new.iter().for_each(|origin| register.added(origin, &org)));
+        }
+        self.ask(question);
+        Ok(())
+    }
+
+    /// Put `question` to the person, or take the last one away.
+    fn ask(self, question: Option<Question>) {
+        self.tell(|status| {
+            status.earlier = question;
+            status.adding = false;
+            status.not_added = None;
+        });
+    }
+
+    /// The person's answer: the earlier changes go here.
+    pub async fn add_earlier(self) {
+        let connected = self.connected.peek().clone();
+        let (Some(live), Some(question)) = (&connected.live, self.status.peek().earlier.clone()) else {
+            return;
+        };
+        if self.status.peek().adding {
+            return;
+        }
+        let org = org_of(&self.session.peek());
+        self.tell(|status| {
+            status.adding = true;
+            status.not_added = None;
+        });
+        let mut problem = None;
+        let mut left = question.clone();
+        for origin in question.from {
+            match copies::add(live, &origin, Which::ThisOrg).await {
+                Ok(()) => {
+                    left.from.retain(|other| *other != origin);
+                    self.remember(|register| register.added(&origin, &org));
+                }
+                Err(why) => problem = Some(why),
+            }
+        }
+        if *self.connected.peek() == connected {
+            self.ask((!left.from.is_empty()).then_some(left));
+            self.tell(|status| status.not_added = problem);
+        }
+    }
+
+    /// The person's answer: they stay aside. Settings brings them up again.
+    pub fn leave_earlier_aside(self) {
+        let (Some(place), Some(question)) = (self.connected.peek().place.clone(), self.status.peek().earlier.clone()) else {
+            return;
+        };
+        let org = org_of(&self.session.peek());
+        self.remember(|register| question.from.iter().for_each(|origin| register.leave_aside(origin, &place, &org)));
+        self.ask(None);
+    }
+
+    /// Whether the person left something aside here.
+    pub fn has_aside(self) -> bool {
+        let org = org_of(&self.session.read());
+        let connected = self.connected.read();
+        connected
+            .place
+            .as_ref()
+            .is_some_and(|place| self.register.read().has_aside(place, &org))
+    }
+
+    /// Ask about it again.
+    pub fn show_aside(self) {
+        let Some(place) = self.connected.peek().place.clone() else { return };
+        let org = org_of(&self.session.peek());
+        self.remember(|register| register.ask_again(&place, &org));
     }
 }

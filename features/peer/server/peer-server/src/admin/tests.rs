@@ -179,6 +179,93 @@ fn adding_again_changes_the_credential_and_keeps_the_calendars_chosen() {
     );
 }
 
+/// `caldav add <id>` for ana at the church's server, with these words after it.
+fn add(shell: &Shell, id: &str, more: &[&str], password: &str) -> Result<String, AdminError> {
+    let mut args = vec!["caldav", "add", id, "--server", "https://cloud.example.org/", "--user", "ana"];
+    args.extend(more);
+    shell.run(&args, password)
+}
+
+fn account(shell: &Shell, id: &str) -> Account {
+    shell.accounts.get(AccountId(id.into())).expect("the record")
+}
+
+/// As if account `id` had synced a calendar with one event.
+fn has_synced_work(shell: &Shell, id: &str) {
+    let mut account = account(shell, id);
+    let mut work = CalendarState::new("/cal/work/", "Work");
+    work.enabled = true;
+    work.sync_token = Some("t1".into());
+    work.synced.insert("/cal/work/u1.ics".into(), caldav::Synced::default());
+    account.calendars.insert(work.href.clone(), work);
+    shell.accounts.put(account).expect("kept");
+}
+
+#[test]
+fn a_new_password_changes_neither_the_accounts_name_nor_what_its_events_are_known_by() {
+    let shell = Shell::new();
+    add(&shell, "band", &["--name", "The band", "--integration", "google"], "old").expect("added");
+    has_synced_work(&shell, "band");
+    let before = account(&shell, "band");
+
+    add(&shell, "band", &[], "new").expect("updated");
+    assert_eq!(account(&shell, "band"), before);
+    assert_eq!(
+        shell.secrets().credentials("caldav/band"),
+        Some(caldav::Credentials::Basic {
+            user: "ana".into(),
+            password: "new".into()
+        })
+    );
+}
+
+#[test]
+fn an_account_whose_events_are_here_does_not_become_another_integration() {
+    let shell = Shell::new();
+    add(&shell, "band", &["--integration", "google"], "old").expect("added");
+    // Nothing has come in yet: a name typed wrong can be put right.
+    add(&shell, "band", &["--integration", "fastmail"], "old").expect("updated");
+    assert_eq!(account(&shell, "band").integration, "fastmail");
+
+    has_synced_work(&shell, "band");
+    let refused = add(&shell, "band", &["--integration", "google"], "new");
+    assert!(matches!(refused, Err(AdminError::OtherIntegration { .. })), "{refused:?}");
+    assert_eq!(account(&shell, "band").integration, "fastmail");
+    assert_eq!(
+        shell.secrets().credentials("caldav/band"),
+        Some(caldav::Credentials::Basic {
+            user: "ana".into(),
+            password: "old".into()
+        }),
+        "a refused command changes nothing"
+    );
+}
+
+#[test]
+fn an_account_moved_to_another_server_keeps_its_calendars_and_takes_nothing_for_removed() {
+    let shell = Shell::new();
+    add(&shell, "church", &[], "old").expect("added");
+    has_synced_work(&shell, "church");
+    shell
+        .run(
+            &["caldav", "add", "church", "--server", "https://new.example.org/", "--user", "ana"],
+            "new",
+        )
+        .expect("updated");
+    let work = &account(&shell, "church").calendars["/cal/work/"];
+    assert!(work.enabled);
+    assert!(work.synced.is_empty() && work.sync_token.is_none(), "{work:?}");
+}
+
+#[test]
+fn a_second_account_is_not_known_by_the_first_ones_name() {
+    let shell = Shell::new();
+    add(&shell, "church", &[], "one").expect("added");
+    add(&shell, "Band:2", &[], "two").expect("added");
+    assert_eq!(account(&shell, "church").integration, "caldav");
+    assert_eq!(account(&shell, "Band:2").integration, "caldav-band-2");
+}
+
 #[test]
 fn the_list_says_which_calendars_are_chosen_and_whether_a_credential_is_kept_and_prints_no_secret() {
     let shell = Shell::new();

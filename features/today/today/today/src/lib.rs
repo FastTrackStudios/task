@@ -19,8 +19,8 @@
 //! - **The badge** (`today.badge`): the captures due for processing. The tab
 //!   badge, the count on Today and the length of the deck are this one
 //!   number.
-//! - **The sections** of the to-do list: Today, Upcoming, Anytime (by
-//!   project, the unfiled last), Done.
+//! - **The sections** of the to-do list: Today (the queue, in its order),
+//!   Waiting, Upcoming, Anytime (by project, the unfiled last), Done.
 //! - **The suggestion** (`todo.suggested`): one thing, never a list, the
 //!   first that applies: a to-do placed in the calendar for now, work in
 //!   hand, the oldest overdue, captures to process, due today. What is
@@ -96,16 +96,27 @@ fn order(a: (&Todo, u8), b: (&Todo, u8)) -> Ordering {
 
 /// The due queue on `today`: [`is_due_now`], in the order above.
 pub fn queue<'a>(todos: &'a TodoList, timers: &TimerLog, today: Date) -> Vec<&'a Todo> {
-    let timed = timed_project(todos, timers);
-    let mut ranked: Vec<(&Todo, u8)> = todos
+    let mut queue: Vec<&Todo> = todos
         .iter()
-        .filter_map(|todo| {
-            let moving = is_moving(todo, timers);
-            is_due_now(todo, moving, today).then(|| (todo, rank(todo, moving, timed.as_ref())))
-        })
+        .filter(|todo| is_due_now(todo, is_moving(todo, timers), today))
+        .collect();
+    sort_queue(&mut queue, todos, timers);
+    queue
+}
+
+/// Put some to-dos in the due queue's order. `todos` is the whole list: it
+/// says which project is being timed, also when the to-do the clock runs on is
+/// not among them.
+pub fn sort_queue(items: &mut [&Todo], todos: &TodoList, timers: &TimerLog) {
+    let timed = timed_project(todos, timers);
+    let mut ranked: Vec<(&Todo, u8)> = items
+        .iter()
+        .map(|todo| (*todo, rank(todo, is_moving(todo, timers), timed.as_ref())))
         .collect();
     ranked.sort_by(|a, b| order(*a, *b));
-    ranked.into_iter().map(|(todo, _)| todo).collect()
+    for (place, (todo, _)) in items.iter_mut().zip(ranked) {
+        *place = todo;
+    }
 }
 
 /// How many of a queue are late: due before `today`.
@@ -117,8 +128,8 @@ pub fn overdue_count(queue: &[&Todo], today: Date) -> usize {
 pub fn waiting(todos: &TodoList, today: Date) -> Vec<(&Todo, i64)> {
     let mut out: Vec<(&Todo, i64)> = todos
         .iter()
-        .filter(|todo| todo.is_open())
-        .filter_map(|todo| todo.waiting.as_ref().map(|waiting| (todo, waiting.days(today))))
+        .filter(|todo| todo.status == Status::Waiting)
+        .map(|todo| (todo, todo.waiting.as_ref().map_or(0, |waiting| waiting.days(today))))
         .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.id.cmp(&b.0.id)));
     out
@@ -158,6 +169,13 @@ pub struct Clock<'a, Z: Zones> {
     pub now: Instant,
     pub zone: Zone,
     pub zones: &'a Z,
+}
+
+impl<Z: Zones> Clock<'_, Z> {
+    /// The day `at` falls on here.
+    pub(crate) fn day_of(&self, at: Instant) -> Option<Date> {
+        self.zones.zoned(&self.zone, at).map(|zoned| zoned.date())
+    }
 }
 
 /// The window of one local day.
