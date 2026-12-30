@@ -3,9 +3,10 @@
 use time::Date;
 
 use commands::{
-    Command, Decision, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, Scope, TimerQuery, TodoEdit, TodoQuery,
+    Command, Decision, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, TimerQuery, TodoEdit, TodoQuery,
     words::{day, day_back},
 };
+use event::Scope;
 
 /// What the arguments ask for.
 #[derive(Debug, Clone, PartialEq)]

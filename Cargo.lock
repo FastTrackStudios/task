@@ -6472,6 +6472,7 @@ version = "26.12.3"
 dependencies = [
  "architect-mcp",
  "commands",
+ "event",
  "people",
  "serde_json",
  "task-assembly",

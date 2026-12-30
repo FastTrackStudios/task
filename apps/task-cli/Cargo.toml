@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 architect-mcp.workspace = true
 commands.workspace = true
+event.workspace = true
 people.workspace = true
 serde_json.workspace = true
 task-assembly = { workspace = true, features = ["import"] }

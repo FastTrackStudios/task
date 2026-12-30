@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use commands::{
-    Command, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, Reply, Scope, Services, TimerQuery, TodoEdit, TodoQuery, execute,
-};
+use commands::{Command, EntryEdit, Env, EventEdit, NewEvent, ProjectEdit, Reply, Services, TimerQuery, TodoEdit, TodoQuery, execute};
+use event::Scope;
 use people::Creator;
 use time::{Date, FixedZones, Instant, Zone};
 

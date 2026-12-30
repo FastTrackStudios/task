@@ -24,8 +24,7 @@ use std::sync::{
 };
 
 use capture::{Capture, CaptureAction, CaptureError, CaptureId, Captures, CapturesRef, Response, Source, Status as CaptureStatus};
-pub use event::Scope;
-use event::{Event, EventError, Events, EventsRef, Window};
+use event::{Event, EventError, Events, EventsRef, Scope, Window};
 use people::Creator;
 use process::{Card, Outcome, ProcessError, Sink, Write, WriteError, carry_out, plan};
 use project::{ProjectError, Projects, ProjectsRef};
