@@ -13,7 +13,7 @@
 //! every turn on the list as that device knew it
 //! ([`Todo::finished_turn`], [`Todo::reopened_turn`]), so a change made
 //! knowing another always has the greater one. What older apps wrote has no
-//! turns, and is left as they wrote it.
+//! turns, and is left as they wrote it: when in doubt, open.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -193,9 +193,13 @@ impl Subtasks {
         if self.any_open && !todo.is_open() {
             todo.status = Status::Open;
             todo.completed_on = None;
+            // So that an open one with a turn it was finished in is one an
+            // older app opened, which writes no turns.
+            todo.finished_turn = 0;
         }
         self.roll_past_what_is_done(todo);
-        let all_finished_since = !self.any_open && self.finished_turn > todo.reopened_turn;
+        let opened = todo.reopened_turn.max(todo.finished_turn);
+        let all_finished_since = !self.any_open && self.finished_turn > opened;
         if all_finished_since && todo.is_open() && todo.repeat.is_none() {
             todo.finish(Status::Done, self.completed_on, self.finished_turn);
         }
@@ -221,7 +225,9 @@ impl Subtasks {
                         ..rolled
                     };
                 }
-                None if self.any_open => {
+                // Nobody says when it was last done: a person opened it again
+                // (an older app leaves the date in `completed` when they do).
+                None if self.any_open || todo.completed_on.is_none() => {
                     todo.completed.remove(&date);
                 }
                 None => todo.finish(Status::Done, todo.completed_on.or(Some(date)), todo.finished_turn),

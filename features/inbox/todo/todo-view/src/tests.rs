@@ -148,3 +148,29 @@ fn completing_from_the_screen_goes_through_the_store_and_can_be_undone() {
     services.todos.execute(board::undo_for(&before)).expect("undone");
     assert_eq!(fakes.todos.get(TodoId("a".into())).expect("a to-do").status, before.status);
 }
+
+#[test]
+fn notes_being_typed_stay_when_others_arrive_and_are_saved_when_the_page_closes() {
+    let fakes = Fakes::new();
+    fakes.add("a", "Mix the bridge", None);
+    fakes.add("b", "Book the studio", None);
+    let services = fakes.services();
+    let todo = |id: &str| fakes.todos.get(todo::TodoId(id.into())).expect("it is there");
+    let mut notes = detail::Notes::of(&todo("a"));
+    notes.typed = Some("Brighter vocal".into());
+    let arrived = Todo {
+        notes: "Louder drums".into(),
+        ..todo("a")
+    };
+    assert_eq!(
+        notes.show(&services, &arrived),
+        "Brighter vocal",
+        "what is typed stays on the screen"
+    );
+    notes.save(&services);
+    assert_eq!(todo("a").notes, "Brighter vocal");
+    assert_eq!(notes.said, "Brighter vocal", "the next words are an edit of these");
+    notes.typed = Some("Brighter vocal, softer drums".into());
+    assert_eq!(notes.show(&services, &todo("b")), "", "another to-do is open now");
+    assert_eq!(todo("a").notes, "Brighter vocal, softer drums");
+}

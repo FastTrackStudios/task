@@ -26,11 +26,14 @@
 //! written along with an edit of something else (`recorded`): it could
 //! overwrite what a person is doing to that to-do on another device.
 
-use std::sync::{Mutex, PoisonError};
+use std::{
+    collections::BTreeSet,
+    sync::{Mutex, PoisonError},
+};
 
 use architect::Subscription;
 use document_items::{Document, Feed, Items};
-use todo::{Todo, TodoAction, TodoError, TodoId, TodoList, Todos};
+use todo::{Todo, TodoAction, TodoError, TodoId, TodoList, Todos, context_word};
 
 /// The document's name within its org.
 pub const NAME: &str = "task:todo";
@@ -70,12 +73,20 @@ fn read(items: &Items) -> TodoList {
 }
 
 /// What the document is to hold once an action made the list `after`: the
-/// to-dos the action changed, and the rest as they are `held`. When that
+/// fields the action changed, and the rest as they are `held`. When that
 /// would not read as `after` (the action took away what settling went by, as
-/// deleting the last subtask of a parent it finished does), everything as it
+/// deleting the last subtask of a parent it finished does), the to-dos it
+/// changed as a whole, and when that isn't enough either, everything as it
 /// was settled.
 fn recorded(held: &TodoList, after: &TodoList) -> TodoList {
     let before = held.settled();
+    let changed_fields = TodoList::from_todos(after.iter().map(|todo| match (held.get(&todo.id), before.get(&todo.id)) {
+        (Some(held), Some(before)) => edited(held, before, todo),
+        _ => todo.clone(),
+    }));
+    if changed_fields.settled() == *after {
+        return changed_fields;
+    }
     let changed_only = TodoList::from_todos(after.iter().map(|todo| {
         let untouched = before.get(&todo.id) == Some(todo);
         held.get(&todo.id).filter(|_| untouched).unwrap_or(todo).clone()
@@ -87,13 +98,77 @@ fn recorded(held: &TodoList, after: &TodoList) -> TodoList {
     }
 }
 
+/// `held` with only what an action changed: `before` is the to-do as it was
+/// read, `after` as it is now. A set changes by the elements that came and
+/// went.
+fn edited(held: &Todo, before: &Todo, after: &Todo) -> Todo {
+    macro_rules! each {
+        ($($field:ident),* $(,)?) => {
+            Todo {
+                $($field: if before.$field == after.$field { held.$field.clone() } else { after.$field.clone() },)*
+                tags: elements(&held.tags, &before.tags, &after.tags, |tag| tag),
+                // A context may be held as an older app spelled it.
+                contexts: elements(&held.contexts, &before.contexts, &after.contexts, |context| context_word(context)),
+                completed: elements(&held.completed, &before.completed, &after.completed, |date| date),
+                links_added: elements(&held.links_added, &before.links_added, &after.links_added, |link| link),
+                links_removed: elements(&held.links_removed, &before.links_removed, &after.links_removed, |link| link),
+            }
+        };
+    }
+    each!(
+        id,
+        title,
+        notes,
+        status,
+        priority,
+        due,
+        scheduled,
+        placed,
+        estimate,
+        project,
+        parent,
+        waiting,
+        repeat,
+        completed_on,
+        links,
+        finished_turn,
+        reopened_turn,
+        creator,
+        created,
+    )
+}
+
+/// `held` without the elements that went from `before` to `after`, whichever
+/// way it says them (`same`), and with the ones that came.
+fn elements<T: Ord + Clone, K: PartialEq + ?Sized>(
+    held: &BTreeSet<T>,
+    before: &BTreeSet<T>,
+    after: &BTreeSet<T>,
+    same: impl Fn(&T) -> &K,
+) -> BTreeSet<T> {
+    let went: Vec<&T> = before.difference(after).collect();
+    let stays = |element: &&T| !went.iter().any(|gone| same(gone) == same(element));
+    held.iter().filter(stays).chain(after.difference(before)).cloned().collect()
+}
+
 impl Todos for TodoDocument {
     fn execute(&self, action: TodoAction) -> Result<(), TodoError> {
         // One writer at a time: the list read is the list written over.
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let held = held(&self.items);
         let after = recorded(&held, &held.apply(&action)?);
-        self.items.write(held.iter(), after.iter(), |todo| todo.id.0.clone());
+        // Notes are an edit of what they said when the writing began.
+        let began = match &action {
+            TodoAction::SetNotes { id, was: Some(was), .. } => held.get(id).map(|todo| Todo {
+                notes: was.clone(),
+                ..todo.clone()
+            }),
+            _ => None,
+        };
+        let from = held
+            .iter()
+            .map(|todo| began.as_ref().filter(|began| began.id == todo.id).unwrap_or(todo));
+        self.items.write(from, after.iter(), |todo| todo.id.0.clone());
         Ok(())
     }
 

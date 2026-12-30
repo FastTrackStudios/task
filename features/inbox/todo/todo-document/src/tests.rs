@@ -545,3 +545,113 @@ fn a_subscriber_on_one_device_hears_what_another_device_added() {
     assert!(heard.get(&id("a")).is_some());
     assert!(on_laptop.next().now_or_never().is_none());
 }
+
+#[test]
+fn a_parent_opened_by_hand_stays_open_though_the_other_device_renames_it() {
+    let (devices, mut network) = shared(vec![add(todo("parent")), add(child("a", "parent")), add(child("b", "parent"))]);
+    devices[0].execute(complete("a")).unwrap();
+    devices[1].execute(complete("b")).unwrap();
+    sync(&mut network);
+    assert_eq!(status(&devices[1], "parent"), Status::Done);
+    devices[1].execute(TodoAction::Reopen { id: id("parent") }).unwrap();
+    devices[0]
+        .execute(TodoAction::SetTitle {
+            id: id("parent"),
+            title: "Renamed".into(),
+        })
+        .unwrap();
+    sync(&mut network);
+    agree(&devices);
+    assert_eq!(status(&devices[0], "parent"), Status::Open);
+}
+
+#[test]
+fn a_parent_opened_again_by_an_older_app_is_open_here_too() {
+    let (devices, mut network) = shared(vec![add(todo("p")), add(child("a", "p")), complete("a")]);
+    let was = held(&devices[1].items).get(&id("p")).unwrap().clone();
+    // What origin/main's Reopen writes: no turn.
+    let opened = Todo {
+        status: Status::Open,
+        completed_on: None,
+        ..was.clone()
+    };
+    devices[1].items.write([&was], [&opened], |todo: &Todo| todo.id.0.clone());
+    sync(&mut network);
+    assert_eq!(status(&devices[0], "p"), Status::Open);
+}
+
+#[test]
+fn a_week_already_done_on_one_device_is_not_asked_for_again_after_they_meet() {
+    let weekly = Todo {
+        repeat: Some(Repeat::new("FREQ=WEEKLY;BYDAY=MO", Anchor::Scheduled).unwrap()),
+        due: Some(day("2026-12-07")),
+        ..todo("weekly")
+    };
+    let (devices, mut network) = shared(vec![add(weekly)]);
+    let complete = |device: &TodoDocument, on: &str| {
+        device
+            .execute(TodoAction::Complete {
+                id: id("weekly"),
+                on: day(on),
+            })
+            .unwrap();
+    };
+    complete(&devices[0], "2026-12-07");
+    complete(&devices[0], "2026-12-14");
+    devices[1].execute(add(todo("milk"))).unwrap();
+    complete(&devices[1], "2026-12-08");
+    network.send();
+    meet(&mut network);
+    for device in &devices {
+        let merged = device.get(id("weekly")).unwrap();
+        assert_eq!(merged.completed, BTreeSet::from([day("2026-12-07"), day("2026-12-14")]));
+        assert_eq!(merged.due, Some(day("2026-12-21")));
+    }
+}
+
+#[test]
+fn a_to_do_done_on_one_device_waits_on_nobody_once_it_is_opened_again() {
+    let (devices, mut network) = shared(vec![add(todo("a"))]);
+    devices[0]
+        .execute(TodoAction::WaitOn {
+            id: id("a"),
+            person: people::Person::named("Sam").unwrap(),
+            asked_on: day("2026-12-10"),
+        })
+        .unwrap();
+    devices[1]
+        .execute(TodoAction::Complete {
+            id: id("a"),
+            on: day("2026-12-11"),
+        })
+        .unwrap();
+    network.send();
+    meet(&mut network);
+    devices[0].execute(TodoAction::Reopen { id: id("a") }).unwrap();
+    let again = devices[0].get(id("a")).unwrap();
+    assert_eq!((again.status, again.waiting), (Status::Open, None));
+}
+
+#[test]
+fn notes_that_arrive_while_others_are_being_typed_stay() {
+    let noted = Todo {
+        notes: "Bring the cable".into(),
+        ..todo("a")
+    };
+    let (devices, mut network) = shared(vec![add(noted)]);
+    let write = |device: &TodoDocument, notes: &str| {
+        let notes = TodoAction::SetNotes {
+            id: id("a"),
+            notes: notes.into(),
+            was: Some("Bring the cable".into()),
+        };
+        device.execute(notes).unwrap();
+    };
+    write(&devices[1], "Bring the cable\nbudget 200");
+    sync(&mut network);
+    write(&devices[0], "Bring the cable\ncall before five");
+    sync(&mut network);
+    agree(&devices);
+    let notes = devices[0].get(id("a")).unwrap().notes;
+    assert!(notes.contains("budget 200") && notes.contains("call before five"), "{notes}");
+}

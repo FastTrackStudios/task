@@ -52,9 +52,13 @@ pub enum TodoAction {
         id: TodoId,
         title: String,
     },
+    /// Write the notes. `was` is what they said when the writing began: a
+    /// store that merges keeps what arrived from elsewhere since then.
     SetNotes {
         id: TodoId,
         notes: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        was: Option<String>,
     },
     SetPriority {
         id: TodoId,
@@ -227,6 +231,8 @@ impl TodoList {
     /// - the **last open subtask finished** completes its parent;
     /// - a **subtask reopened**, added or moved under a finished parent
     ///   reopens the parent;
+    /// - taking the last open subtask away, deleted or moved, finishes
+    ///   nothing: its parent stays open;
     /// - reopening a parent leaves its subtasks as they are (which of them
     ///   wasn't really done is the person's call), and so does adding a
     ///   finished one leave the parent;
@@ -264,7 +270,8 @@ impl TodoList {
             TodoAction::Replace { todo } => self.replace(todo, turn)?,
             TodoAction::Restore { todos } => self.restore(todos)?,
             TodoAction::Delete { id } => {
-                self.todos.remove(id).ok_or_else(|| TodoError::NoSuchTodo { id: id.clone() })?;
+                let gone = self.todos.remove(id).ok_or_else(|| TodoError::NoSuchTodo { id: id.clone() })?;
+                self.stays_open(gone.parent.as_ref().filter(|_| gone.is_open()), turn);
             }
             TodoAction::SetTitle { id, title } => {
                 if title.trim().is_empty() {
@@ -272,7 +279,7 @@ impl TodoList {
                 }
                 self.edit(id)?.title = title.trim().to_string();
             }
-            TodoAction::SetNotes { id, notes } => self.edit(id)?.notes.clone_from(notes),
+            TodoAction::SetNotes { id, notes, .. } => self.edit(id)?.notes.clone_from(notes),
             TodoAction::SetPriority { id, priority } => self.edit(id)?.priority = *priority,
             TodoAction::SetDue { id, due } => {
                 let todo = self.edit(id)?;
@@ -294,9 +301,15 @@ impl TodoList {
             TodoAction::SetTag { id, tag, on } => self.set_tag(id, tag, *on)?,
             TodoAction::SetContext { id, context, on } => self.set_context(id, context, *on)?,
             TodoAction::SetProject { id, project } => self.edit(id)?.project.clone_from(project),
-            TodoAction::SetParent { id, parent } => self.set_parent(id, parent.as_ref())?,
+            TodoAction::SetParent { id, parent } => self.set_parent(id, parent.as_ref(), turn)?,
             TodoAction::SetLink { id, link, on } => self.set_link(id, link, *on)?,
-            TodoAction::SetRepeat { id, repeat } => self.edit(id)?.repeat.clone_from(repeat),
+            TodoAction::SetRepeat { id, repeat } => {
+                let todo = self.edit(id)?;
+                todo.repeat.clone_from(repeat);
+                if todo.is_open() {
+                    todo.ask_again();
+                }
+            }
             TodoAction::WaitOn { id, person, asked_on } => {
                 let todo = self.edit(id)?;
                 if todo.status.is_terminal() {
@@ -348,11 +361,17 @@ impl TodoList {
         };
         self.check(todo)?;
         let was_finished = before.status.is_terminal();
+        let asked = (before.occurrence_date(), &before.repeat) != (todo.occurrence_date(), &todo.repeat);
         let mut todo = Todo {
-            finished_turn: before.finished_turn,
+            // Finished under another parent, it says nothing about this one.
+            finished_turn: if before.parent == todo.parent { before.finished_turn } else { 0 },
             reopened_turn: before.reopened_turn,
             ..written_once(todo, before)
         };
+        if asked && todo.is_open() {
+            todo.ask_again();
+        }
+        let left = before.parent.clone().filter(|_| before.is_open() && before.parent != todo.parent);
         // Its links are the ones it says, however they came to be there.
         let links = &todo.links;
         todo.links_added.retain(|link| links.contains(link));
@@ -364,6 +383,7 @@ impl TodoList {
             (true, false) => self.edit(&id)?.reopened_turn = turn,
             _ => {}
         }
+        self.stays_open(left.as_ref(), turn);
         Ok(())
     }
 
@@ -410,19 +430,32 @@ impl TodoList {
         Ok(())
     }
 
-    fn set_parent(&mut self, id: &TodoId, parent: Option<&TodoId>) -> Result<(), TodoError> {
+    fn set_parent(&mut self, id: &TodoId, parent: Option<&TodoId>, turn: u64) -> Result<(), TodoError> {
         if let Some(parent) = parent {
             self.check_parent(id, parent)?;
         }
         let todo = self.edit(id)?;
-        if todo.parent.as_ref() != parent {
-            todo.parent = parent.cloned();
-            // Finished under another parent, it says nothing about this one.
-            if todo.status.is_terminal() {
-                todo.finished_turn = 0;
-            }
+        if todo.parent.as_ref() == parent {
+            return Ok(());
         }
+        let left = todo.parent.clone().filter(|_| todo.is_open());
+        todo.parent = parent.cloned();
+        // Finished under another parent, it says nothing about this one.
+        if todo.status.is_terminal() {
+            todo.finished_turn = 0;
+        }
+        self.stays_open(left.as_ref(), turn);
         Ok(())
+    }
+
+    /// A parent whose last open subtask was taken away, and not finished, is
+    /// as open as it was.
+    fn stays_open(&mut self, parent: Option<&TodoId>, turn: u64) {
+        let Some(parent) = parent else { return };
+        let any_open = self.children(parent).iter().any(|child| child.is_open());
+        if let Some(todo) = self.todos.get_mut(parent).filter(|todo| !any_open && todo.is_open()) {
+            todo.reopened_turn = turn;
+        }
     }
 
     fn set_link(&mut self, id: &TodoId, link: &Link, on: bool) -> Result<(), TodoError> {
@@ -478,18 +511,18 @@ impl TodoList {
         }
     }
 
-    /// A repeating parent that rolled forward starts its checklist again: its
-    /// done subtasks, and theirs, are open for the new round. A cancelled one
-    /// stays cancelled.
+    /// A repeating parent that rolled forward starts its checklist again:
+    /// what was done under it, however deep, is open for the new round. A
+    /// cancelled one stays cancelled, with all under it.
     fn restart_checklist(&mut self, parent: &TodoId, turn: u64) {
-        let done: Vec<TodoId> = self
+        let kept: Vec<TodoId> = self
             .children(parent)
             .into_iter()
-            .filter(|child| child.status == Status::Done)
+            .filter(|child| child.status != Status::Cancelled)
             .map(|child| child.id.clone())
             .collect();
-        for id in &done {
-            if let Some(child) = self.todos.get_mut(id) {
+        for id in &kept {
+            if let Some(child) = self.todos.get_mut(id).filter(|child| child.status == Status::Done) {
                 child.reopen(turn);
             }
             self.restart_checklist(id, turn);

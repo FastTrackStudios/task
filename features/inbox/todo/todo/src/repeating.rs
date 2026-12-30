@@ -21,7 +21,12 @@ pub(crate) fn rolled_forward(todo: &Todo, on: Date) -> Option<Todo> {
     };
     let mut rolled = moved_to(todo, next);
     rolled.repeat = Some(with_fewer_left(repeat, &rule, dates_used(&rule, repeat.anchor, current, next))?);
-    rolled.completed.insert(current);
+    // Counted from the day it was done: one done early was done that day, and
+    // the date it was for is still to come.
+    rolled.completed.insert(match repeat.anchor {
+        Anchor::Scheduled => current,
+        Anchor::Completion => current.min(on),
+    });
     rolled.completed_on = Some(on);
     rolled.status = Status::Open;
     rolled.waiting = None;
@@ -35,9 +40,17 @@ pub(crate) fn taken_back(todo: &Todo) -> Option<Todo> {
     let rule = repeat.rule()?;
     let last = *todo.completed.last()?;
     let mut back = moved_to(todo, last);
-    if let (Some(count), Some(current)) = (rule.count, todo.occurrence_date()) {
-        let used = dates_used(&rule, repeat.anchor, last, current);
-        back.repeat = Some(with_left(repeat, &rule, count.saturating_add(used)));
+    if let Some(count) = rule.count {
+        // The date it rolled to then, wherever a person has put it since.
+        let uncounted = Rule {
+            count: None,
+            ..rule.clone()
+        };
+        let rolled_to = todo.completed_on.and_then(|on| uncounted.next_after(last, on.max(last)));
+        if let Some(current) = rolled_to.or(todo.occurrence_date()) {
+            let used = dates_used(&rule, repeat.anchor, last, current);
+            back.repeat = Some(with_left(repeat, &rule, count.saturating_add(used)));
+        }
     }
     back.completed.remove(&last);
     back.completed_on = None;

@@ -136,6 +136,9 @@ fn it_agrees_with_its_subtasks(list: &TodoList, todo: &Todo) {
         assert!(!any_open, "finished with work left under it: {todo:?}");
     } else if !any_open && todo.repeat.is_none() {
         let last = subtasks.iter().map(|subtask| subtask.finished_turn).max().unwrap_or(0);
-        assert!(last <= todo.reopened_turn, "open with everything under it finished: {todo:?}");
+        assert!(
+            last <= todo.reopened_turn.max(todo.finished_turn),
+            "open with everything under it finished: {todo:?}"
+        );
     }
 }

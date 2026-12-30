@@ -274,6 +274,7 @@ fn every_simple_edit_changes_only_its_field() {
         TodoAction::SetNotes {
             id: tid("a"),
             notes: "n".into(),
+            was: None,
         },
         TodoAction::SetPriority {
             id: tid("a"),
@@ -371,7 +372,8 @@ fn every_simple_edit_changes_only_its_field() {
     assert_eq!(
         undone.apply(&TodoAction::SetNotes {
             id: tid("nope"),
-            notes: "".into()
+            notes: "".into(),
+            was: None,
         }),
         Err(TodoError::NoSuchTodo { id: tid("nope") })
     );
@@ -1581,4 +1583,99 @@ fn whatever_the_fields_hold_the_list_read_from_them_keeps_the_rules() {
             assert!(!asks_again, "{} was done for that date, {case}", todo.id);
         }
     }
+}
+
+#[test]
+fn one_done_early_does_not_use_up_a_day_still_to_come() {
+    let start = |rule: &str, due: &str| list_of([repeating("r", rule, Anchor::Completion, due)]);
+    let done = |list: &TodoList, on: &str| run(list, TodoAction::Complete { id: tid("r"), on: day(on) });
+    let water = done(&done(&start("FREQ=DAILY;INTERVAL=3", "2027-01-10"), "2027-01-04"), "2027-01-07");
+    assert_eq!(water.get(&tid("r")).unwrap().due, Some(day("2027-01-10")));
+    let counted = done(
+        &done(&start("FREQ=DAILY;INTERVAL=3;COUNT=3", "2027-01-10"), "2027-01-04"),
+        "2027-01-07",
+    );
+    assert_eq!(status(&counted, "r"), Status::Open, "only two of three are done");
+    let twice = done(&done(&start("FREQ=WEEKLY", "2027-01-03"), "2027-01-03"), "2027-01-03");
+    assert_eq!(twice.get(&tid("r")).unwrap().due, Some(day("2027-01-10")));
+}
+
+#[test]
+fn taking_the_last_open_subtask_away_does_not_finish_the_parent() {
+    let list = list_of([todo("p", "p"), todo("q", "q"), child("a", "p"), child("b", "p")]);
+    let list = run(&list, complete("a"));
+    assert_eq!(status(&run(&list, TodoAction::Delete { id: tid("b") }), "p"), Status::Open);
+    let moved = run(
+        &list,
+        TodoAction::SetParent {
+            id: tid("b"),
+            parent: Some(tid("q")),
+        },
+    );
+    assert_eq!(status(&moved, "p"), Status::Open);
+}
+
+#[test]
+fn a_last_occurrence_an_older_app_opened_again_is_open() {
+    let stored = TodoList::from_todos([Todo {
+        completed: [day("2026-12-11")].into(),
+        ..repeating("e", "FREQ=DAILY;COUNT=1", Anchor::Scheduled, "2026-12-11")
+    }]);
+    assert_eq!(status(&stored.settled(), "e"), Status::Open);
+}
+
+#[test]
+fn a_new_round_opens_what_was_ticked_under_an_unfinished_subtask() {
+    let list = list_of([
+        repeating("p", "FREQ=WEEKLY", Anchor::Scheduled, "2026-12-07"),
+        child("inbox", "p"),
+        child("email", "inbox"),
+        child("paper", "inbox"),
+    ]);
+    let list = run(&run(&list, complete("email")), complete("p"));
+    assert_eq!(status(&list, "email"), Status::Open);
+}
+
+#[test]
+fn taking_one_back_gives_back_only_what_it_used() {
+    let start = list_of([repeating("r", "FREQ=WEEKLY;COUNT=9", Anchor::Scheduled, "2026-12-07")]);
+    let list = run(
+        &start,
+        TodoAction::Complete {
+            id: tid("r"),
+            on: day("2026-12-07"),
+        },
+    );
+    let list = run(
+        &list,
+        TodoAction::SetDue {
+            id: tid("r"),
+            due: Some(day("2026-12-28")),
+        },
+    );
+    let back = run(&list, TodoAction::Reopen { id: tid("r") });
+    assert_eq!(back.get(&tid("r")).unwrap().repeat, start.get(&tid("r")).unwrap().repeat);
+}
+
+#[test]
+fn a_whole_row_edit_keeps_the_rules_a_single_edit_keeps() {
+    let list = run(
+        &list_of([repeating("r", "FREQ=WEEKLY", Anchor::Scheduled, "2026-12-07")]),
+        TodoAction::Complete {
+            id: tid("r"),
+            on: day("2026-12-07"),
+        },
+    );
+    let back = Todo {
+        due: Some(day("2026-12-07")),
+        ..list.get(&tid("r")).unwrap().clone()
+    };
+    let list = run(&list, TodoAction::Replace { todo: back });
+    assert_eq!(list.get(&tid("r")).unwrap().due, Some(day("2026-12-07")));
+    let list = run(&list_of([todo("a", "a"), todo("p", "p")]), complete("a"));
+    let moved = Todo {
+        parent: Some(tid("p")),
+        ..list.get(&tid("a")).unwrap().clone()
+    };
+    assert_eq!(status(&run(&list, TodoAction::Replace { todo: moved }), "p"), Status::Open);
 }
