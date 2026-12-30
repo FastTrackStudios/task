@@ -259,6 +259,12 @@ if (root) {
     const [x, y] = [box.left + 2, box.top + to.start * minute];
     const [w, h] = [box.width - 5, Math.max((to.end - to.start) * minute - 2, 14)];
     lay(copy, x, y, w, h, eased && landed);
+    // What is taller than the hours in sight stays under the days above them
+    // and over nothing below; its shadow may go a little further.
+    const seen = view();
+    const over = seen ? Math.max(seen.top - y, 0) : 0;
+    const under = seen ? Math.max(y + h - seen.bottom, 0) : 0;
+    copy.block.style.clipPath = over || under ? `inset(${over || -40}px -40px ${under || -40}px -40px)` : '';
     const words = stretch(to.start, to.end);
     const time = say(copy.block, 'time', words);
     // A finger covers what it holds, and a small block has no room, or was
@@ -267,7 +273,7 @@ if (root) {
     show(copy.pill, outside);
     if (outside) {
       if (copy.pill.textContent !== words) copy.pill.textContent = words;
-      const [wide, tall, seen] = [copy.pill.offsetWidth, copy.pill.offsetHeight, view()];
+      const [wide, tall] = [copy.pill.offsetWidth, copy.pill.offsetHeight];
       const left = clamp(x + (w - wide) / 2, 8, Math.max(8, window.innerWidth - wide - 8));
       const top = Math.max(y - tall - 8, seen ? seen.top + 6 : 0);
       copy.pill.style.transform = `translate(${left - x}px, ${top - y}px)`;
