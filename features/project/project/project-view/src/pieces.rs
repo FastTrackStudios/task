@@ -8,10 +8,11 @@ use lucide_dioxus::{Check, ChevronRight};
 
 use crate::plan::Tint;
 
-/// The surface rows stand on, with hairlines between them.
-pub(crate) const CARD: &str = "flex flex-col divide-y divide-border/50 overflow-hidden rounded-2xl border border-border bg-card";
+/// Rows with hairlines between them: a surface of their own on a desk, the
+/// page itself on a phone.
+pub(crate) const CARD: &str = "-mx-5 flex flex-col divide-y divide-foreground/7 md:mx-0 md:divide-border/50 md:overflow-hidden md:rounded-2xl md:border md:border-border md:bg-card";
 
-const HEADING: &str = "px-1.5 text-[13px] font-semibold text-muted-foreground";
+const HEADING: &str = "text-[15px] font-semibold text-foreground/50 md:px-1.5 md:text-[13px] md:text-muted-foreground";
 
 /// Give the keyboard to an element as it appears. (`autofocus` only works
 /// while a page loads, not for what is put on it later.)
@@ -55,7 +56,7 @@ pub(crate) fn GroupLabel(label: String, #[props(default)] count: Option<usize>) 
         h2 { class: "{HEADING} flex items-center gap-1.5 pb-2",
             "{label}"
             if let Some(count) = count {
-                span { class: "font-medium tabular-nums text-muted-foreground/70", "{count}" }
+                span { class: "font-medium tabular-nums text-foreground/35 md:text-muted-foreground/70", "{count}" }
             }
         }
     }
@@ -73,7 +74,7 @@ pub(crate) fn FoldLabel(label: String, count: usize, folded: bool, on_toggle: Ev
                 aria_expanded: if folded { "false" } else { "true" },
                 onclick: move |_| on_toggle.call(()),
                 "{label}"
-                span { class: "font-medium tabular-nums text-muted-foreground/70", "{count}" }
+                span { class: "font-medium tabular-nums text-foreground/35 md:text-muted-foreground/70", "{count}" }
                 span { class: "transition-transform duration-150 {turned}", ChevronRight { size: 14 } }
             }
         }
@@ -147,7 +148,7 @@ pub(crate) fn Choice(
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-left text-[16px] active:bg-foreground/[0.06] focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent {tone}",
+            class: "flex min-h-[54px] w-full items-center gap-3.5 rounded-lg px-2 text-left text-[17px] active:bg-foreground/5 focus-visible:bg-accent focus-visible:outline-none md:min-h-8 md:gap-2.5 md:px-2.5 md:text-[13px] md:hover:bg-accent {tone}",
             aria_pressed: if on { "true" },
             onclick: move |_| on_pick.call(()),
             if let Some(icon) = icon {

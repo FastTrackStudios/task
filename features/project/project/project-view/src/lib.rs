@@ -31,7 +31,7 @@ use kit::{
     states::LoadingState,
     toast::use_toasts,
 };
-use lucide_dioxus::Plus;
+use lucide_dioxus::{ChevronLeft, Plus};
 use people::Creator;
 use project::{App, ProjectId, Projects as _, ProjectsRef};
 use timer::{Timers as _, TimersRef};
@@ -202,9 +202,9 @@ pub fn ProjectsView(
     rsx! {
         div { class: "md:flex md:h-full",
             section {
-                class: "{list_shown} w-full min-w-0 flex-col px-4 pb-8 md:min-h-0 md:overflow-y-auto md:pt-4 {list_width}",
+                class: "{list_shown} w-full min-w-0 flex-col px-5 pb-8 md:min-h-0 md:px-4 md:overflow-y-auto md:pt-4 {list_width}",
                 aria_label: "Projects",
-                div { class: "-mx-4",
+                div { class: "-mx-5 md:-mx-4",
                     SectionHeader {
                         title: "Projects",
                         lead: rsx! {
@@ -247,24 +247,20 @@ pub fn ProjectsView(
     }
 }
 
-/// What the page starts with: on a phone the switch between the to-dos and
-/// the projects, on a desk its name.
+/// What the page starts with: its name, and on a phone, where it has no tab,
+/// the way back to the to-dos.
 #[component]
 fn Lead(on_open_todos: EventHandler<()>) -> Element {
     rsx! {
-        div { class: "flex w-fit rounded-full bg-foreground/[0.07] p-0.5 md:hidden",
+        div { class: "-ml-3 flex items-center md:hidden",
             button {
                 r#type: "button",
-                class: "h-10 rounded-full px-4 text-[15px] font-medium text-muted-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                class: "flex size-11 shrink-0 items-center justify-center text-foreground/70 active:opacity-60",
+                aria_label: "Back to the to-dos",
                 onclick: move |_| on_open_todos.call(()),
-                "To-dos"
+                ChevronLeft { size: 26 }
             }
-            button {
-                r#type: "button",
-                class: "h-10 rounded-full bg-primary px-4 text-[15px] font-semibold text-primary-foreground",
-                "aria-current": "page",
-                "Projects"
-            }
+            h1 { class: "truncate text-[30px] font-bold leading-9 tracking-tight text-foreground", "Projects" }
         }
         h1 { class: "hidden truncate text-2xl font-bold leading-8 tracking-[-0.02em] text-foreground md:block", "Projects" }
     }
@@ -279,11 +275,11 @@ fn NewProject(on_make: EventHandler<String>, on_leave: EventHandler<()>) -> Elem
     let (writing, leaving) = (typed.clone(), typed.clone());
     rsx! {
         div { class: "pt-3",
-            label { class: "flex min-h-[3.75rem] items-center gap-3 rounded-2xl border border-primary/50 bg-card px-3.5 md:min-h-[3.25rem]",
+            label { class: "flex min-h-[3.75rem] items-center gap-3 border-b border-foreground/7 md:min-h-[3.25rem] md:rounded-2xl md:border md:border-primary/50 md:bg-card md:px-3.5",
                 Ring { tint: plan::Tint::Quiet, percent: 0 }
                 input {
                     r#type: "text",
-                    class: "h-11 min-w-0 flex-1 bg-transparent text-[16px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground md:text-[15px]",
+                    class: "h-11 min-w-0 flex-1 bg-transparent text-[17px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground md:text-[15px]",
                     placeholder: "Name",
                     aria_label: "Name of the new project",
                     autocomplete: "off",
@@ -345,14 +341,14 @@ fn ProjectRow(row: Row, selected: bool, on_open: EventHandler<ProjectId>) -> Ele
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-[3.75rem] w-full items-center gap-3 px-3.5 py-2 text-left transition-colors active:bg-foreground/[0.04] focus-visible:bg-accent focus-visible:outline-none md:min-h-[3.25rem] {look}",
+            class: "flex min-h-[3.75rem] w-full items-center gap-3 px-5 py-2 text-left transition-colors active:bg-foreground/5 md:px-3.5 focus-visible:bg-accent focus-visible:outline-none md:min-h-[3.25rem] {look}",
             "aria-current": if selected { "true" },
             onclick: move |_| on_open.call(id.clone()),
             Ring { tint: row.tint, percent: row.percent }
             span { class: "flex min-w-0 flex-1 flex-col",
-                span { class: "truncate text-[16px] font-medium leading-snug text-foreground md:text-[15px]", "{row.name}" }
+                span { class: "truncate text-[17px] leading-snug text-foreground md:text-[15px] md:font-medium", "{row.name}" }
                 if let Some(under) = row.under {
-                    span { class: "truncate text-[13px] text-muted-foreground", "{under}" }
+                    span { class: "truncate text-[14px] text-foreground/45 md:text-[13px] md:text-muted-foreground", "{under}" }
                 }
             }
             span { class: "flex shrink-0 items-center gap-2.5 text-[13px] md:flex-col-reverse md:items-end md:gap-0 lg:flex-row lg:items-center lg:gap-2.5",

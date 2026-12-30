@@ -36,7 +36,7 @@ use crate::{
 const PAGE: usize = 80;
 
 /// A button in the row under the name.
-const CHIP: &str = "flex h-11 items-center gap-1.5 rounded-full px-4 text-[15px] font-semibold transition-colors active:bg-foreground/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:px-3.5 md:text-[13px]";
+const CHIP: &str = "flex h-11 items-center gap-1.5 text-[15px] font-semibold transition-colors active:opacity-60 md:rounded-full md:active:bg-foreground/[0.12] md:active:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:px-3.5 md:text-[13px]";
 
 /// The project `id`. On a phone it is a page of its own while it is `open`,
 /// and stands behind the list (unseen) while it is not; from md up it is
@@ -175,7 +175,7 @@ pub(crate) fn ProjectPane(
     let shown = if open { "flex" } else { "hidden md:flex" };
     let Some(one) = drawn() else {
         return rsx! {
-            section { class: "{shown} w-full min-w-0 flex-col px-4 md:min-h-0 md:flex-1 md:px-8 md:pt-5",
+            section { class: "{shown} w-full min-w-0 flex-col px-5 md:min-h-0 md:flex-1 md:px-8 md:pt-5",
                 div { class: "flex md:hidden", Back { on_back } }
                 if loaded == Loaded::Loading {
                     div { class: "pt-3", LoadingState {} }
@@ -192,7 +192,7 @@ pub(crate) fn ProjectPane(
         section {
             class: "{shown} w-full min-w-0 flex-col md:min-h-0 md:flex-1 md:overflow-y-auto",
             aria_label: "{head.name}",
-            div { class: "mx-auto flex w-full max-w-3xl flex-col px-4 pb-10 md:px-8 md:pt-5",
+            div { class: "mx-auto flex w-full max-w-3xl flex-col px-5 pb-10 md:px-8 md:pt-5",
                 div { class: "-mx-1 flex items-center justify-between md:hidden",
                     Back { on_back }
                     More { name: head.name.clone(), todos, on_remove }
@@ -408,13 +408,13 @@ fn leave(field: &Signal<Option<Rc<MountedData>>>) {
 fn Chips(head: Head, on_state: EventHandler<State>, on_date: Callback<(Day, Option<Date>), bool>, on_clock: EventHandler<()>) -> Element {
     let closed = head.state.is_closed();
     rsx! {
-        div { class: "flex flex-wrap items-center gap-2 pt-3",
+        div { class: "flex flex-wrap items-center gap-x-6 pt-1 md:gap-2 md:pt-3",
             StateChip { state: head.state, on_state }
             DatesChip { start: head.start, target: head.target, closed, on_date }
             if !closed || head.clock.is_some() {
                 button {
                     r#type: "button",
-                    class: if head.clock.is_some() { "{CHIP} bg-sky-500/15 text-sky-400" } else { "{CHIP} bg-foreground/[0.07] text-sky-400 md:hover:bg-foreground/[0.1]" },
+                    class: if head.clock.is_some() { "{CHIP} md:bg-sky-500/15 text-sky-400" } else { "{CHIP} md:bg-foreground/[0.07] text-sky-400 md:hover:bg-foreground/[0.1]" },
                     aria_label: if head.clock.is_some() { "Stop the timer" } else { "Start a timer" },
                     onclick: move |_| on_clock.call(()),
                     if let Some(since) = head.clock {
@@ -438,7 +438,7 @@ fn Running(since: Instant) -> Element {
     let _ = tick();
     let seconds = since.until(environment.now()).as_seconds();
     rsx! {
-        span { class: "font-mono tabular-nums", "{fmt_hms(seconds)}" }
+        span { class: "tabular-nums", "{fmt_hms(seconds)}" }
     }
 }
 
@@ -446,9 +446,9 @@ fn Running(since: Instant) -> Element {
 fn StateChip(state: State, on_state: EventHandler<State>) -> Element {
     let mut open = use_signal(|| false);
     let look = if state == State::Active {
-        "bg-primary/15 text-primary"
+        "text-lilac md:bg-primary/15 md:text-primary"
     } else {
-        "bg-foreground/[0.07] text-foreground"
+        "md:bg-foreground/[0.07] text-foreground"
     };
     rsx! {
         div { class: "md:relative",
@@ -486,11 +486,11 @@ fn DatesChip(start: Option<Date>, target: Option<Date>, closed: bool, on_date: C
     let mut open = use_signal(|| false);
     let (words, passed) = plan::dates_words(start, target, environment.today());
     let look = if passed && !closed {
-        "bg-rose-500/15 text-rose-400"
+        "text-rose-400 md:bg-rose-500/15"
     } else if start.or(target).is_some() {
-        "bg-foreground/[0.07] text-foreground md:hover:bg-foreground/[0.1]"
+        "md:bg-foreground/[0.07] text-foreground md:hover:bg-foreground/[0.1]"
     } else {
-        "bg-foreground/[0.07] text-muted-foreground md:hover:bg-foreground/[0.1]"
+        "md:bg-foreground/[0.07] text-muted-foreground md:hover:bg-foreground/[0.1]"
     };
     rsx! {
         div { class: "md:relative",
@@ -600,11 +600,11 @@ fn AddLine(name: String, on_add: Callback<String, bool>) -> Element {
     let label = format!("Add to {name}");
     rsx! {
         div { class: "flex flex-col pt-4",
-            label { class: "flex min-h-12 items-center gap-3 rounded-2xl border border-border bg-card px-3.5 text-muted-foreground transition-colors focus-within:border-primary/50 md:min-h-11",
+            label { class: "flex min-h-[54px] items-center gap-3 text-foreground/45 transition-colors md:min-h-11 md:rounded-2xl md:border md:border-border md:bg-card md:px-3.5 md:text-muted-foreground md:focus-within:border-primary/50",
                 span { class: "flex w-[22px] shrink-0 justify-center", Plus { size: 18 } }
                 input {
                     r#type: "text",
-                    class: "h-12 min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground md:h-11 md:text-[14px]",
+                    class: "h-12 min-w-0 flex-1 bg-transparent text-[17px] text-foreground outline-none placeholder:text-foreground/35 md:h-11 md:placeholder:text-muted-foreground md:text-[14px]",
                     placeholder: "{label}",
                     aria_label: "{label}",
                     autocomplete: "off",
@@ -645,9 +645,9 @@ fn Understood(text: Signal<String>) -> Element {
         return rsx! {};
     }
     rsx! {
-        div { class: "flex flex-wrap gap-1.5 px-1 pt-2",
+        div { class: "flex flex-wrap gap-x-3 gap-y-1 pl-[34px] md:gap-1.5 md:px-1 md:pt-2",
             for chip in chips {
-                span { key: "{chip}", class: "max-w-full truncate rounded-full bg-primary/15 px-2.5 py-1 text-[13px] leading-4 text-primary md:text-xs", "{chip}" }
+                span { key: "{chip}", class: "max-w-full truncate text-[14px] leading-5 text-lilac md:rounded-full md:bg-primary/15 md:px-2.5 md:py-1 md:text-xs md:leading-4 md:text-primary", "{chip}" }
             }
         }
     }
@@ -680,7 +680,7 @@ fn Lines(lines: Vec<Line>, on_tick: EventHandler<TodoId>, on_open: EventHandler<
             if more > 0 {
                 button {
                     r#type: "button",
-                    class: "min-h-12 px-4 text-left text-[15px] font-medium text-primary active:bg-foreground/[0.04] md:min-h-10 md:text-[13px] md:hover:bg-accent/50",
+                    class: "min-h-[54px] px-5 text-left text-[15px] font-medium text-foreground/50 active:bg-foreground/5 md:px-4 md:text-primary md:min-h-10 md:text-[13px] md:hover:bg-accent/50",
                     onclick: move |_| most += PAGE,
                     "Show {more} more"
                 }
@@ -720,10 +720,10 @@ fn TodoLine(line: Line, on_tick: EventHandler<TodoId>, on_open: EventHandler<Tod
             }
             button {
                 r#type: "button",
-                class: "flex min-h-12 min-w-0 flex-1 items-center gap-3 py-2 pr-3.5 text-left active:opacity-70 focus-visible:underline focus-visible:outline-none md:min-h-11",
+                class: "flex min-h-[54px] min-w-0 flex-1 items-center gap-3 py-2 pr-5 md:pr-3.5 text-left active:opacity-70 focus-visible:underline focus-visible:outline-none md:min-h-11",
                 onclick: move |_| on_open.call(opening.clone()),
                 span { class: "flex min-w-0 flex-1 flex-col",
-                    span { class: "line-clamp-2 break-words text-[16px] leading-snug md:text-[14px] {tone}", "{line.title}" }
+                    span { class: "line-clamp-2 break-words text-[17px] leading-snug md:text-[14px] {tone}", "{line.title}" }
                     if let Some(waiting) = line.waiting {
                         span { class: "truncate text-[13px] text-amber-400 md:text-xs", "{waiting}" }
                     }
@@ -776,10 +776,10 @@ fn InCalendar(services: ProjectServices, id: ProjectId) -> Element {
             GroupLabel { label: "In the calendar" }
             div { class: CARD,
                 for event in events {
-                    div { key: "{event.id}", class: "flex min-h-14 items-center gap-3 px-3.5 py-2 md:min-h-12",
-                        span { class: "w-1 shrink-0 self-stretch rounded-full bg-sky-400" }
+                    div { key: "{event.id}", class: "flex min-h-14 items-center gap-3 px-5 py-2 md:min-h-12 md:px-3.5",
+                        span { class: "h-[30px] w-[3px] shrink-0 rounded-full bg-sky-400 md:h-auto md:w-1 md:self-stretch" }
                         div { class: "flex min-w-0 flex-col",
-                            span { class: "truncate text-[16px] leading-snug text-foreground md:text-[14px]", "{event.title}" }
+                            span { class: "truncate text-[17px] leading-snug text-foreground md:text-[14px]", "{event.title}" }
                             span { class: "truncate text-[13px] text-muted-foreground md:text-xs", "{event.at}" }
                         }
                     }
