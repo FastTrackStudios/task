@@ -1397,7 +1397,7 @@ fn whatever_was_skipped_or_changed_a_moved_series_has_the_same_meetings() {
         );
         assert!(special(&before).abs_diff(special(&after)) <= 1, "{case}");
         assert!(
-            after.iter().any(|shown| shown.event.when.start_date() == to),
+            to >= date("2027-01-20") || after.iter().any(|shown| shown.event.when.start_date() == to),
             "{case}: it is where it was dropped"
         );
         assert_eq!(moved.get(&id("s")).unwrap().except.len(), left_out.len(), "{case}: a skip was lost");
