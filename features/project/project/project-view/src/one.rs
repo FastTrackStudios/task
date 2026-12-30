@@ -692,10 +692,10 @@ fn Lines(lines: Vec<Line>, on_tick: EventHandler<TodoId>, on_open: EventHandler<
 /// How far in a row starts, by how deep under its parent it stands.
 fn indent(depth: u8) -> &'static str {
     match depth {
-        0 => "pl-3.5",
-        1 => "pl-11",
-        2 => "pl-[4.625rem]",
-        _ => "pl-[6.5rem]",
+        0 => "pl-5 md:pl-3.5",
+        1 => "pl-14 md:pl-11",
+        2 => "pl-[5.75rem] md:pl-[4.625rem]",
+        _ => "pl-32 md:pl-[6.5rem]",
     }
 }
 
