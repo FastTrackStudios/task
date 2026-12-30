@@ -356,10 +356,10 @@ fn two_days(seed: u64) {
     for device in &mut devices {
         sync(device, &mut node);
     }
-    for peer in 0..PEERS {
-        sync(&mut devices[peer], &mut node);
-        devices[peer].look(now);
-        sync(&mut devices[peer], &mut node);
+    for peer in devices.iter_mut().take(PEERS) {
+        sync(peer, &mut node);
+        peer.look(now);
+        sync(peer, &mut node);
     }
     for device in &mut devices {
         sync(device, &mut node);
