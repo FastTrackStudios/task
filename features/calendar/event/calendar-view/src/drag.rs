@@ -50,7 +50,8 @@ pub enum Gesture {
 pub fn read(message: &str) -> Option<Gesture> {
     let gesture = serde_json::from_str::<Gesture>(message).ok()?;
     let holds = match &gesture {
-        Gesture::Move { start, end, .. } => start < end && *start < DAY && *end > 0,
+        // An event may take no time at all, and is carried like another.
+        Gesture::Move { start, end, .. } => start <= end && *start < DAY && *end >= 0,
         Gesture::Start { start, .. } => (0..DAY).contains(start),
         Gesture::End { end, .. } => (1..=DAY).contains(end),
         Gesture::New { start, end, .. } => *start >= 0 && *end <= DAY && end - start >= SNAP,
@@ -114,6 +115,10 @@ mod tests {
                 end: 1440
             }),
             "an end at midnight is the end of that day"
+        );
+        assert!(
+            read(r#"{"what":"move","id":"a","day":"2026-12-11","start":600,"end":600}"#).is_some(),
+            "one that takes no time can be carried too"
         );
         assert_eq!(read(r#"{"what":"page","by":-1}"#), Some(Gesture::Page { by: -1, week: false }));
         assert_eq!(read(r#"{"what":"key","key":"n"}"#), Some(Gesture::Key { key: "n".into() }));

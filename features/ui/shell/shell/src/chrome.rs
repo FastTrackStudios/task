@@ -2,13 +2,14 @@
 
 use dioxus::prelude::*;
 use kit::{device::use_device, environment::use_environment, section_header::SettingsDoor, signals::set_if_changed};
-use lucide_dioxus::{Feather, PanelLeft, Timer};
+use lucide_dioxus::{Feather, PanelLeft};
 use time::Instant;
 
 use crate::{
     Place,
+    foot::Foot,
     keys::{self, KeyAction, KeyList, Meaning, Press},
-    timer_widget::{Counting, TimerWidget},
+    timer_widget::TimerWidget,
 };
 
 /// Keeps what is visible of the page (`--vv-*`, `--kb`) on its root element.
@@ -42,6 +43,10 @@ pub struct ShellProps {
     /// The running timer, if one is.
     #[props(default)]
     pub running: Option<Running>,
+    /// What it runs on is done already (another device finished it), so the
+    /// frame says so beside its name: the clock still counts.
+    #[props(default)]
+    pub running_done: bool,
     /// Seconds logged today by timers that have stopped: the top bar's total.
     #[props(default)]
     pub logged_today: i64,
@@ -70,13 +75,14 @@ pub struct ShellProps {
     pub children: Element,
 }
 
-/// The frame: top bar, rail and side column on a desk, tab bar on a phone.
+/// The frame: top bar, rail and side column on a desk, the foot on a phone.
 #[component]
 pub fn Shell(props: ShellProps) -> Element {
     let ShellProps {
         current,
         inbox_waiting,
         running,
+        running_done,
         logged_today,
         online,
         connecting,
@@ -140,6 +146,7 @@ pub fn Shell(props: ShellProps) -> Element {
             TopBar {
                 inbox_waiting,
                 running: running.clone(),
+                running_done,
                 logged_today,
                 column: column(),
                 trouble,
@@ -160,19 +167,27 @@ pub fn Shell(props: ShellProps) -> Element {
                 }
                 div { class: "flex min-h-dvh min-w-0 flex-col md:min-h-0 md:flex-1 md:overflow-hidden",
                     // Clear of the status bar at the top of a phone, and of
-                    // the floating tab bar at its foot (a pill and its margin,
-                    // and the home indicator's room).
+                    // the frame's own foot (`--bar`, see `foot`).
                     main {
                         id: "screen",
-                        class: "flex-1 pt-[max(0.75rem,env(safe-area-inset-top,0px))] pb-[calc(6.5rem_+_env(safe-area-inset-bottom,0px))] md:min-h-0 md:overflow-y-auto md:pt-0 md:pb-[env(safe-area-inset-bottom,0px)]",
+                        class: "flex-1 pt-[max(0.75rem,env(safe-area-inset-top,0px))] pb-[var(--bar)] md:min-h-0 md:overflow-y-auto md:pt-0",
                         if let Some(trouble) = trouble {
-                            div { class: "flex justify-center px-4 md:hidden",
-                                ConnectionPill { trouble, class: "mb-3 min-h-11 px-4 text-[13px]", on_go: go }
+                            div { class: "md:hidden",
+                                TroubleLine { trouble, class: "min-h-11 w-full gap-2.5 px-5 text-[14px] text-foreground/60 active:opacity-60", on_go: go }
                             }
                         }
                         {children}
                     }
-                    TabBar { current, inbox_waiting, running, on_go: go, on_capture, on_start_timer }
+                    Foot {
+                        current,
+                        inbox_waiting,
+                        running,
+                        running_done,
+                        on_go: go,
+                        on_capture,
+                        on_start_timer,
+                        on_stop_timer,
+                    }
                 }
             }
             if drawer() {
@@ -261,6 +276,7 @@ pub fn badge(count: usize) -> Option<String> {
 fn TopBar(
     inbox_waiting: usize,
     running: Option<Running>,
+    running_done: bool,
     logged_today: i64,
     column: Option<bool>,
     trouble: Option<Trouble>,
@@ -286,7 +302,7 @@ fn TopBar(
                 span { class: "text-sm font-semibold tracking-tight", "Task" }
                 div { class: "min-w-0 flex-1" }
                 if let Some(trouble) = trouble {
-                    ConnectionPill { trouble, class: "h-7 px-3 text-xs pointer-coarse:h-11", on_go }
+                    TroubleLine { trouble, class: "h-7 gap-2 rounded-full border border-border bg-popover px-3 text-xs text-foreground/90 active:bg-accent pointer-coarse:h-11", on_go }
                 }
                 if let Some(count) = badge(inbox_waiting) {
                     button {
@@ -300,6 +316,7 @@ fn TopBar(
                 }
                 TimerWidget {
                     running,
+                    done: running_done,
                     logged: logged_today,
                     on_go,
                     on_start: on_start_timer,
@@ -342,7 +359,7 @@ fn ColumnButton(shown: bool, class: String, on_column: EventHandler<bool>) -> El
 fn Rail(current: Place, on_go: EventHandler<Place>, on_capture: EventHandler<()>) -> Element {
     rsx! {
         div { class: "flex h-full min-h-0 w-12 flex-col items-center gap-0.5 border-r border-border/60 bg-card/40 py-2 pointer-coarse:w-14 pointer-coarse:gap-1",
-            for place in Place::SCREENS {
+            for place in Place::DESK {
                 button {
                     key: "{place.label()}",
                     r#type: "button",
@@ -379,17 +396,18 @@ fn Rail(current: Place, on_go: EventHandler<Place>, on_capture: EventHandler<()>
 }
 
 /// The side column: each screen by name, the inbox with its count, and how
-/// the connection stands. The same thing is a phone's drawer.
+/// the connection stands. The same thing is a phone's drawer, bigger and with
+/// nothing filled.
 #[component]
 fn SideColumn(current: Place, inbox_waiting: usize, online: Option<bool>, connecting: bool, on_go: EventHandler<Place>) -> Element {
     rsx! {
         div { class: "flex h-full min-h-0 flex-col",
-            div { class: "flex items-center gap-3 px-4 pt-4 pb-3",
-                div { class: "flex size-9 items-center justify-center rounded-xl bg-primary font-black text-primary-foreground", "T" }
-                span { class: "text-base font-semibold leading-tight", "Task" }
+            div { class: "flex h-14 items-center gap-3 px-5 md:h-auto md:px-4 md:pt-4 md:pb-3",
+                div { class: "hidden size-9 items-center justify-center rounded-xl bg-primary font-black text-primary-foreground md:flex", "T" }
+                span { class: "text-[30px] font-bold tracking-tight md:text-base md:font-semibold md:leading-tight md:tracking-normal", "Task" }
             }
-            nav { class: "flex flex-col gap-0.5 px-2", "aria-label": "Screens",
-                for place in Place::SCREENS {
+            nav { class: "flex flex-col pt-2 md:gap-0.5 md:px-2 md:pt-0", "aria-label": "Screens",
+                for place in Place::DESK {
                     SideRow {
                         key: "{place.label()}",
                         place,
@@ -400,7 +418,7 @@ fn SideColumn(current: Place, inbox_waiting: usize, online: Option<bool>, connec
                 }
             }
             div { class: "flex-1" }
-            div { class: "flex flex-col gap-0.5 border-t border-border/60 px-2 py-2",
+            div { class: "flex flex-col border-t border-foreground/8 py-2 md:gap-0.5 md:border-border/60 md:px-2",
                 SideRow { place: Place::Settings, active: current == Place::Settings, count: 0, on_go }
                 Connection { online, connecting }
             }
@@ -411,20 +429,20 @@ fn SideColumn(current: Place, inbox_waiting: usize, online: Option<bool>, connec
 #[component]
 fn SideRow(place: Place, active: bool, count: usize, on_go: EventHandler<Place>) -> Element {
     let look = if active {
-        "bg-accent text-foreground"
+        "font-semibold text-foreground md:bg-accent md:font-normal"
     } else {
-        "text-foreground/80 hover:bg-accent/50 active:bg-accent/60"
+        "text-foreground/70 active:bg-foreground/5 md:text-foreground/80 md:hover:bg-accent/50 md:active:bg-accent/60"
     };
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-11 items-center gap-3 rounded-[10px] px-3 text-[15px] md:min-h-9 md:rounded-md md:text-sm pointer-coarse:min-h-11 {look}",
+            class: "flex min-h-[54px] items-center gap-4 px-5 text-[17px] md:min-h-9 md:gap-3 md:rounded-md md:px-3 md:text-sm md:pointer-coarse:min-h-11 {look}",
             "aria-current": if active { "page" },
             onclick: move |_| on_go.call(place),
-            span { class: "flex size-4 items-center justify-center", {place.icon(16)} }
+            span { class: "flex size-6 items-center justify-center max-md:[&_svg]:size-6 md:size-4", {place.icon(16)} }
             span { class: "flex-1 text-left", "{place.label()}" }
             if let Some(count) = badge(count) {
-                span { class: "rounded-full bg-primary px-1.5 text-[11px] font-semibold tabular-nums text-primary-foreground", "{count}" }
+                span { class: "text-[15px] font-bold tabular-nums text-lilac md:rounded-full md:bg-primary md:px-1.5 md:text-[11px] md:font-semibold md:text-primary-foreground", "{count}" }
             }
         }
     }
@@ -442,10 +460,10 @@ fn Drawer(
     on_close: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div { class: "fixed inset-0 z-40 bg-black/50 md:hidden", onclick: move |_| on_close.call(()) }
+        div { class: "fixed inset-0 z-40 touch-none bg-black/55 md:hidden", onclick: move |_| on_close.call(()) }
         div {
-            class: "fixed inset-y-0 left-0 z-50 flex w-[85vw] max-w-sm animate-slide-in-from-left flex-col overflow-y-auto border-r border-border/60 bg-popover shadow-xl md:hidden",
-            style: "padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);",
+            class: "fixed inset-y-0 left-0 z-50 flex w-[80vw] max-w-sm animate-slide-in-from-left flex-col overflow-y-auto overscroll-contain bg-popover shadow-xl motion-reduce:animate-none md:hidden",
+            style: "padding-top: max(0.75rem, env(safe-area-inset-top, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px);",
             role: "dialog",
             "aria-modal": "true",
             "aria-label": "Menu",
@@ -490,7 +508,7 @@ fn KeySheet(on_close: EventHandler<()>) -> Element {
 pub fn Connection(online: Option<bool>, #[props(default)] connecting: bool) -> Element {
     let (dot, words) = connection_words(online, connecting);
     rsx! {
-        div { class: "flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground", "data-testid": "connection",
+        div { class: "flex items-center gap-2.5 px-5 py-3 text-[14px] text-foreground/45 md:gap-2 md:px-3 md:py-1.5 md:text-xs md:text-muted-foreground", "data-testid": "connection",
             span { class: "size-2 shrink-0 rounded-full {dot}" }
             span { "{words}" }
         }
@@ -526,10 +544,11 @@ fn trouble(online: Option<bool>, sign_in_ended: bool) -> Option<Trouble> {
     }
 }
 
-/// Says the trouble, and leads to Settings. Being offline is only said once
+/// Says the trouble, and leads to Settings: a plain line at the top of a
+/// phone's page, a pill in a desk's top bar. Being offline is only said once
 /// it has lasted.
 #[component]
-fn ConnectionPill(trouble: Trouble, class: String, on_go: EventHandler<Place>) -> Element {
+fn TroubleLine(trouble: Trouble, class: String, on_go: EventHandler<Place>) -> Element {
     let environment = use_environment();
     let mut lasted = use_signal(|| false);
     use_future(move || {
@@ -549,145 +568,12 @@ fn ConnectionPill(trouble: Trouble, class: String, on_go: EventHandler<Place>) -
     rsx! {
         button {
             r#type: "button",
-            class: "flex shrink-0 items-center gap-2 rounded-full border border-border bg-popover font-medium text-foreground/90 active:bg-accent {class}",
+            class: "flex shrink-0 items-center font-medium {class}",
             "aria-live": "polite",
             "data-testid": "trouble",
             onclick: move |_| on_go.call(Place::Settings),
             span { class: "size-2 shrink-0 rounded-full {dot}" }
             "{words}"
-        }
-    }
-}
-
-/// The phone's floating pill of screens, with the capture button beside it.
-/// While a timer runs its clock is on the Timer tab, where it covers nothing.
-#[component]
-fn TabBar(
-    current: Place,
-    inbox_waiting: usize,
-    running: Option<Running>,
-    on_go: EventHandler<Place>,
-    on_capture: EventHandler<()>,
-    on_start_timer: Option<EventHandler<String>>,
-) -> Element {
-    let started = running.map(|running| running.started);
-    rsx! {
-        nav {
-            class: "fixed inset-x-0 bottom-0 z-30 flex items-end gap-2 px-4 md:hidden",
-            style: "padding-bottom: max(0.75rem, calc(env(safe-area-inset-bottom, 0px) - 4px));",
-            "aria-label": "Screens",
-            div { class: "flex h-[3.375rem] flex-1 items-center gap-0.5 rounded-full border border-border/70 bg-popover/95 p-1 shadow-[0_8px_30px_rgb(0_0_0/0.35)] backdrop-blur",
-                for place in Place::SCREENS {
-                    button {
-                        key: "{place.label()}",
-                        r#type: "button",
-                        class: if place == current { "relative flex h-[2.875rem] flex-1 flex-col items-center justify-center rounded-full bg-accent text-foreground" } else { "relative flex h-[2.875rem] flex-1 flex-col items-center justify-center rounded-full text-foreground/80 active:bg-accent/60" },
-                        "aria-label": "{place.label()}",
-                        "aria-current": if place == current { "page" },
-                        onclick: move |_| on_go.call(place),
-                        if let Some(started) = started.filter(|_| place == Place::Timer) {
-                            span { class: "flex size-5 items-center justify-center text-sky-400", {place.icon(19)} }
-                            Counting { started, class: "mt-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums text-sky-400" }
-                        } else {
-                            span { class: "flex size-6 items-center justify-center", {place.icon(22)} }
-                        }
-                        if let Some(count) = badge(inbox_waiting).filter(|_| place == Place::Inbox) {
-                            span { class: "absolute right-[18%] top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none tabular-nums text-primary-foreground", "{count}" }
-                        }
-                    }
-                }
-            }
-            CaptureButton { timing: started.is_some(), on_go, on_capture, on_start_timer }
-        }
-    }
-}
-
-/// How far the capture button travels up to mean "start a timer".
-const SWIPE_TIMER: f64 = 36.0;
-
-/// How far a finger that went down at `from` has lifted the button by `now`:
-/// up counts, down does not.
-fn lifted(from: f64, now: f64) -> f64 {
-    (from - now).max(0.0)
-}
-
-/// Whether letting go there starts a timer.
-fn starts_timer(lift: f64) -> bool {
-    lift >= SWIPE_TIMER
-}
-
-/// A tap captures. A swipe up starts a timer and opens it, for when you are
-/// starting before you know what to call it; while one runs it opens that.
-#[component]
-fn CaptureButton(
-    /// A timer runs already.
-    timing: bool,
-    on_go: EventHandler<Place>,
-    on_capture: EventHandler<()>,
-    on_start_timer: Option<EventHandler<String>>,
-) -> Element {
-    let mut from = use_signal(|| None::<f64>);
-    let mut lift = use_signal(|| 0.0_f64);
-    // A swipe may end in a click too, which is not a tap.
-    let mut swiped = use_signal(|| false);
-    let ready = starts_timer(lift());
-    let class = if ready {
-        "border-primary bg-primary text-primary-foreground transition-transform"
-    } else {
-        "border-border/70 bg-popover/95 text-foreground backdrop-blur active:bg-accent"
-    };
-    let label = if on_start_timer.is_some() {
-        "Capture. Swipe up to start a timer"
-    } else {
-        "Capture"
-    };
-    rsx! {
-        button {
-            r#type: "button",
-            "data-testid": "capture-button",
-            class: "flex size-[3.375rem] shrink-0 touch-none items-center justify-center rounded-full border shadow-[0_8px_30px_rgb(0_0_0/0.35)] {class}",
-            style: if lift() > 0.0 { format!("transform: translateY(-{:.0}px);", lift().min(48.0)) } else { String::new() },
-            "aria-label": "{label}",
-            ontouchstart: move |event: TouchEvent| {
-                swiped.set(false);
-                if on_start_timer.is_some() {
-                    from.set(event.touches().first().map(|touch| touch.client_coordinates().y));
-                }
-            },
-            ontouchmove: move |event: TouchEvent| {
-                if let (Some(from), Some(touch)) = (from(), event.touches().first()) {
-                    set_if_changed(&mut lift, lifted(from, touch.client_coordinates().y).round());
-                }
-            },
-            // A swipe the system takes over ends in a cancel, not an end.
-            ontouchcancel: move |_| {
-                from.set(None);
-                lift.set(0.0);
-            },
-            ontouchend: move |_| {
-                let start = starts_timer(lift());
-                from.set(None);
-                lift.set(0.0);
-                if let Some(on_start) = on_start_timer.filter(|_| start) {
-                    swiped.set(true);
-                    if !timing {
-                        on_start.call(String::new());
-                    }
-                    on_go.call(Place::Timer);
-                }
-            },
-            onclick: move |_| {
-                if swiped() {
-                    swiped.set(false);
-                } else {
-                    on_capture.call(());
-                }
-            },
-            if ready {
-                Timer { size: 22 }
-            } else {
-                Feather { size: 22 }
-            }
         }
     }
 }
@@ -712,12 +598,5 @@ mod tests {
         assert_eq!(trouble(Some(false), false), Some(Trouble::Offline));
         assert_eq!(trouble(Some(false), true), Some(Trouble::SignInEnded));
         assert_eq!(connection_words(None, true).1, "Connecting");
-    }
-
-    #[test]
-    fn a_swipe_up_past_36_pixels_starts_a_timer() {
-        assert!(starts_timer(lifted(800.0, 764.0)));
-        assert!(!starts_timer(lifted(800.0, 765.0)));
-        assert!(!starts_timer(lifted(800.0, 900.0)), "down is not up");
     }
 }

@@ -13,7 +13,8 @@ let from = null;
 const start = (event) => {
   const touch = event.touches[0];
   const up = !!document.querySelector('[data-drawer]');
-  const dialog = !up && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].some((at) => at.getClientRects().length > 0);
+  const over = '[role="dialog"], [aria-modal="true"], [data-menu-sheet]';
+  const dialog = !up && [...document.querySelectorAll(over)].some((at) => at.getClientRects().length > 0);
   const ours = event.touches.length === 1 && window.innerWidth < 768 && !dialog && (up || touch.clientX <= EDGE);
   from = ours ? { x: touch.clientX, y: touch.clientY, up } : null;
 };

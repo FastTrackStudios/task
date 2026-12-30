@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use event::{AppLink, Color, Event, EventAction, Recurrence};
+use event::{AppLink, Color, Event, EventAction, Recurrence, Replaces};
 use event_fake::MemoryEvents;
 use kit::{Device, KitProvider};
 use time::{Instant, When, Zoned};
@@ -11,7 +11,6 @@ use todo::{Placed, Todo, TodoAction};
 use todo_fake::MemoryTodos;
 
 use super::*;
-use crate::plan::move_action;
 
 const NOW: &str = "2026-12-11T10:15:00Z";
 
@@ -337,8 +336,8 @@ fn a_move_of_a_whole_series_is_taken_back_whole() {
     for scope in [Scope::This, Scope::ThisAndFollowing, Scope::All] {
         let meeting = look(&before).into_iter().next().expect("this week's meeting");
         let range = dropped(&meeting, Grab::Move, day("2026-12-10"), 14 * 60, 14 * 60 + 30);
-        let edits = moves(&meeting, range, scope, "standup-later", &before, &env.zone(), &env);
-        let undo = carry_out(&fakes.services(), edits).expect("moved");
+        let edit = move_action(&meeting, range, scope, "standup-later", &env.zone(), &env);
+        let undo = carry_out(&fakes.services(), edit.into_iter().collect()).expect("moved");
         let moved = look(&fakes.events.calendar());
         assert_eq!(
             (moved[0].start.date, moved[0].start.minute),
@@ -348,6 +347,66 @@ fn a_move_of_a_whole_series_is_taken_back_whole() {
         undo.run();
         assert_eq!(fakes.events.calendar(), before, "{scope:?}");
     }
+}
+
+#[test]
+fn a_series_carried_by_a_meeting_with_a_time_of_its_own_takes_it_along() {
+    let fakes = Fakes::new();
+    let mut weekly = Event::new("standup", "Standup", timed("2026-12-04T09:00:00Z", "2026-12-04T09:30:00Z"));
+    weekly.recurrence = Some(Recurrence::new("FREQ=WEEKLY"));
+    fakes.add(weekly);
+    let env = environment();
+    let look = || {
+        shown(
+            &fakes.events.calendar(),
+            &TodoList::new(),
+            &[],
+            View::Month,
+            day("2026-12-11"),
+            &env,
+        )
+        .items
+    };
+    let carry = |from: &str, to: &str, hour: i64, scope: Scope| {
+        let meeting = look().into_iter().find(|item| item.start.date == day(from)).expect("a meeting");
+        let range = dropped(&meeting, Grab::Move, day(to), hour * 60, hour * 60 + 30);
+        let edit = move_action(&meeting, range, scope, "unused", &env.zone(), &env);
+        carry_out(&fakes.services(), edit.into_iter().collect()).expect("moved")
+    };
+    carry("2026-12-11", "2026-12-11", 14, Scope::This);
+    let before = fakes.events.calendar();
+    let undo = carry("2026-12-11", "2026-12-10", 15, Scope::All);
+    let starts: Vec<(Date, u16)> = look().iter().map(|item| (item.start.date, item.start.minute)).collect();
+    assert!(
+        starts.contains(&(day("2026-12-10"), 15 * 60)),
+        "the one that was carried: {starts:?}"
+    );
+    assert!(starts.contains(&(day("2026-12-17"), 15 * 60)), "and the others with it: {starts:?}");
+    undo.run();
+    assert_eq!(fakes.events.calendar(), before);
+}
+
+#[test]
+fn a_meeting_that_is_here_without_its_series_moves_by_itself() {
+    let fakes = Fakes::new();
+    let mut alone = Event::new(
+        "council@2026-12-11",
+        "Council",
+        timed("2026-12-11T09:00:00Z", "2026-12-11T10:00:00Z"),
+    );
+    alone.of = Some(Replaces {
+        series: EventId("council".into()),
+        occurrence: day("2026-12-11"),
+    });
+    fakes.add(alone);
+    let env = environment();
+    let look = || shown(&fakes.events.calendar(), &TodoList::new(), &[], View::Day, day("2026-12-11"), &env).items;
+    let council = look().remove(0);
+    assert!(!plan::needs_scope(&council), "there is no series to ask about");
+    let range = dropped(&council, Grab::Move, day("2026-12-11"), 14 * 60, 15 * 60);
+    let edit = move_action(&council, range, Scope::All, "unused", &env.zone(), &env);
+    carry_out(&fakes.services(), edit.into_iter().collect()).expect("moved");
+    assert_eq!(look()[0].start.minute, 14 * 60);
 }
 
 #[test]

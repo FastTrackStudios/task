@@ -4,14 +4,16 @@
 //! - **Desktop (`md` and wider).** A top bar (the side column's toggle, the
 //!   inbox's count, the timer: a box to start one, the running clock with
 //!   Switch, Pause and Stop, today's total; the capture button), an icon rail
-//!   on the left (the five screens, capture, and Settings at its foot), a side
+//!   on the left (the screens, capture, and Settings at its foot), a side
 //!   column naming each screen, and the screen. The column opens by itself
 //!   only from `lg` (1024px); the device keeps what the person chose.
-//! - **Phone.** The page starts at the top of the screen. A floating pill of
-//!   the five screens along the bottom, with the running clock on its Timer
-//!   tab, and the capture button beside it (a swipe up starts a timer).
-//!   Settings is on every page's header (`kit::section_header`), and in the
-//!   drawer a swipe from the left edge opens.
+//! - **Phone** (`foot`). The page starts at the top of the screen. Flush at
+//!   the bottom five of the screens as symbols with their words (the projects
+//!   are a switch on the to-dos), and the capture
+//!   button (a swipe up starts a timer); over them, while a timer runs, a row
+//!   with its name, its clock and Stop. Settings is on every page's header
+//!   (`kit::section_header`), and in the drawer a swipe from the left edge
+//!   opens.
 //! - **The keys** ([`keys`]): one table, heard anywhere in the window, listed
 //!   in Settings and by `?`.
 //! - **The connection**: said in the side column, and in a pill on any screen
@@ -30,6 +32,7 @@
 
 pub mod chrome;
 pub mod composer;
+mod foot;
 pub mod keys;
 pub mod landing;
 pub mod nudges;

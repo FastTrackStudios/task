@@ -59,6 +59,8 @@ const FIELD: &str = "bg-transparent text-xs text-foreground outline-none placeho
 #[component]
 pub(crate) fn TimerWidget(
     running: Option<Running>,
+    /// It runs on something that is done already.
+    done: bool,
     /// Seconds logged today, without the running clock.
     logged: i64,
     on_go: EventHandler<Place>,
@@ -102,6 +104,9 @@ pub(crate) fn TimerWidget(
                     LiveDot {}
                     if !running.what.is_empty() {
                         span { class: "max-w-[10rem] truncate text-xs text-foreground", "{running.what}" }
+                    }
+                    if done {
+                        span { class: "text-xs text-muted-foreground", "done already" }
                     }
                     Counting { started, class: "font-mono text-sm font-semibold tabular-nums text-sky-400" }
                 }

@@ -1,7 +1,8 @@
 //! The few general components the kept screens draw with: a button, headings
 //! and text, a keyboard hint and a skeleton. Their classes are architect-ui's
 //! (shadcn "maia"), as old Task drew them, so the look is the same; the
-//! rewrite does not depend on architect-ui.
+//! rewrite does not depend on architect-ui. On a phone a button is glass or a
+//! word alone: the one bright thing there is the frame's capture button.
 
 use dioxus::prelude::*;
 
@@ -32,12 +33,18 @@ impl ButtonVariant {
     /// The classes of the look.
     pub fn classes(self) -> &'static str {
         match self {
-            ButtonVariant::Primary => "bg-primary text-primary-foreground hover:bg-primary/80",
-            ButtonVariant::Secondary => "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-            ButtonVariant::Outline => "border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
-            ButtonVariant::Ghost => "text-foreground hover:bg-accent hover:text-accent-foreground",
+            ButtonVariant::Primary => {
+                "bg-foreground/10 font-semibold text-foreground md:bg-primary md:font-medium md:text-primary-foreground md:hover:bg-primary/80"
+            }
+            ButtonVariant::Secondary => {
+                "bg-foreground/[0.07] text-foreground md:bg-secondary md:text-secondary-foreground md:hover:bg-secondary/80"
+            }
+            ButtonVariant::Outline => {
+                "text-foreground/70 md:border-border md:bg-background md:text-foreground md:hover:bg-accent md:hover:text-accent-foreground"
+            }
+            ButtonVariant::Ghost => "text-foreground/70 md:text-foreground md:hover:bg-accent md:hover:text-accent-foreground",
             ButtonVariant::Destructive => {
-                "bg-destructive/10 hover:bg-destructive/20 text-destructive dark:bg-destructive/20 dark:hover:bg-destructive/30"
+                "text-destructive md:bg-destructive/10 md:hover:bg-destructive/20 md:dark:bg-destructive/20 md:dark:hover:bg-destructive/30"
             }
             ButtonVariant::Link => "text-primary underline-offset-4 hover:underline border-none",
         }
@@ -45,17 +52,17 @@ impl ButtonVariant {
 }
 
 impl ButtonSize {
-    /// The classes of the size.
+    /// The classes of the size. A phone has one: a finger's 44px at least.
     pub fn classes(self) -> &'static str {
         match self {
-            ButtonSize::Small => "h-8 gap-1 px-3 rounded-lg",
-            ButtonSize::Medium => "h-9 gap-1.5 px-3 rounded-lg",
-            ButtonSize::Large => "h-10 gap-1.5 px-4 rounded-lg",
+            ButtonSize::Small => "h-11 gap-1.5 px-4 rounded-full md:h-8 md:gap-1 md:px-3 md:rounded-lg",
+            ButtonSize::Medium => "h-11 gap-1.5 px-4 rounded-full md:h-9 md:px-3 md:rounded-lg",
+            ButtonSize::Large => "h-12 gap-1.5 px-6 rounded-full md:h-10 md:px-4 md:rounded-lg",
         }
     }
 }
 
-const BUTTON_BASE: &str = "inline-flex items-center justify-center font-medium border border-transparent bg-clip-padding text-sm transition-colors focus-visible:outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&_svg:not([class*='size-'])]:size-4";
+const BUTTON_BASE: &str = "inline-flex items-center justify-center font-medium border border-transparent bg-clip-padding text-[16px] transition-colors active:opacity-60 md:text-sm md:active:opacity-100 focus-visible:outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&_svg:not([class*='size-'])]:size-4";
 
 /// The classes of a button of this look and size, with `extra` last so it
 /// wins a conflict.

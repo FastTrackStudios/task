@@ -32,10 +32,7 @@ pub struct Finish {
 /// Why `todo` refuses it: it is gone, or finished already.
 pub fn finish(todos: &TodoList, log: &TimerLog, id: &TodoId, now: Instant, today: Date) -> Result<Finish, TodoError> {
     let before = todos.get(id).ok_or_else(|| TodoError::NoSuchTodo { id: id.clone() })?;
-    let action = TodoAction::Complete {
-        id: id.clone(),
-        on: today,
-    };
+    let action = TodoAction::Complete { id: id.clone(), on: today };
     let after = todos.apply(&action)?;
     let clock = log.running().filter(|entry| is_ended(entry, todos, &after));
     Ok(Finish {

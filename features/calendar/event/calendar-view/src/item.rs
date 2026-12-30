@@ -6,7 +6,7 @@
 //! was not one (an app's `studio:set:cya_2026-11-19`, a CalDAV `UID`). Here
 //! an id is a plain string end to end, and no conversion can refuse it.
 
-use event::{Color, Shown};
+use event::{Calendar, Color, Event, Shown};
 use kit::Environment;
 use time::{Date, DateTime, Duration, Instant, TimeOfDay, When, Zone, Zones};
 use todo::Todo;
@@ -135,17 +135,23 @@ fn when_moments(when: &When, zone: &Zone, zones: &impl Zones) -> Option<(bool, M
 }
 
 /// An event laid out by the calendar, as an item. An event stored with an
-/// app link is that app's: read-only when it says so.
-pub fn from_shown(shown: &Shown, zone: &Zone, zones: &impl Zones) -> Option<Item> {
+/// app link is that app's: read-only when it says so. A meeting whose series
+/// is not in `calendar` (one can be invited to just the one) is an event by
+/// itself: there is nothing else to ask about, or to change.
+pub fn from_shown(shown: &Shown, calendar: &Calendar, zone: &Zone, zones: &impl Zones) -> Option<Item> {
     let (all_day, start, end) = when_moments(&shown.event.when, zone, zones)?;
+    let series = shown
+        .series
+        .as_ref()
+        .filter(|series| calendar.get(series).is_some_and(Event::is_recurring));
     let source = match &shown.event.app {
         Some(link) if link.read_only => Source::App {
             app: link.app.clone(),
             link: link.link.clone(),
         },
         _ => Source::Event {
-            series: shown.series.as_ref().map(|series| series.0.clone()),
-            occurrence: shown.occurrence,
+            series: series.map(|series| series.0.clone()),
+            occurrence: shown.occurrence.filter(|_| series.is_some()),
         },
     };
     Some(Item {

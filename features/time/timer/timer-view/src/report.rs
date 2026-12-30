@@ -1,5 +1,6 @@
 //! Where a week went: its days as columns, then its projects and the people
-//! they are for, each with its time.
+//! they are for, each with its time. A card beside the entries where there is
+//! room; on a phone it stands in a sheet, with no card of its own.
 
 use dioxus::prelude::*;
 use kit::{
@@ -18,7 +19,7 @@ use crate::{
 /// How many projects or people show before the rest is asked for.
 const FIRST: usize = 8;
 
-const TURN: &str = "flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground active:scale-95 disabled:pointer-events-none disabled:opacity-30 md:size-9";
+const TURN: &str = "flex size-11 shrink-0 items-center justify-center text-foreground/70 active:opacity-60 disabled:pointer-events-none disabled:opacity-30 md:size-9 md:rounded-full md:text-muted-foreground md:transition-colors md:hover:bg-foreground/[0.07] md:hover:text-foreground md:active:scale-95 md:active:opacity-100 md:disabled:opacity-30";
 
 /// The report of one week, and the way to the others.
 #[component]
@@ -28,7 +29,7 @@ pub(crate) fn Report(
     on_turn: EventHandler<i64>,
 ) -> Element {
     rsx! {
-        div { class: "flex flex-col gap-5 rounded-2xl border border-border/70 bg-card p-4",
+        div { class: "flex flex-col gap-6 px-5 pb-4 md:gap-5 md:rounded-2xl md:border md:border-border/70 md:bg-card md:p-4",
             div { class: "flex items-center gap-1",
                 button {
                     r#type: "button",
@@ -36,11 +37,11 @@ pub(crate) fn Report(
                     "aria-label": "Week before",
                     disabled: !report.earlier,
                     onclick: move |_| on_turn.call(1),
-                    ChevronLeft { size: 20 }
+                    ChevronLeft { size: 20, class: "size-6 md:size-5" }
                 }
                 div { class: "flex min-w-0 flex-1 flex-col items-center",
-                    span { class: "max-w-full truncate text-[13px] text-muted-foreground", "{report.label}" }
-                    span { class: "text-[22px] font-semibold leading-7 tabular-nums", Length { live: report.total } }
+                    span { class: "max-w-full truncate text-[15px] text-foreground/50 md:text-[13px] md:text-muted-foreground", "{report.label}" }
+                    span { class: "text-[28px] font-semibold leading-9 tracking-tight tabular-nums md:text-[22px] md:leading-7 md:tracking-normal", Length { live: report.total } }
                 }
                 button {
                     r#type: "button",
@@ -48,7 +49,7 @@ pub(crate) fn Report(
                     "aria-label": "Week after",
                     disabled: !report.later,
                     onclick: move |_| on_turn.call(-1),
-                    ChevronRight { size: 20 }
+                    ChevronRight { size: 20, class: "size-6 md:size-5" }
                 }
             }
             Columns { days: report.days }
@@ -126,14 +127,14 @@ fn Shares(title: String, shares: Vec<Share>) -> Element {
     let shown = if all() { count } else { FIRST };
     rsx! {
         div { class: "flex flex-col gap-3",
-            h3 { class: "text-[13px] font-medium text-muted-foreground", "{title}" }
+            h3 { class: "text-[15px] font-semibold text-foreground/50 md:text-[13px] md:font-medium md:text-muted-foreground", "{title}" }
             for (line , seconds) in shares.into_iter().zip(seconds).take(shown) {
                 Bar { key: "{line.key}", line, seconds, most }
             }
             if count > FIRST {
                 button {
                     r#type: "button",
-                    class: "min-h-11 self-start text-[14px] text-muted-foreground hover:text-foreground md:min-h-8",
+                    class: "min-h-11 self-start text-base font-medium text-foreground/70 active:opacity-60 md:min-h-8 md:text-[14px] md:font-normal md:text-muted-foreground md:hover:text-foreground md:active:opacity-100",
                     onclick: move |_| all.toggle(),
                     if all() { "Show fewer" } else { "Show all {count}" }
                 }
@@ -153,7 +154,7 @@ fn Bar(line: Share, seconds: i64, most: i64) -> Element {
     let name = if line.unfiled { "text-muted-foreground" } else { "text-foreground" };
     rsx! {
         div { class: "flex flex-col gap-1.5",
-            div { class: "flex items-baseline justify-between gap-3 text-[15px] leading-5",
+            div { class: "flex items-baseline justify-between gap-3 text-[17px] leading-[22px] md:text-[15px] md:leading-5",
                 span { class: "line-clamp-2 min-w-0 break-words {name}", "{line.name}" }
                 span { class: "shrink-0 tabular-nums text-muted-foreground", Length { live: line.time } }
             }

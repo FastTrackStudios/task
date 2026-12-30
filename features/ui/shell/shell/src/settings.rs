@@ -51,9 +51,9 @@ pub fn SettingsView(
     on_pick_org: EventHandler<String>,
 ) -> Element {
     rsx! {
-        div { class: "mx-auto flex w-full max-w-2xl flex-col pt-1 pb-8 md:pt-6", "data-testid": "settings",
+        div { class: "mx-auto flex w-full max-w-2xl flex-col pb-8 md:pt-6", "data-testid": "settings",
             SectionHeader { title: "Settings", more: More::Nothing }
-            div { class: "flex flex-col gap-4 px-4 pt-2",
+            div { class: "flex flex-col gap-7 px-3 pt-3 md:gap-4 md:px-4 md:pt-2",
                 AccountSection { account, connecting, on_sign_in, on_sign_out, on_pick_org }
                 LookSection {}
                 section { class: "hidden md:block",
@@ -127,10 +127,10 @@ fn AccountSection(
                     }
                 }
                 if asked {
-                    label { class: "flex min-h-[54px] items-center gap-6 px-4 text-[16px] text-foreground",
+                    label { class: "flex min-h-[54px] items-center gap-6 px-4 text-[17px] text-foreground md:text-[16px]",
                         span { class: "shrink-0", "Drive node" }
                         input {
-                            class: "min-w-0 flex-1 bg-transparent py-3 text-right text-[16px] text-muted-foreground outline-none placeholder:text-muted-foreground/60 focus:text-foreground",
+                            class: "min-w-0 flex-1 bg-transparent py-3 text-right text-[17px] text-foreground/45 outline-none placeholder:text-foreground/30 focus:text-foreground md:text-[16px] md:text-muted-foreground md:placeholder:text-muted-foreground/60 md:focus:text-foreground",
                             r#type: "url",
                             autocapitalize: "off",
                             autocomplete: "off",
@@ -171,7 +171,7 @@ fn AccountSection(
                 }
             }
             if let Some(message) = message {
-                p { class: "px-4 pb-1 text-[15px] text-rose-400", role: "alert", "{message}" }
+                p { class: "px-2 pt-3 text-[15px] text-destructive md:px-4 md:pt-0 md:pb-1 md:text-rose-400", role: "alert", "{message}" }
             }
         }
     }
@@ -207,9 +207,9 @@ fn LookSection() -> Element {
 #[component]
 fn Line(label: String, children: Element) -> Element {
     rsx! {
-        div { class: "flex min-h-[54px] items-center justify-between gap-6 px-4 py-2.5 text-[16px] text-foreground",
+        div { class: "flex min-h-[54px] items-center justify-between gap-6 px-4 py-2.5 text-[17px] text-foreground md:text-[16px]",
             span { class: "shrink-0", "{label}" }
-            div { class: "min-w-0 text-right text-muted-foreground [overflow-wrap:anywhere]", {children} }
+            div { class: "min-w-0 text-right text-foreground/45 [overflow-wrap:anywhere] md:text-muted-foreground", {children} }
         }
     }
 }
@@ -223,11 +223,15 @@ fn ActionLine(
     #[props(default)] disabled: bool,
     on_click: EventHandler<()>,
 ) -> Element {
-    let tone = if main { "font-semibold text-primary" } else { "text-foreground" };
+    let tone = if main {
+        "font-semibold text-lilac md:text-primary"
+    } else {
+        "text-foreground"
+    };
     rsx! {
         button {
             r#type: "button",
-            class: "flex min-h-[54px] w-full items-center gap-3 px-4 text-left text-[16px] hover:bg-foreground/[0.04] active:bg-foreground/[0.06] disabled:opacity-60 {tone}",
+            class: "flex min-h-[54px] w-full items-center gap-3 px-4 text-left text-[17px] hover:bg-foreground/[0.04] active:bg-foreground/5 disabled:opacity-60 md:text-[16px] md:active:bg-foreground/[0.06] {tone}",
             // The attribute's presence disables, whatever its value.
             disabled: if disabled { Some("true") } else { None },
             onclick: move |_| on_click.call(()),

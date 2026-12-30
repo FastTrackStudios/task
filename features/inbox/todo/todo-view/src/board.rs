@@ -7,6 +7,10 @@
 //! Ported from old Task's `task_board.rs`, `task_proto::relevance` (the gates
 //! of `@home`, `@evening`), `tasks.rs`' filter facets, `kanban.rs` and the
 //! board's key model in `tasks_app.rs`.
+//!
+//! Decided against: showing one next action per project and folding the rest
+//! away. Old Task had given it up too, because work out of sight is work
+//! forgotten; a long project folds under its own heading instead.
 
 use std::{cmp::Reverse, collections::BTreeSet};
 
@@ -116,10 +120,64 @@ impl Sort {
     }
 }
 
+/// Which to-dos the list is about: the words under a phone's title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    /// All there is to do, by when.
+    #[default]
+    Active,
+    /// What someone else has to answer first.
+    Waiting,
+    /// What says no day at all.
+    Someday,
+    /// What is finished.
+    Done,
+}
+
+impl View {
+    pub const ALL: [View; 4] = [View::Active, View::Waiting, View::Someday, View::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Active => "Active",
+            View::Waiting => "Waiting",
+            View::Someday => "Someday",
+            View::Done => "Done",
+        }
+    }
+
+    /// How a device remembers it.
+    pub fn word(self) -> &'static str {
+        match self {
+            View::Active => "active",
+            View::Waiting => "waiting",
+            View::Someday => "someday",
+            View::Done => "done",
+        }
+    }
+
+    /// The one a device remembered, Active for a word it doesn't know.
+    pub fn from_word(word: &str) -> View {
+        View::ALL.into_iter().find(|view| view.word() == word).unwrap_or_default()
+    }
+
+    /// What it says with nothing in it.
+    pub fn nothing(self) -> &'static str {
+        match self {
+            View::Active => "Nothing to do right now",
+            View::Waiting => "Waiting for nobody",
+            View::Someday => "Nothing left for someday",
+            View::Done => "Nothing done yet",
+        }
+    }
+}
+
 /// What the header chips and the filter sheet say. All of it is kept per
 /// device (`remember`), so the list is as it was left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filters {
+    /// Which to-dos it is about. The board has a column for each instead.
+    pub view: View,
     /// Hide what is finished.
     pub active: bool,
     /// Hide what doesn't fit where I am.
@@ -135,6 +193,7 @@ pub struct Filters {
 impl Default for Filters {
     fn default() -> Filters {
         Filters {
+            view: View::default(),
             active: true,
             relevant: true,
             location: String::new(),
@@ -151,7 +210,8 @@ impl Filters {
         self.picks.len() + usize::from(!self.search.trim().is_empty())
     }
 
-    /// The same with no picks and no search: what Clear does.
+    /// The same with no picks and no search, about the same to-dos: what
+    /// Clear does.
     pub fn cleared(&self) -> Filters {
         Filters {
             picks: BTreeSet::new(),
@@ -293,7 +353,7 @@ impl Held {
         }
     }
 
-    /// The foot of the list: "2 to-dos wait for @errands, @home." At most
+    /// The foot of the list: "2 to-dos wait for @errands, @home". At most
     /// three places are named, so it stays one line.
     pub fn phrase(&self) -> Option<String> {
         if self.elsewhere == 0 {
@@ -305,9 +365,9 @@ impl Held {
             places.push_str(&format!(" and {} more", self.waiting_for.len() - 3));
         }
         Some(if places.is_empty() {
-            format!("{} {what}.", self.elsewhere)
+            format!("{} {what}", self.elsewhere)
         } else {
-            format!("{} {what} for {places}.", self.elsewhere)
+            format!("{} {what} for {places}", self.elsewhere)
         })
     }
 }
@@ -332,8 +392,9 @@ pub struct Visible<'a> {
     pub held: Held,
 }
 
-/// Apply the chips, the picks and the search to the list. What is searched
-/// for is found wherever I am: a search looks past Relevant.
+/// Apply the view, the chips, the picks and the search to the list. What is
+/// searched for is found wherever I am: a search looks past Relevant, and so
+/// does every view but Active, which alone is about what to do now.
 pub fn filter<'a>(
     todos: &'a TodoList,
     timers: &TimerLog,
@@ -346,18 +407,24 @@ pub fn filter<'a>(
     let mut waiting_for = BTreeSet::new();
     let mut shown = Vec::new();
     let mut triage = Vec::new();
-    let searching = !filters.search.trim().is_empty();
+    let here_and_now = filters.relevant && filters.view == View::Active && filters.search.trim().is_empty();
     for todo in todos.iter() {
         let project = todo.project.as_ref().and_then(|id| name_in(names, &id.0));
         if !passes_picks(&facet_keys(todo), &filters.picks) || !has_words(todo, project, &filters.search) {
             continue;
         }
-        if filters.active && !todo.is_open() {
-            held.done += 1;
+        let looks_at = match filters.view {
+            View::Active => !filters.active || todo.is_open(),
+            View::Waiting => todo.status == Status::Waiting,
+            View::Someday => todo.is_open() && todo.status != Status::Waiting,
+            View::Done => !todo.is_open(),
+        };
+        if !looks_at {
+            held.done += usize::from(filters.view == View::Active);
             continue;
         }
         let moving = timers.in_progress(&For::Todo(todo.id.0.clone()));
-        if filters.relevant && !searching && todo.is_open() && !is_relevant(todo, moving, today, here) {
+        if here_and_now && todo.is_open() && !is_relevant(todo, moving, today, here) {
             held.elsewhere += 1;
             waiting_for.extend(todo.contexts.iter().map(|context| format!("@{}", context_name(context))));
             continue;
@@ -585,6 +652,18 @@ pub fn moves(act: &Act, todo: &Todo, moving: bool, today: Date) -> Vec<Move> {
         out.insert(0, Move::Stop);
     }
     out
+}
+
+/// Whether a change from `before` to `after` left the clock running on a
+/// to-do nobody works on any more: a subtask that was finished, or went, with
+/// its parent. A clock on a to-do this device had not heard of is left alone.
+pub fn left_running(before: &TodoList, after: &TodoList, log: &TimerLog) -> bool {
+    let Some(For::Todo(id)) = log.running().map(|entry| entry.on) else {
+        return false;
+    };
+    let id = TodoId(id);
+    let is_work = |list: &TodoList| list.get(&id).is_some_and(|todo| todo.is_open() && todo.status != Status::Waiting);
+    is_work(before) && !is_work(after)
 }
 
 /// What `key` asks for on the focused to-do: `x` complete or reopen, `s`
@@ -853,7 +932,7 @@ mod tests {
         assert_eq!(seen.shown.len(), 1);
         assert_eq!(seen.held.waiting_for, ["@errands", "@home"]);
         assert_eq!(seen.held.note().as_deref(), Some("2 for later or elsewhere"));
-        assert_eq!(seen.held.phrase().as_deref(), Some("2 to-dos wait for @errands, @home."));
+        assert_eq!(seen.held.phrase().as_deref(), Some("2 to-dos wait for @errands, @home"));
         let at_home = filter(&todos, &TimerLog::new(), &[], &Filters::default(), day(TODAY), &here("home", 600));
         assert!(at_home.shown.iter().any(|todo| todo.id.0 == "1"), "being at home opens @home");
     }
@@ -1022,6 +1101,62 @@ mod tests {
     }
 
     #[test]
+    fn a_subtask_that_goes_with_its_parent_leaves_no_clock_running() {
+        let parent = todo("p", "Plan release");
+        let mut part = todo("s", "Write notes");
+        part.parent = Some(parent.id.clone());
+        let before = list([parent.clone(), part, todo("o", "Other")]);
+        let running = |id: &str| {
+            TimerLog::from_entries([timer::Entry {
+                id: timer::EntryId("e".into()),
+                start: Instant(0),
+                end: None,
+                description: String::new(),
+                on: For::Todo(id.into()),
+            }])
+        };
+        let after = before
+            .apply(&TodoAction::Complete {
+                id: parent.id,
+                on: day(TODAY),
+            })
+            .expect("allowed");
+        assert!(left_running(&before, &after, &running("s")));
+        assert!(!left_running(&before, &after, &running("o")), "it is still open");
+        assert!(!left_running(&before, &after, &running("elsewhere")), "nothing here says it ended");
+        assert!(!left_running(&before, &after, &TimerLog::new()));
+    }
+
+    #[test]
+    fn each_view_is_about_its_own_to_dos() {
+        let open = todo("open", "a");
+        let mut waits = todo("waits", "b");
+        waits.status = Status::Waiting;
+        waits.contexts.insert("@home".into());
+        let mut elsewhere = todo("elsewhere", "c");
+        elsewhere.contexts.insert("@home".into());
+        let mut done = todo("done", "d");
+        done.status = Status::Done;
+        let todos = list([open, waits, elsewhere, done]);
+        let seen = |view: View| {
+            let filters = Filters {
+                view,
+                ..Filters::default()
+            };
+            let seen = filter(&todos, &TimerLog::new(), &[], &filters, day(TODAY), &here("studio", 600));
+            let mut ids: Vec<String> = seen.shown.iter().chain(&seen.triage).map(|todo| todo.id.0.clone()).collect();
+            ids.sort();
+            (ids, seen.held.done, seen.held.elsewhere)
+        };
+        assert_eq!(seen(View::Active), (vec!["open".to_string()], 1, 2));
+        assert_eq!(seen(View::Waiting), (vec!["waits".to_string()], 0, 0), "wherever I am");
+        assert_eq!(seen(View::Someday), (vec!["elsewhere".to_string(), "open".to_string()], 0, 0));
+        assert_eq!(seen(View::Done), (vec!["done".to_string()], 0, 0));
+        assert!(View::ALL.into_iter().all(|view| View::from_word(view.word()) == view));
+        assert_eq!(View::from_word("nonsense"), View::Active);
+    }
+
+    #[test]
     fn a_finished_one_opens_before_it_ends_another_way_or_waits() {
         let today = day(TODAY);
         let mut item = todo("t", "Mix");
@@ -1149,7 +1284,7 @@ mod tests {
             elsewhere: 6,
             waiting_for: ["@a", "@b", "@c", "@d", "@e"].map(String::from).to_vec(),
         };
-        assert_eq!(held.phrase().as_deref(), Some("6 to-dos wait for @a, @b, @c and 2 more."));
+        assert_eq!(held.phrase().as_deref(), Some("6 to-dos wait for @a, @b, @c and 2 more"));
     }
 
     #[test]

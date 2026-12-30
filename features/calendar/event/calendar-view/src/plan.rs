@@ -225,7 +225,8 @@ pub fn can_edit(item: &Item) -> bool {
 
 /// The action that moves or resizes an item to `range`, for a chosen
 /// `scope` (ignored for one that is not recurring). `new_id` names the later
-/// half when a series is split.
+/// half when a series is split. One action is all it takes: the calendar moves
+/// a series together with the meetings in it that have a time of their own.
 pub fn move_action(item: &Item, range: (Moment, Moment), scope: Scope, new_id: &str, zone: &Zone, zones: &impl Zones) -> Option<EditOf> {
     match &item.source {
         Source::App { .. } => None,
@@ -263,40 +264,6 @@ pub fn move_action(item: &Item, range: (Moment, Moment), scope: Scope, new_id: &
     }
 }
 
-/// Everything a move or a resize takes. A meeting that was changed before is
-/// an event of its own beside its series and keeps its time when the series
-/// moves, so it is told as well: else the one that was carried would be the
-/// one that stays where it was.
-pub fn moves(
-    item: &Item,
-    range: (Moment, Moment),
-    scope: Scope,
-    new_id: &str,
-    calendar: &Calendar,
-    zone: &Zone,
-    zones: &impl Zones,
-) -> Vec<EditOf> {
-    let mut edits: Vec<EditOf> = move_action(item, range, scope, new_id, zone, zones).into_iter().collect();
-    let own = EventId(item.key.clone());
-    if needs_scope(item)
-        && scope != Scope::This
-        && calendar.get(&own).is_some()
-        && let Some(when) = when_of(item, range, zone, zones)
-    {
-        edits.push(EditOf::Event(EventAction::Edit {
-            id: own,
-            scope: Scope::All,
-            occurrence: None,
-            change: Change {
-                when: Some(when),
-                ..Change::default()
-            },
-            new_id: None,
-        }));
-    }
-    edits
-}
-
 /// The action that deletes an item (or some meetings of it).
 pub fn delete_action(item: &Item, scope: Scope) -> Option<EditOf> {
     match &item.source {
@@ -324,6 +291,7 @@ pub fn delete_action(item: &Item, scope: Scope) -> Option<EditOf> {
 /// An action for the event store or for the to-do store. Deleting a placed
 /// to-do from the calendar only takes it out of time: the to-do stays.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "short-lived values, built and carried out in one gesture")]
 pub enum EditOf {
     Event(EventAction),
     Todo(TodoAction),
@@ -480,22 +448,6 @@ mod tests {
         assert_eq!(gap_event(600, 660, Some(640)), (645, 660));
         assert_eq!(gap_event(600, 660, Some(655)), (600, 660), "too little is left of it");
         assert_eq!(gap_event(600, 840, Some(500)), (600, 660));
-    }
-
-    #[test]
-    fn a_meeting_with_a_time_of_its_own_goes_along_when_its_series_moves() {
-        let range = (Moment::new(day("2026-12-11"), 600), Moment::new(day("2026-12-11"), 660));
-        let mut moved = meeting();
-        moved.key = "standup@2026-12-11".into();
-        let of = |scope: Scope, calendar: &Calendar| moves(&moved, range, scope, "x", calendar, &Zone::utc(), &FixedZones).len();
-        let when = timed_when(day("2026-12-11"), 540, 600, &Zone::utc(), &FixedZones).expect("a time");
-        let own = Calendar::from_events([event::Event::new("standup@2026-12-11", "Standup", when)]);
-        assert_eq!((of(Scope::All, &own), of(Scope::This, &own)), (2, 1));
-        assert_eq!(
-            of(Scope::All, &Calendar::new()),
-            1,
-            "one its rule lays out has nothing of its own to tell"
-        );
     }
 
     #[test]

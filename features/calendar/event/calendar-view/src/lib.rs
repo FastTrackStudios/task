@@ -58,7 +58,7 @@ use grid::week_of;
 pub use item::{AppItem, Item, Moment, Source};
 use month::Month;
 use plan::{
-    Command, EditOf, Grab, NEW_LENGTH, View, days_of, delete_action, dropped, key_command, moves, needs_scope, new_day, new_start,
+    Command, EditOf, Grab, NEW_LENGTH, View, days_of, delete_action, dropped, key_command, move_action, needs_scope, new_day, new_start,
     place_back, place_todo, shifted, step, take_back, timed_when,
 };
 use planner::Planner;
@@ -131,7 +131,7 @@ pub fn shown(calendar: &Calendar, todos: &TodoList, app_items: &[AppItem], view:
             calendar
                 .range(environment, &window, &[])
                 .iter()
-                .filter_map(|shown| item::from_shown(shown, &zone, environment)),
+                .filter_map(|shown| item::from_shown(shown, calendar, &zone, environment)),
         );
     }
     items.extend(
@@ -324,19 +324,11 @@ pub fn CalendarView(
         }
     });
     let apply_move = use_callback({
-        let (session, environment) = (session.clone(), environment.clone());
+        let environment = environment.clone();
         move |(item, range, scope): (Item, (Moment, Moment), Scope)| {
-            let edits = moves(
-                &item,
-                range,
-                scope,
-                &environment.new_id(),
-                &session.borrow().calendar,
-                &environment.zone(),
-                &environment,
-            );
+            let edit = move_action(&item, range, scope, &environment.new_id(), &environment.zone(), &environment);
             let to = placed_words(range.0, range.1, item.all_day);
-            carry.call((edits, "Moved", format!("{}, {to}", item.title)));
+            carry.call((edit.into_iter().collect(), "Moved", format!("{}, {to}", item.title)));
         }
     });
     let put = use_callback(move |(item, range): (Item, (Moment, Moment))| {

@@ -34,6 +34,15 @@
     --color-lilac: var(--lilac);
 }
 
+/* A phone's sheet comes up from the edge it stands on: `animate-sheet-in`. */
+@theme {
+    --animate-sheet-in: sheet-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+
+    @keyframes sheet-in {
+        from { transform: translateY(100%); }
+    }
+}
+
 /*
  * What the frame's foot covers, for whatever sits at a page's own bottom edge
  * (the end of a list, a button, a toast): `var(--bar)`, kept on the page's root

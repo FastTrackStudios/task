@@ -1,7 +1,10 @@
 //! The event editor: a sheet from the bottom on a phone, a panel down the
 //! right side from a tablet up. The title is the heading with Done beside
-//! it, then grouped rows: when, how it repeats, its colour, its place and
-//! notes, and Delete at the end. Ported from old Task's `event_editor.rs`.
+//! it, then rows: when, how it repeats, its colour, its place and notes,
+//! what it is linked to and what happened to it, and Delete at the end. On a
+//! phone the rows lie on the sheet itself, each with its symbol and a
+//! hairline; from a tablet up they are groups. Ported from old Task's
+//! `event_editor.rs`.
 //!
 //! Every rule of it is a plain function here: what the fields show for an
 //! event ([`Draft::of`]) and say back ([`Draft::when`]), what an id opens
@@ -14,15 +17,17 @@
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use event::{Calendar, Change, Color, EventAction, EventId, Events as _, EventsRef, Recurrence, Scope, Window};
+use event::{Calendar, Change, Color, EventAction, EventId, Events as _, EventsRef, Note, Recurrence, Scope, Window};
 use kit::{
     environment::use_environment,
     format::{clock12, date_short, month_long, weekday_short},
-    sheet::{SheetClose, SheetGroup, SheetRow, SheetToggle},
+    sheet::Switch,
     signals::{same_handle, set_if_changed, use_feed},
     toast::{Undo, use_toasts},
 };
-use lucide_dioxus::{Check, ChevronsUpDown, Trash};
+use lucide_dioxus::{
+    AppWindow, CalendarX, Check, ChevronsUpDown, Clock, FileClock, Link as LinkSymbol, MapPin, Palette, Repeat, TextAlignStart, Trash, X,
+};
 use time::{ByDay, Date, DateTime, Duration, Freq, Instant, Rule, TimeOfDay, Until, Weekday, When, Zone, Zoned, Zones};
 
 use crate::{CalendarServices, plan::SCOPES};
@@ -270,6 +275,53 @@ fn typed_date(text: &str) -> Option<Date> {
     text.parse::<Date>().ok().filter(|date| date.year() >= 1000)
 }
 
+/// A day as a field says it: "Tue, Dec 29"; half a year away or more, with
+/// its year where the weekday was: "Jul 4, 2027".
+fn day_words(date: Date, today: Date) -> String {
+    if date.days_after(today).abs() < 180 {
+        format!("{}, {}", weekday_short(date.weekday()), date_short(date))
+    } else {
+        format!("{}, {}", date_short(date), date.year())
+    }
+}
+
+/// A time as a field says it, always with its minutes, so the start and the
+/// end line up: "5:00 PM".
+fn time_words(time: TimeOfDay) -> String {
+    let half = if time.hour() < 12 { "AM" } else { "PM" };
+    let hour = match time.hour() % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    format!("{hour}:{:02} {half}", time.minute())
+}
+
+/// How many lines `words` take in a field `across` letters wide, up to
+/// `most`: for a webview that does not size a field by what is in it.
+fn lines(words: &str, across: usize, most: usize) -> usize {
+    let taken: usize = words.split('\n').map(|line| line.chars().count().div_ceil(across).max(1)).sum();
+    taken.min(most)
+}
+
+/// Whether a link opens in a browser. Everything else is another app's.
+fn is_web(target: &str) -> bool {
+    target.starts_with("https://") || target.starts_with("http://")
+}
+
+/// What a link says: its name, or its address without the ceremony.
+/// `shown` is its target when it has no name, and a project's id says
+/// nothing to a person.
+fn link_words(target: &str, shown: &str) -> String {
+    if shown != target {
+        shown.to_string()
+    } else if target.starts_with("project:") {
+        "Project".to_string()
+    } else {
+        let bare = target.trim_start_matches("https://").trim_start_matches("http://");
+        bare.trim_end_matches('/').to_string()
+    }
+}
+
 /// A moment in words, for an event that is only shown: "Fri Dec 11, 9:30 AM".
 fn said(at: DateTime, all_day: bool) -> String {
     let day = format!("{} {}", weekday_short(at.date.weekday()), date_short(at.date));
@@ -451,6 +503,11 @@ pub struct Opened {
     pub repeat: Option<String>,
     /// Which meetings a change can be for. One means nothing is asked.
     pub scopes: Vec<Scope>,
+    /// The meetings its series leaves out, the ones around this one.
+    pub left_out: Vec<Date>,
+    /// What happened to it, or to its series, that a person should know (an
+    /// outside calendar's version taken over one made here), the newest first.
+    pub history: Vec<Note>,
 }
 
 /// Whether its meetings can be laid out: a rule Task cannot read shows the
@@ -475,6 +532,38 @@ fn scopes_from(series: &event::Event, date: Date, zones: &impl Zones) -> Vec<Sco
     }
 }
 
+/// How many of the meetings a series leaves out are listed.
+const LEFT_OUT: usize = 6;
+
+/// The meetings `series` leaves out, the nearest to `date`, in order. A date
+/// its rule does not give any more is no meeting to put back.
+fn left_out(series: &event::Event, date: Date, zones: &impl Zones) -> Vec<Date> {
+    let Some(rule) = series.recurrence.as_ref().and_then(Recurrence::rule) else {
+        return Vec::new();
+    };
+    let (rule, start) = (rule.read_for(&series.when, zones), series.when.start_date());
+    let mut dates: Vec<Date> = series.except.iter().copied().collect();
+    dates.sort_by_key(|gone| gone.days_after(date).abs());
+    let mut near: Vec<Date> = dates
+        .into_iter()
+        .filter(|gone| rule.falls_on(start, *gone))
+        .take(LEFT_OUT)
+        .collect();
+    near.sort();
+    near
+}
+
+/// How many lines of its history are listed.
+const HISTORY: usize = 5;
+
+/// What the history of `events` says, the newest first.
+fn history_of(events: &[&event::Event]) -> Vec<Note> {
+    let mut notes: Vec<Note> = events.iter().flat_map(|event| event.history.iter().cloned()).collect();
+    notes.sort_by_key(|note| std::cmp::Reverse(note.at));
+    notes.truncate(HISTORY);
+    notes
+}
+
 /// The stored event that stands for the meeting of `series` on `date`.
 fn own_meeting<'a>(calendar: &'a Calendar, series: &EventId, date: Date) -> Option<&'a event::Event> {
     calendar
@@ -491,7 +580,7 @@ pub fn find(calendar: &Calendar, id: &EventId, date: Option<Date>, zone: &Zone, 
     // One meeting that shows without its series: another calendar can invite
     // to just the one, and then the series is not here at all.
     if !is_series && let Some(own) = date.and_then(|date| own_meeting(calendar, id, date)) {
-        return own.tombstone.is_none().then(|| Opened::alone(own));
+        return own.tombstone.is_none().then(|| Opened::alone(own, zones));
     }
     let Some(stored) = named else {
         // A meeting as it is laid out: `series@2026-12-11`, stored nowhere.
@@ -509,7 +598,7 @@ pub fn find(calendar: &Calendar, id: &EventId, date: Option<Date>, zone: &Zone, 
     }
     match date {
         Some(date) if is_laid_out(stored) => meeting(calendar, stored, date, zone, zones),
-        _ => Some(Opened::alone(stored)),
+        _ => Some(Opened::alone(stored, zones)),
     }
 }
 
@@ -530,7 +619,7 @@ fn meeting(calendar: &Calendar, series: &event::Event, date: Date, zone: &Zone, 
 }
 
 impl Opened {
-    fn alone(stored: &event::Event) -> Opened {
+    fn alone(stored: &event::Event, zones: &impl Zones) -> Opened {
         Opened {
             id: stored.id.clone(),
             occurrence: None,
@@ -540,6 +629,8 @@ impl Opened {
             // One that stands for a meeting is never its series, even one
             // that is not laid out.
             scopes: vec![if stored.of.is_some() { Scope::This } else { Scope::All }],
+            left_out: left_out(stored, stored.when.start_date(), zones),
+            history: history_of(&[stored]),
         }
     }
 
@@ -548,10 +639,24 @@ impl Opened {
             id: series.id.clone(),
             occurrence: Some(date),
             series: Some(series.when.clone()),
-            event: shown,
             repeat: repeat_of(series),
             scopes: scopes_from(series, date, zones),
+            left_out: left_out(series, date, zones),
+            history: history_of(&[series, &shown]),
+            event: shown,
         }
+    }
+
+    /// Whether it repeats by a rule Task cannot lay out: it shows once, and
+    /// what looks like one event is every meeting of it.
+    fn hides_meetings(&self) -> bool {
+        self.event.recurrence.as_ref().is_some_and(|own| own.rule().is_none())
+    }
+
+    /// Whether a change for `scopes` (or a delete) is asked about first: it
+    /// can be for more than one, or it is for more than what is on screen.
+    pub fn asks(&self, scopes: &[Scope]) -> bool {
+        scopes.len() > 1 || (self.hides_meetings() && !scopes.is_empty())
     }
 
     /// Whether it can be given a repeat: not a meeting whose series is gone.
@@ -656,11 +761,32 @@ const COLORS: [(Color, &str, &str); 6] = [
 
 const HEADER: &str = "flex shrink-0 items-start gap-2 pb-2 pl-5 pr-3 pt-2 md:pt-[max(1.25rem,env(safe-area-inset-top,0px))]";
 
-const BODY: &str =
-    "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]";
+/// The title: as big as a page's own on a phone.
+const TITLE: &str =
+    "max-h-40 min-w-0 flex-1 py-[7px] text-[24px] font-semibold leading-[30px] tracking-tight md:py-2 md:text-[22px] md:leading-7 md:tracking-[-0.01em]";
 
-/// A native date or time field, as the value at a row's right edge.
-const PICKER: &str = "min-h-11 appearance-none rounded-[12px] bg-foreground/[0.07] px-2.5 text-center text-[16px] tabular-nums text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/60 md:min-h-9 md:text-[15px]";
+const BODY: &str = "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:px-3";
+
+/// Rows that belong together: from a tablet up one surface, on a phone the
+/// sheet's own ground.
+const GROUP: &str = "flex flex-col md:mb-3 md:divide-y md:divide-foreground/[0.06] md:rounded-[20px] md:bg-foreground/[0.05]";
+
+/// A field that is typed in, as wide as its row.
+const FIELD: &str = "min-w-0 flex-1 self-stretch bg-transparent text-[17px] text-foreground outline-none placeholder:text-foreground/35 md:text-[16px] md:placeholder:text-muted-foreground";
+
+/// A day or a time on a phone: its words, with the device's own field lying
+/// clear over them, so a tap on the words opens its picker. The words turn
+/// violet while it is open.
+const PICK: &str = "relative flex h-11 shrink-0 items-center justify-end px-2 tabular-nums active:opacity-60 max-md:focus-within:text-primary md:contents";
+
+/// The device's own date or time field: clear on a phone (the mark that
+/// opens it in a browser as big as it), from a tablet up the value at the
+/// row's right edge.
+const PICKER: &str = "absolute inset-0 size-full appearance-none opacity-0 max-md:[&::-webkit-calendar-picker-indicator]:absolute max-md:[&::-webkit-calendar-picker-indicator]:inset-0 max-md:[&::-webkit-calendar-picker-indicator]:size-full md:static md:h-auto md:min-h-9 md:rounded-[12px] md:bg-foreground/[0.07] md:px-2.5 md:text-center md:text-[15px] md:text-foreground md:opacity-100 md:outline-none md:focus-visible:ring-2 md:focus-visible:ring-primary/60";
+
+/// A word that does something: violet on a phone, the bright pill from a
+/// tablet up.
+const DONE: &str = "h-11 shrink-0 px-2 text-[17px] font-semibold text-primary active:opacity-60 disabled:opacity-40 md:order-2 md:rounded-full md:bg-primary md:px-5 md:text-[15px] md:text-primary-foreground md:transition-transform md:duration-150 md:active:scale-95 md:active:opacity-100 md:disabled:opacity-40";
 
 /// The store the editor writes to, as a prop.
 #[derive(Clone)]
@@ -845,11 +971,15 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
     let finish = {
         let environment = environment.clone();
         use_callback(move |()| {
-            let scopes = match &*stored.peek() {
-                Some(opened) => opened.scopes_of(&opened.change(&fields.now(), &environment.zone(), &environment)),
+            let (scopes, asks) = match &*stored.peek() {
+                Some(opened) => {
+                    let scopes = opened.scopes_of(&opened.change(&fields.now(), &environment.zone(), &environment));
+                    let asks = opened.asks(&scopes);
+                    (scopes, asks)
+                }
                 None => return,
             };
-            if scopes.len() > 1 {
+            if asks {
                 asking.set(Some(Asked { deleting: false, scopes }));
             } else if let Some(only) = scopes.first() {
                 save.call(*only);
@@ -869,7 +999,8 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
             let Some(opened) = stored.peek().clone() else { return };
             let (zone, now) = (environment.zone(), fields.now());
             let scopes = opened.scopes_of(&opened.change(&now, &zone, &environment));
-            if let [only] = scopes.as_slice()
+            if !opened.asks(&scopes)
+                && let [only] = scopes.as_slice()
                 && let Some(action) = opened.edit(&now, *only, &environment.new_id(), &zone, &environment)
             {
                 let _ = store.0.execute(action);
@@ -923,13 +1054,33 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
         })
     };
     let ask_remove = use_callback(move |()| {
-        let scopes = stored.peek().as_ref().map(|opened| opened.scopes.clone()).unwrap_or_default();
-        if scopes.len() > 1 {
+        let known = stored.peek().as_ref().map(|opened| (opened.scopes.clone(), opened.asks(&opened.scopes)));
+        let Some((scopes, asks)) = known else { return };
+        if asks {
             asking.set(Some(Asked { deleting: true, scopes }));
         } else if let Some(only) = scopes.first() {
             remove.call(*only);
         }
     });
+    // A meeting that was left out is one again, at once: it is another day of
+    // the calendar, and no field of this one.
+    let restore = {
+        let store = store.clone();
+        use_callback(move |date: Date| {
+            let id = stored.peek().as_ref().map(|opened| opened.id.clone());
+            let Some(id) = id else { return };
+            let skip = move |on: bool| EventAction::Skip { id: id.clone(), date, on };
+            if let Err(why) = store.0.execute(skip(false)) {
+                toasts.show("Could not put that back", Some(&why.to_string()), None);
+                return;
+            }
+            let events = store.0.clone();
+            let undo = Undo::new(move || {
+                let _ = events.execute(skip(true));
+            });
+            toasts.show("Put back", Some(&date_short(date)), Some(undo));
+        })
+    };
     // Back from the question to the fields. The question had the keyboard, and
     // Escape is only heard where that is.
     let mut panel = use_signal(|| None::<Rc<MountedData>>);
@@ -1007,7 +1158,7 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
                         on_done: done,
                         on_cancel: dismiss,
                     }
-                    Rows { fields, opened, on_delete: ask_remove }
+                    Rows { fields, opened, on_restore: restore, on_delete: ask_remove }
                 }
                 if let Some(Asked { deleting, scopes }) = asking() {
                     Question {
@@ -1030,20 +1181,25 @@ fn OpenEditor(store: EventStore, editing: Editing, on_close: EventHandler<()>) -
     }
 }
 
-/// The title, as the sheet's heading, with the button that ends it.
+/// The title, as the sheet's heading, with the word that ends it. On a phone
+/// a new event's X stands where the rows have their symbols.
 #[component]
 fn TitleRow(fields: Fields, is_new: bool, disabled: bool, on_done: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
     let mut title = fields.title.text;
     let epoch = *fields.title.epoch.read();
     let words = title.peek().clone();
+    let rows = use_memo(move || lines(&title.read(), 22, 4));
     rsx! {
         div { class: HEADER,
+            if is_new {
+                Close { on_close: on_cancel, leads: true }
+            }
             // A list of one, so a new epoch is a new field.
             for epoch in [epoch] {
                 textarea {
                     key: "{epoch}",
-                    rows: "1",
-                    class: "max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-[22px] font-semibold leading-7 tracking-[-0.01em] text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground",
+                    rows: "{rows()}",
+                    class: "{TITLE} resize-none bg-transparent text-foreground outline-none [field-sizing:content] placeholder:text-foreground/35 md:placeholder:text-muted-foreground",
                     aria_label: "Event title",
                     placeholder: "Event title",
                     enterkeyhint: "done",
@@ -1064,12 +1220,9 @@ fn TitleRow(fields: Fields, is_new: bool, disabled: bool, on_done: EventHandler<
                     },
                 }
             }
-            if is_new {
-                SheetClose { on_close: on_cancel }
-            }
             button {
                 r#type: "button",
-                class: "h-11 shrink-0 rounded-full bg-primary px-5 text-[15px] font-semibold text-primary-foreground transition-transform duration-150 active:scale-95 disabled:opacity-40",
+                class: DONE,
                 disabled,
                 onclick: move |_| on_done.call(()),
                 if is_new { "Save" } else { "Done" }
@@ -1078,30 +1231,75 @@ fn TitleRow(fields: Fields, is_new: bool, disabled: bool, on_done: EventHandler<
     }
 }
 
-/// Everything under the title: when, colour, place and notes, and Delete.
+/// The X the sheet closes with: plain on a phone, round from a tablet up.
 #[component]
-fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> Element {
+fn Close(
+    on_close: EventHandler<()>,
+    /// Whether it stands before the title on a phone, over the symbols.
+    #[props(default)]
+    leads: bool,
+) -> Element {
+    let place = if leads { "max-md:-ml-[11px] max-md:-mr-[5px] md:order-1" } else { "" };
+    rsx! {
+        button {
+            r#type: "button",
+            class: "flex size-11 shrink-0 items-center justify-center text-foreground/70 active:opacity-60 md:rounded-full md:bg-foreground/[0.07] md:text-foreground md:transition-transform md:duration-150 md:active:scale-95 md:active:opacity-100 [&>svg]:size-[22px] md:[&>svg]:size-[18px] {place}",
+            aria_label: "Close",
+            onclick: move |_| on_close.call(()),
+            X { size: 22 }
+        }
+    }
+}
+
+/// One row. On a phone: its symbol, what it holds from the same line on as
+/// every other row, and a hairline under that to the edge. From a tablet up
+/// it is a line of its group, and the symbol stays away.
+#[component]
+fn Row(symbol: Element, children: Element) -> Element {
+    rsx! {
+        div { class: "flex items-start gap-3.5 pl-5 md:block md:pl-0",
+            span { class: "flex h-[54px] w-[22px] shrink-0 items-center justify-center text-foreground/50 md:hidden", {symbol} }
+            div { class: "relative flex min-h-[54px] min-w-0 flex-1 items-center justify-between gap-3 border-b border-foreground/7 pr-5 text-[17px] text-foreground md:border-b-0 md:px-4 md:text-[16px]",
+                {children}
+            }
+        }
+    }
+}
+
+/// Everything under the title: when, colour, place and notes, what it is
+/// linked to, what happened to it, and Delete.
+#[component]
+fn Rows(fields: Fields, opened: Option<Opened>, on_restore: EventHandler<Date>, on_delete: EventHandler<()>) -> Element {
     let (mut rest, mut place, mut notes) = (fields.rest, fields.place.text, fields.notes.text);
     let draft = rest.read().clone();
     let (place_epoch, notes_epoch) = (*fields.place.epoch.read(), *fields.notes.epoch.read());
     let (place_words, notes_words) = (place.peek().clone(), notes.peek().clone());
+    let notes_rows = use_memo(move || lines(&notes.read(), 34, 8));
     let environment = use_environment();
+    let today = environment.today();
     let own_rule = opened
         .as_ref()
         .and_then(|opened| Some((opened.repeat.as_deref()?, opened.repeats_from())));
     let choices = repeat_choices(own_rule, &environment);
     let can_repeat = opened.as_ref().is_none_or(Opened::can_repeat);
+    let skipped = opened.as_ref().map(|opened| opened.left_out.clone()).unwrap_or_default();
     rsx! {
         div { class: BODY,
-            SheetGroup {
-                SheetToggle {
-                    label: "All day",
-                    on: draft.all_day,
-                    on_toggle: move |on: bool| rest.with_mut(|draft| draft.set_all_day(on)),
+            div { class: GROUP,
+                Row { symbol: rsx! { Clock { size: 22 } },
+                    span { class: "min-w-0 truncate", "All day" }
+                    div { class: "flex shrink-0 [&>button]:tap",
+                        Switch {
+                            label: "All day",
+                            on: draft.all_day,
+                            on_toggle: move |on: bool| rest.with_mut(|draft| draft.set_all_day(on)),
+                        }
+                    }
                 }
                 WhenRow {
                     label: "Starts",
                     at: draft.start,
+                    today,
                     all_day: draft.all_day,
                     on_date: move |date: Date| rest.with_mut(|draft| draft.set_start(DateTime::new(date, draft.start.time))),
                     on_time: move |time: TimeOfDay| rest.with_mut(|draft| draft.set_start(DateTime::new(draft.start.date, time))),
@@ -1109,6 +1307,7 @@ fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> 
                 WhenRow {
                     label: "Ends",
                     at: draft.end,
+                    today,
                     all_day: draft.all_day,
                     earliest: Some(draft.start.date),
                     on_date: move |date: Date| rest.with_mut(|draft| draft.set_end_date(date)),
@@ -1121,40 +1320,49 @@ fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> 
                         on_pick: move |rule: String| rest.with_mut(|draft| draft.repeat = (!rule.is_empty()).then_some(rule)),
                     }
                 }
+                if !skipped.is_empty() {
+                    LeftOut { dates: skipped, today, on_restore }
+                }
             }
-            SheetGroup {
+            div { class: GROUP,
                 ColorRow { picked: draft.color, on_pick: move |color: Color| rest.with_mut(|draft| draft.color = color) }
             }
-            SheetGroup {
-                for epoch in [place_epoch] {
-                    input {
-                        key: "{epoch}",
-                        r#type: "text",
-                        class: "min-h-[54px] w-full bg-transparent px-4 text-[16px] text-foreground outline-none placeholder:text-muted-foreground",
-                        aria_label: "Place",
-                        placeholder: "Place",
-                        initial_value: "{place_words}",
-                        oninput: move |event| place.set(event.value()),
+            div { class: GROUP,
+                Row { symbol: rsx! { MapPin { size: 22 } },
+                    for epoch in [place_epoch] {
+                        input {
+                            key: "{epoch}",
+                            r#type: "text",
+                            class: FIELD,
+                            aria_label: "Place",
+                            placeholder: "Place",
+                            initial_value: "{place_words}",
+                            oninput: move |event| place.set(event.value()),
+                        }
                     }
                 }
-                for epoch in [notes_epoch] {
-                    textarea {
-                        key: "{epoch}",
-                        class: "block min-h-24 w-full resize-none bg-transparent px-4 py-3.5 text-[16px] leading-6 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground",
-                        aria_label: "Notes",
-                        placeholder: "Notes",
-                        initial_value: "{notes_words}",
-                        oninput: move |event| notes.set(event.value()),
+                Row { symbol: rsx! { TextAlignStart { size: 22 } },
+                    for epoch in [notes_epoch] {
+                        textarea {
+                            key: "{epoch}",
+                            rows: "{notes_rows()}",
+                            class: "{FIELD} block resize-none py-[14.5px] leading-6 [field-sizing:content] md:min-h-24 md:py-3.5",
+                            aria_label: "Notes",
+                            placeholder: "Notes",
+                            initial_value: "{notes_words}",
+                            oninput: move |event| notes.set(event.value()),
+                        }
                     }
                 }
             }
-            if opened.is_some() {
-                SheetGroup {
+            if let Some(opened) = opened {
+                About { opened }
+                div { class: GROUP,
                     button {
                         r#type: "button",
-                        class: "flex min-h-[54px] w-full items-center gap-3 rounded-[20px] px-4 text-left text-[16px] text-rose-400 active:bg-foreground/[0.04]",
+                        class: "flex min-h-[54px] w-full items-center gap-3.5 px-5 text-left text-[17px] text-rose-400 active:bg-foreground/5 [&>svg]:size-[22px] md:gap-3 md:rounded-[20px] md:px-4 md:text-[16px] md:active:bg-foreground/[0.04] md:[&>svg]:size-[17px]",
                         onclick: move |_| on_delete.call(()),
-                        Trash { size: 17 }
+                        Trash { size: 22 }
                         "Delete event"
                     }
                 }
@@ -1169,6 +1377,7 @@ fn Rows(fields: Fields, opened: Option<Opened>, on_delete: EventHandler<()>) -> 
 fn WhenRow(
     label: String,
     at: DateTime,
+    today: Date,
     all_day: bool,
     #[props(default)] earliest: Option<Date>,
     on_date: EventHandler<Date>,
@@ -1179,34 +1388,43 @@ fn WhenRow(
     let mut left = use_signal(|| 0u32);
     let _ = *left.read();
     let time = format!("{:02}:{:02}", at.time.hour(), at.time.minute());
+    let (day_said, time_said) = (day_words(at.date, today), time_words(at.time));
     rsx! {
-        SheetRow { label: "{label}",
-            div { class: "flex items-center gap-2",
-                input {
-                    r#type: "date",
-                    class: "{PICKER} w-[8.25rem] md:w-[8.75rem]",
-                    aria_label: "{label}, day",
-                    min: earliest.map(|date| date.to_string()),
-                    value: "{at.date}",
-                    onchange: move |event| {
-                        if let Some(date) = typed_date(&event.value()) {
-                            on_date.call(date);
-                        }
-                    },
-                    onblur: move |_| left += 1,
-                }
-                if !all_day {
+        Row { symbol: rsx! {},
+            span { class: "min-w-0 truncate", "{label}" }
+            div { class: "-mr-2 flex shrink-0 items-center md:mr-0 md:gap-2",
+                label { class: PICK,
+                    span { class: "whitespace-nowrap md:hidden", "{day_said}" }
                     input {
-                        r#type: "time",
-                        class: "{PICKER} w-[6.75rem] md:w-[7.25rem]",
-                        aria_label: "{label}, time",
-                        value: "{time}",
+                        r#type: "date",
+                        class: "{PICKER} md:w-[8.75rem]",
+                        aria_label: "{label}, day",
+                        min: earliest.map(|date| date.to_string()),
+                        value: "{at.date}",
                         onchange: move |event| {
-                            if let Ok(time) = event.value().parse::<TimeOfDay>() {
-                                on_time.call(time);
+                            if let Some(date) = typed_date(&event.value()) {
+                                on_date.call(date);
                             }
                         },
                         onblur: move |_| left += 1,
+                    }
+                }
+                if !all_day {
+                    // As wide for every hour, so the days line up too.
+                    label { class: "{PICK} min-w-[5.75rem]",
+                        span { class: "whitespace-nowrap md:hidden", "{time_said}" }
+                        input {
+                            r#type: "time",
+                            class: "{PICKER} md:w-[7.25rem]",
+                            aria_label: "{label}, time",
+                            value: "{time}",
+                            onchange: move |event| {
+                                if let Ok(time) = event.value().parse::<TimeOfDay>() {
+                                    on_time.call(time);
+                                }
+                            },
+                            onblur: move |_| left += 1,
+                        }
                     }
                 }
             }
@@ -1214,21 +1432,29 @@ fn WhenRow(
     }
 }
 
-/// How it repeats, in the device's own picker.
+/// How it repeats, in the device's own picker. On a phone that lies clear
+/// over the whole row.
 #[component]
 fn RepeatRow(picked: String, choices: Vec<(String, String)>, on_pick: EventHandler<String>) -> Element {
+    let said = choices
+        .iter()
+        .find(|(rule, _)| *rule == picked)
+        .map(|(_, words)| words.clone())
+        .unwrap_or_default();
     rsx! {
-        SheetRow { label: "Repeats",
-            div { class: "relative flex items-center text-muted-foreground",
+        Row { symbol: rsx! { Repeat { size: 22 } },
+            span { class: "shrink-0", "Repeats" }
+            div { class: "flex min-w-0 items-center text-foreground/45 active:opacity-60 md:relative md:text-muted-foreground md:active:opacity-100",
+                span { class: "min-w-0 truncate md:hidden", "{said}" }
                 select {
-                    class: "min-h-11 max-w-[13.5rem] appearance-none truncate rounded-[12px] bg-transparent pl-2 pr-6 text-right text-[16px] outline-none [field-sizing:content] [text-align-last:right] focus-visible:ring-2 focus-visible:ring-primary/60 md:min-h-9",
+                    class: "absolute inset-0 size-full appearance-none opacity-0 md:static md:h-auto md:min-h-9 md:w-auto md:max-w-[13.5rem] md:truncate md:rounded-[12px] md:bg-transparent md:pl-2 md:pr-6 md:text-right md:text-[16px] md:opacity-100 md:outline-none md:[field-sizing:content] md:[text-align-last:right] md:focus-visible:ring-2 md:focus-visible:ring-primary/60",
                     aria_label: "Repeats",
                     onchange: move |event| on_pick.call(event.value()),
                     for (rule, words) in choices {
                         option { key: "{words}", value: "{rule}", selected: rule == picked, "{words}" }
                     }
                 }
-                span { class: "pointer-events-none absolute right-0",
+                span { class: "pointer-events-none absolute right-0 hidden md:block",
                     ChevronsUpDown { size: 15 }
                 }
             }
@@ -1236,13 +1462,38 @@ fn RepeatRow(picked: String, choices: Vec<(String, String)>, on_pick: EventHandl
     }
 }
 
-/// The six colours as dots, a finger wide each.
+/// The meetings its series leaves out, each with the way back.
+#[component]
+fn LeftOut(dates: Vec<Date>, today: Date, on_restore: EventHandler<Date>) -> Element {
+    let days: Vec<(Date, String)> = dates.into_iter().map(|date| (date, day_words(date, today))).collect();
+    rsx! {
+        Row { symbol: rsx! { CalendarX { size: 22 } },
+            div { class: "flex min-w-0 flex-1 flex-col",
+                for (date, words) in days {
+                    div { key: "{date}", class: "flex min-h-[54px] items-center justify-between gap-3",
+                        span { class: "min-w-0 truncate text-foreground/45 md:text-muted-foreground", "Not on {words}" }
+                        button {
+                            r#type: "button",
+                            class: "-mr-2 h-11 shrink-0 px-2 font-medium text-foreground/70 active:opacity-60 md:hover:text-foreground",
+                            aria_label: "Put {words} back",
+                            onclick: move |_| on_restore.call(date),
+                            "Put back"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The six colours as dots, a finger wide each. The one it has wears a ring
+/// on a phone, a check from a tablet up.
 #[component]
 fn ColorRow(picked: Color, on_pick: EventHandler<Color>) -> Element {
     rsx! {
-        div { class: "flex min-h-[54px] items-center justify-between gap-3 pl-4 pr-2 text-[16px] text-foreground", role: "radiogroup", aria_label: "Colour",
-            span { class: "shrink-0", "Colour" }
-            div { class: "flex min-w-0 flex-1 justify-end",
+        Row { symbol: rsx! { Palette { size: 22 } },
+            span { class: "hidden shrink-0 md:block", "Colour" }
+            div { class: "-mx-2.5 flex min-w-0 flex-1 justify-between md:-mr-2 md:ml-0 md:justify-end", role: "radiogroup", aria_label: "Colour",
                 for (color, name, dot) in COLORS {
                     button {
                         key: "{name}",
@@ -1252,13 +1503,91 @@ fn ColorRow(picked: Color, on_pick: EventHandler<Color>) -> Element {
                         aria_label: "{name}",
                         class: "group flex h-11 min-w-0 max-w-11 flex-1 items-center justify-center md:max-w-10",
                         onclick: move |_| on_pick.call(color),
-                        span { class: "flex size-7 shrink-0 items-center justify-center rounded-full text-white transition-transform duration-150 group-active:scale-90 {dot}",
+                        span {
+                            class: "flex size-6 shrink-0 items-center justify-center rounded-full text-white transition-transform duration-150 group-active:scale-90 md:size-7 {dot}",
+                            class: if color == picked { "max-md:ring-2 max-md:ring-foreground/90 max-md:ring-offset-[3px] max-md:ring-offset-popover" },
                             if color == picked {
-                                Check { size: 14 }
+                                span { class: "hidden md:block", Check { size: 14 } }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// What an event says beside its fields: the app it is from, what it is
+/// linked to, and what happened to it. Nothing at all for most.
+#[component]
+fn About(opened: Opened) -> Element {
+    let environment = use_environment();
+    let zone = environment.zone();
+    let app = opened.event.app.as_ref().map(|app| capital(&app.app));
+    let past: Vec<String> = opened
+        .history
+        .iter()
+        .map(|note| {
+            let day = environment.zoned(&zone, note.at).map(|at| format!("{}: ", date_short(at.date())));
+            format!("{}{}", day.unwrap_or_default(), note.text)
+        })
+        .collect();
+    let has_links = !opened.event.links.is_empty();
+    rsx! {
+        if app.is_some() || has_links {
+            div { class: GROUP,
+                if let Some(app) = app {
+                    SaidRow { symbol: rsx! { AppWindow { size: 22 } }, label: "From", words: app }
+                }
+                if has_links {
+                    Row { symbol: rsx! { LinkSymbol { size: 22 } },
+                        div { class: "flex min-w-0 flex-1 flex-col",
+                            for (at, link) in opened.event.links.iter().enumerate() {
+                                LinkLine {
+                                    key: "{at}",
+                                    target: link.target().to_string(),
+                                    words: link_words(link.target(), link.shown()),
+                                    relation: link.relation().replace(['-', '_'], " "),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !past.is_empty() {
+            div { class: GROUP,
+                Row { symbol: rsx! { FileClock { size: 22 } },
+                    div { class: "flex min-w-0 flex-1 flex-col gap-3 py-4 text-[15px] leading-[22px] text-foreground/45 md:py-3.5 md:text-muted-foreground",
+                        for (at, line) in past.into_iter().enumerate() {
+                            p { key: "{at}", class: "break-words", "{line}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One thing an event is linked to: an address opens in the browser, another
+/// app's own link only says what it is.
+#[component]
+fn LinkLine(target: String, words: String, relation: String) -> Element {
+    rsx! {
+        div { class: "flex min-h-[54px] items-center justify-between gap-3",
+            if is_web(&target) {
+                a {
+                    class: "flex min-h-11 min-w-0 flex-1 items-center text-primary active:opacity-60 md:hover:underline",
+                    href: "{target}",
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    span { class: "min-w-0 truncate", "{words}" }
+                }
+            } else {
+                span { class: "min-w-0 truncate", title: "{target}", "{words}" }
+            }
+            if !relation.is_empty() {
+                span { class: "shrink-0 text-foreground/45 md:text-muted-foreground", "{relation}" }
             }
         }
     }
@@ -1275,47 +1604,49 @@ fn ReadOnly(opened: Opened, on_close: EventHandler<()>) -> Element {
         .repeat
         .as_deref()
         .map(|rule| repeat_words(rule, opened.repeats_from(), &environment));
-    let app = opened.event.app.as_ref().map(|app| capital(&app.app));
     rsx! {
         div { class: HEADER,
-            h2 { class: "max-h-40 min-w-0 flex-1 overflow-y-auto break-words py-2 text-[22px] font-semibold leading-7 tracking-[-0.01em]", "{draft.title}" }
-            SheetClose { on_close }
+            h2 { class: "{TITLE} overflow-y-auto break-words", "{draft.title}" }
+            Close { on_close }
         }
         div { class: BODY,
-            SheetGroup {
+            div { class: GROUP,
                 if is_one_day {
-                    SaidRow { label: "All day", words: start }
+                    SaidRow { symbol: rsx! { Clock { size: 22 } }, label: "All day", words: start }
                 } else {
-                    SaidRow { label: "Starts", words: start }
-                    SaidRow { label: "Ends", words: end }
+                    SaidRow { symbol: rsx! { Clock { size: 22 } }, label: "Starts", words: start }
+                    SaidRow { symbol: rsx! {}, label: "Ends", words: end }
                 }
                 if let Some(repeats) = repeats {
-                    SaidRow { label: "Repeats", words: repeats }
-                }
-                if let Some(app) = app {
-                    SaidRow { label: "From", words: app }
+                    SaidRow { symbol: rsx! { Repeat { size: 22 } }, label: "Repeats", words: repeats }
                 }
             }
             if !draft.place.is_empty() || !draft.notes.is_empty() {
-                SheetGroup {
+                div { class: GROUP,
                     if !draft.place.is_empty() {
-                        p { class: "break-words px-4 py-3.5 text-[16px] leading-6", "{draft.place}" }
+                        Row { symbol: rsx! { MapPin { size: 22 } },
+                            p { class: "min-w-0 break-words py-3.5 leading-6", "{draft.place}" }
+                        }
                     }
                     if !draft.notes.is_empty() {
-                        p { class: "whitespace-pre-wrap break-words px-4 py-3.5 text-[16px] leading-6", "{draft.notes}" }
+                        Row { symbol: rsx! { TextAlignStart { size: 22 } },
+                            p { class: "min-w-0 whitespace-pre-wrap break-words py-3.5 leading-6", "{draft.notes}" }
+                        }
                     }
                 }
             }
+            About { opened }
         }
     }
 }
 
 /// A row that only says its value.
 #[component]
-fn SaidRow(label: String, words: String) -> Element {
+fn SaidRow(symbol: Element, label: String, words: String) -> Element {
     rsx! {
-        SheetRow { label: "{label}",
-            span { class: "text-muted-foreground", "{words}" }
+        Row { symbol,
+            span { class: "shrink-0", "{label}" }
+            span { class: "min-w-0 break-words py-3.5 text-right leading-6 text-foreground/45 md:text-muted-foreground", "{words}" }
         }
     }
 }
@@ -1323,6 +1654,22 @@ fn SaidRow(label: String, words: String) -> Element {
 fn scope_words(scope: Scope) -> &'static str {
     SCOPES.iter().find(|(known, _)| *known == scope).map_or("", |(_, words)| *words)
 }
+
+/// What is asked before a save or a delete: which meetings, or, where it can
+/// only be all of them, whether all of them.
+fn question_words(deleting: bool, scopes: &[Scope]) -> &'static str {
+    match (deleting, scopes.len() > 1) {
+        (true, true) => "Delete which events?",
+        (false, true) => "Change which events?",
+        (true, false) => "It repeats. Delete every one?",
+        (false, false) => "It repeats. Change every one?",
+    }
+}
+
+/// An answer of the question, and its words with the hairline over them.
+const ANSWER: &str =
+    "flex w-full pl-5 text-left text-[17px] active:bg-foreground/5 md:border-t md:border-foreground/[0.08] md:pl-4 md:text-[16px] md:hover:bg-foreground/[0.04] md:active:bg-foreground/[0.06]";
+const ANSWER_WORDS: &str = "flex min-h-[54px] min-w-0 flex-1 items-center border-t border-foreground/7 pr-5 md:border-t-0 md:pr-4";
 
 /// Which meetings a save or a delete is for, over the foot of the sheet. A
 /// tap beside it goes back to the fields.
@@ -1334,18 +1681,14 @@ fn Question(
     on_discard: EventHandler<()>,
     on_back: EventHandler<()>,
 ) -> Element {
-    let title = if deleting { "Delete which events?" } else { "Change which events?" };
-    let choice = if deleting {
-        "flex min-h-[54px] w-full items-center border-t border-foreground/[0.08] px-4 text-left text-[16px] text-rose-400 hover:bg-foreground/[0.04] active:bg-foreground/[0.06]"
-    } else {
-        "flex min-h-[54px] w-full items-center border-t border-foreground/[0.08] px-4 text-left text-[16px] text-foreground hover:bg-foreground/[0.04] active:bg-foreground/[0.06]"
-    };
+    let title = question_words(deleting, &scopes);
+    let ink = if deleting { "text-rose-400" } else { "text-foreground" };
     rsx! {
         div {
-            class: "absolute inset-0 z-30 flex flex-col justify-end bg-black/60 px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]",
+            class: "absolute inset-0 z-30 flex flex-col justify-end bg-black/60 md:px-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:pt-3",
             onclick: move |_| on_back.call(()),
             div {
-                class: "overflow-hidden rounded-[20px] bg-popover shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)] outline-none",
+                class: "overflow-hidden rounded-t-[30px] bg-popover pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2 shadow-[0_-12px_40px_-12px_rgb(0_0_0/0.6),inset_0_1px_0_rgb(255_255_255/0.07)] outline-none md:rounded-[20px] md:pb-0 md:pt-0 md:shadow-[0_20px_50px_-10px_rgb(0_0_0/0.75),inset_0_0_0_1px_rgb(255_255_255/0.08)]",
                 role: "alertdialog",
                 aria_label: "{title}",
                 tabindex: "-1",
@@ -1355,22 +1698,22 @@ fn Question(
                     });
                 },
                 onclick: move |event| event.stop_propagation(),
-                p { class: "px-4 pb-2.5 pt-3.5 text-[13px] font-medium text-muted-foreground", "{title}" }
+                p { class: "px-5 pb-2.5 pt-3.5 text-[15px] font-semibold text-foreground/50 md:px-4 md:text-[13px] md:font-medium md:text-muted-foreground", "{title}" }
                 for scope in scopes {
                     button {
                         key: "{scope_words(scope)}",
                         r#type: "button",
-                        class: choice,
+                        class: "{ANSWER} {ink}",
                         onclick: move |_| on_choose.call(scope),
-                        "{scope_words(scope)}"
+                        span { class: ANSWER_WORDS, "{scope_words(scope)}" }
                     }
                 }
                 if !deleting {
                     button {
                         r#type: "button",
-                        class: "flex min-h-[54px] w-full items-center border-t border-foreground/[0.08] px-4 text-left text-[16px] text-muted-foreground hover:bg-foreground/[0.04] active:bg-foreground/[0.06]",
+                        class: "{ANSWER} text-foreground/50 md:text-muted-foreground",
                         onclick: move |_| on_discard.call(()),
-                        "Discard changes"
+                        span { class: ANSWER_WORDS, "Discard changes" }
                     }
                 }
             }

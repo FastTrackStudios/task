@@ -45,7 +45,7 @@ const fn key(keys: &'static str, does: KeyAction, label: &'static str) -> Bindin
 }
 
 /// Every key of the app's own. A screen may have more of its own.
-pub static BINDINGS: [Binding; 13] = [
+pub static BINDINGS: [Binding; 14] = [
     key("c", KeyAction::Capture, "Capture"),
     key("q", KeyAction::Capture, "Capture"),
     Binding {
@@ -59,6 +59,7 @@ pub static BINDINGS: [Binding; 13] = [
     key("g t", KeyAction::Go(Place::Today), "Today"),
     key("g i", KeyAction::Go(Place::Inbox), "Inbox"),
     key("g d", KeyAction::Go(Place::Todos), "To-dos"),
+    key("g p", KeyAction::Go(Place::Projects), "Projects"),
     key("g c", KeyAction::Go(Place::Calendar), "Calendar"),
     key("g m", KeyAction::Go(Place::Timer), "Timer"),
     key("g s", KeyAction::Go(Place::Settings), "Settings"),
@@ -242,6 +243,7 @@ mod tests {
             ("t", Place::Today),
             ("i", Place::Inbox),
             ("d", Place::Todos),
+            ("p", Place::Projects),
             ("c", Place::Calendar),
             ("m", Place::Timer),
             ("s", Place::Settings),
